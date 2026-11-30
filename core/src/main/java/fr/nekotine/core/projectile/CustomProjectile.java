@@ -40,7 +40,7 @@ public class CustomProjectile {
 		this.targetBlock = targetBlock;
 		TransferBlackLists(entityBlacklist, blockBlacklist);
 
-		this.startedTime = System.currentTimeMillis();
+		this.startedTime = TimeUtil.gameMillis();
 		this.triggered = false;
 		this.cancelled = false;
 		ConfigureProjectile(projectile, velocity);

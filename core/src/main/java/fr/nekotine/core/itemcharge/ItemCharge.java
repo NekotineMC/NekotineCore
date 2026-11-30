@@ -52,7 +52,7 @@ public class ItemCharge implements ICharge {
 		this.released = false;
 
 		if (activated) {
-			lastFired = System.currentTimeMillis();
+			lastFired = TimeUtil.gameMillis();
 			swordChargeManager.AddCharge(user, chargeName, duration, displayOnExpBar, withAudio, audioBipNumber, this);
 		}
 	}
@@ -91,7 +91,7 @@ public class ItemCharge implements ICharge {
 			activated = true;
 			swordChargeManager.AddCharge(user, chargeName, duration, displayOnExpBar, withAudio, audioBipNumber, this);
 		}
-		lastFired = System.currentTimeMillis();
+		lastFired = TimeUtil.gameMillis();
 	}
 
 	//

@@ -1,6 +1,7 @@
 package fr.nekotine.core.bot.internal;
 
 import io.netty.channel.ChannelFutureListener;
+import java.lang.reflect.Field;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -34,8 +35,25 @@ final class BotConnection extends Connection {
 
 	private final AtomicBoolean pendingRespawn = new AtomicBoolean();
 
+	/**
+	 * Paper's packet limiter counter, or {@code null} if this Paper build has none
+	 * by that name. The limiter counts packets per wall-clock second and kicks past
+	 * its limit (500/s by default); a bot sends its packets each tick, so a server
+	 * ticking well above 20 TPS (a test run, catching up after lag) would kick its
+	 * bots. Paper skips the global limit when the counter is null; per-packet
+	 * overrides still apply.
+	 */
+	private static final Field PACKET_COUNTER = packetCounter();
+
 	BotConnection() {
 		super(PacketFlow.SERVERBOUND);
+		if (PACKET_COUNTER != null) {
+			try {
+				PACKET_COUNTER.set(this, null);
+			} catch (IllegalAccessException e) {
+				throw new IllegalStateException("could not exempt a bot from Paper's packet limiter", e);
+			}
+		}
 	}
 
 	@Override
@@ -57,6 +75,16 @@ final class BotConnection extends Connection {
 			}
 			default -> {
 			}
+		}
+	}
+
+	private static Field packetCounter() {
+		try {
+			var field = Connection.class.getDeclaredField("allPacketCounts");
+			field.setAccessible(true);
+			return field;
+		} catch (NoSuchFieldException e) {
+			return null;
 		}
 	}
 

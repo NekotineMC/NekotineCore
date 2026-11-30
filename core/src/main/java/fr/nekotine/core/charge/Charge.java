@@ -35,7 +35,7 @@ public class Charge {
 		this.audioBipNumber = audioBipNumber + 1;
 		this.iCharge = iCharge;
 
-		this.started = System.currentTimeMillis();
+		this.started = TimeUtil.gameMillis();
 		this.cancelled = false;
 		this.lastLeft = duration;
 		this.paused = false;
@@ -71,14 +71,14 @@ public class Charge {
 	}
 
 	protected long GetTimeLeft() {
-		return duration - (System.currentTimeMillis() - started);
+		return duration - (TimeUtil.gameMillis() - started);
 	}
 
 	protected void SetPaused(boolean paused) {
 		if (this.paused && !paused) {
 			duration += TimeUtil.elapsedFromMillis(pausedTime);
 		} else if (!this.paused && paused) {
-			pausedTime = System.currentTimeMillis();
+			pausedTime = TimeUtil.gameMillis();
 		}
 		this.paused = paused;
 	}
@@ -118,7 +118,7 @@ public class Charge {
 	}
 
 	private void PlayAudio() {
-		float ratio = (float) (System.currentTimeMillis() - started) / duration;
+		float ratio = (float) (TimeUtil.gameMillis() - started) / duration;
 		PlayAudio(ratio);
 	}
 
@@ -130,7 +130,7 @@ public class Charge {
 		if (player == null)
 			return;
 
-		float ratio = (float) (System.currentTimeMillis() - started) / duration;
+		float ratio = (float) (TimeUtil.gameMillis() - started) / duration;
 		player.setExp(ratio);
 	}
 
