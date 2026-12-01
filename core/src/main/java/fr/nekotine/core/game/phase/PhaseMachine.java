@@ -50,6 +50,9 @@ public class PhaseMachine implements IPhaseMachine {
 		}
 		if (currentPhase == null) {
 			currentPhase = makePhase(phase);
+			// Avant le setup: une phase peut se completer pendant son propre setup
+			currentPhaseIndex = phaseOrder.indexOf(phase);
+			running = true;
 			var parents = getParents(currentPhase);
 			parents.add(currentPhase);
 			for (var p : parents) {

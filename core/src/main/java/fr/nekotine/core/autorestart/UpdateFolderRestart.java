@@ -56,8 +56,13 @@ public class UpdateFolderRestart implements AutoCloseable {
 
 	@Override
 	public void close() {
-		if (!task.isCancelled()) {
+		// Le constructeur a pu échouer (dossier update absent): task et watchService
+		// peuvent alors être null.
+		if (task != null && !task.isCancelled()) {
 			task.cancel();
+		}
+		if (watchService == null) {
+			return;
 		}
 		try {
 			watchService.close();
