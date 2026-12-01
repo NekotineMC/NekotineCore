@@ -19,6 +19,7 @@ import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.combat.MeleeController;
 import fr.nekotine.core.combat.MeleePositioning;
+import fr.nekotine.core.navigation.ControlPriority;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -236,6 +237,103 @@ class MeleeControllerIT {
 			assertEquals(List.of(), List.copyOf(targetEvents.fails), "PlayerFailMoveEvent fired for the target");
 		} finally {
 			cleanUp(roster, meleeEvents, targetEvents, fight);
+			clear(structure);
+		}
+	}
+
+	/** Keeps the body where it stands. */
+	private static final MeleePositioning STAY = (self, t, standoff) -> self.clone();
+
+	@Test
+	void noHitThroughAWallThenAHitOnceItIsGone() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			// A 2-high, 1-thick stone wall at dz 1, between the bots at dz 0 and dz 2.
+			PaperServer.onMain(() -> structure.platform().fill(-4, FEET_Y, 1, 4, FEET_Y + 1, 1));
+			var target = spawn(roster, TARGET, at(structure, 0, 2));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.onMain(() -> {
+				melee.player().getInventory().setItemInMainHand(new ItemStack(Material.IRON_SWORD));
+				return null;
+			});
+			PaperServer.awaitTicks(30);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPositioning(STAY);
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.ticks >= 60, 400);
+			PaperServer.onMain(() -> {
+				assertTrue(melee.body().getAttackCooldown() >= 1, "the cooldown is not ready");
+				double reach = melee.body().getEntityReach() - MeleeController.REACH_MARGIN;
+				double eyeToBox = distance(melee.player().getEyeLocation().toVector(),
+						target.player().getBoundingBox());
+				assertTrue(eyeToBox <= reach, "the target is out of reach: " + eyeToBox);
+				assertFalse(melee.body().hasLineOfSight(target.player()), "the wall does not block the sight");
+				assertEquals(List.of(), running.hits, "hit through the wall");
+				return null;
+			});
+			int removedAt = PaperServer.onMain(() -> {
+				for (int x = -4; x <= 4; x++) {
+					for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+						structure.world.getBlockAt(structure.cx + x, y, structure.cz + 1).setType(Material.AIR, false);
+					}
+				}
+				return running.ticks;
+			});
+			PaperServer.awaitUntil(() -> !running.hits.isEmpty() || running.ticks >= removedAt + 40, 400);
+			assertFalse(PaperServer.onMain(() -> running.hits.isEmpty()),
+					"no hit within 40 ticks of removing the wall");
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aBrainsAimWinsOverTheController() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			// East of the melee bot: the controller aims at yaw -90.
+			var target = spawn(roster, TARGET, at(structure, 3, 0));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			final int brainFrom = 10;
+			final int brainTo = 29;
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPositioning(STAY);
+				f.controller.engage(f.target.player());
+				var brain = f.melee.body().controls(ControlPriority.BRAIN);
+				f.before = g -> {
+					if (g.ticks >= brainFrom && g.ticks <= brainTo) {
+						brain.setLook(90, -30);
+					}
+				};
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.ticks >= brainTo + 10, 400);
+			PaperServer.onMain(() -> {
+				// looks.get(t): the look applied by tick t, read at the start of tick t + 1.
+				var looks = running.looks;
+				assertTrue(angle(looks.get(brainFrom - 1)[0], -90) < 5,
+						"not aiming at the target before the brain: " + looks.get(brainFrom - 1)[0]);
+				for (int t = brainFrom; t <= brainTo; t++) {
+					assertEquals(90f, looks.get(t)[0], 0.001f, "the brain's yaw lost at tick " + t);
+					assertEquals(-30f, looks.get(t)[1], 0.001f, "the brain's pitch lost at tick " + t);
+				}
+				assertTrue(angle(looks.get(brainTo + 2)[0], -90) < 5,
+						"the look did not turn back to the target: " + looks.get(brainTo + 2)[0]);
+				return null;
+			});
+		} finally {
+			cleanUp(roster, fight);
 			clear(structure);
 		}
 	}
