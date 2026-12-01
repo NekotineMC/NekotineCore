@@ -27,9 +27,6 @@ public interface MeleePositioning {
 	 *            how far from the target the caller wants the body, in blocks; 0 =
 	 *            as close as possible
 	 * @return the goal for the body's walker, in the target's world
-	 * @throws IllegalArgumentException
-	 *             if {@code self} or {@code target} is {@code null}, or
-	 *             {@code standoff} is negative or not finite
 	 */
 	Location goal(Location self, LivingEntity target, double standoff);
 
@@ -37,6 +34,11 @@ public interface MeleePositioning {
 	 * Straight at the target: the goal is on the line from the target to the body,
 	 * {@code standoff} blocks from the target (the target's position with a
 	 * standoff of 0, or when the body stands on it).
+	 *
+	 * <p>
+	 * Its {@link #goal} throws {@link IllegalArgumentException} if {@code self} or
+	 * {@code target} is {@code null}, or {@code standoff} is negative or not
+	 * finite.
 	 */
 	static MeleePositioning closeIn() {
 		return (self, target, standoff) -> {
@@ -51,9 +53,13 @@ public interface MeleePositioning {
 	 * the target to {@code retreat}, {@code max(standoff, 1)} blocks from the
 	 * target, or at {@code retreat} when that is closer to the target.
 	 *
+	 * <p>
+	 * Its {@link #goal} throws {@link IllegalArgumentException} if {@code self} or
+	 * {@code target} is {@code null}, {@code standoff} is negative or not finite,
+	 * or the target is in another world than {@code retreat}.
+	 *
 	 * @param retreat
-	 *            the point the target retreats to; {@link #goal} throws
-	 *            {@link IllegalArgumentException} for a target in another world
+	 *            the point the target retreats to
 	 * @throws IllegalArgumentException
 	 *             if {@code retreat} is {@code null}
 	 */

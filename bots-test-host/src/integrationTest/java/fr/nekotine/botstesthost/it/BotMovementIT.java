@@ -574,6 +574,103 @@ class BotMovementIT {
 	}
 
 	@Test
+	void anotherEntitysVelocityDoesNotMoveTheBot() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Ticks ticks = null;
+		try (var logs = new LogCapture()) {
+			build(structure);
+			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
+			// In tracking range: the bot gets the other bot's motion packets.
+			var other = PaperServer.onMain(() -> roster.spawn("Bot_Other", structure.at(FLOOR_Y + 1).add(-3, 0, 0)));
+			PaperServer.awaitTicks(10);
+			register(events);
+			var start = location(bot);
+			var otherStart = location(other);
+			var pushes = new Ticks(other);
+			ticks = pushes;
+			var pushed = new AtomicInteger();
+			pushes.hook = e -> {
+				if (pushed.getAndIncrement() == 0) {
+					other.player().setVelocity(new Vector(-0.8, 0, 0));
+				}
+			};
+			register(pushes);
+			PaperServer.awaitTicks(20);
+			var end = location(bot);
+			assertTrue(pushed.get() > 0, "the tick hook never ran");
+			assertTrue(otherStart.getX() - location(other).getX() >= 1, "the other bot was not pushed");
+			assertTrue(start.distance(end) < EPSILON,
+					"the other bot's velocity moved the bot: " + start + " -> " + end);
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			assertNoServerMoveWarnings(logs);
+		} finally {
+			cleanUp(roster, events, ticks);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void anExplosionPushesTheBotAway() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		try (var logs = new LogCapture()) {
+			build(structure);
+			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
+			PaperServer.awaitTicks(10);
+			register(events);
+			var start = location(bot);
+			PaperServer.onMain(() -> {
+				// East of the bot, no fire, no block damage.
+				assertTrue(structure.world.createExplosion(start.clone().add(2, 0, 0), 2f, false, false),
+						"the explosion was cancelled");
+				return null;
+			});
+			PaperServer.awaitTicks(20);
+			var end = location(bot);
+			assertTrue(start.getX() - end.getX() > 0.3,
+					"the explosion did not push the bot west: " + start + " -> " + end);
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			assertNoServerMoveWarnings(logs);
+		} finally {
+			cleanUp(roster, events);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aTeleportDropsTheVelocitySentBeforeIt() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		try (var logs = new LogCapture()) {
+			build(structure);
+			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
+			PaperServer.awaitTicks(10);
+			register(events);
+			var target = structure.at(FLOOR_Y + 1).add(-5, 0, -5);
+			PaperServer.onMain(() -> {
+				bot.player().setVelocity(new Vector(0.8, 0, 0));
+				assertTrue(bot.player().teleport(target), "teleport refused");
+				return null;
+			});
+			for (int i = 0; i < 10; i++) {
+				PaperServer.awaitTicks(1);
+				var at = location(bot);
+				assertTrue(at.distance(target) < EPSILON, "the bot left the teleport target: " + at);
+			}
+			assertOnGroundAt(bot, FLOOR_Y + 1);
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			assertNoServerMoveWarnings(logs);
+		} finally {
+			cleanUp(roster, events);
+			clear(structure);
+		}
+	}
+
+	@Test
 	void sneakAndSprintSendOnePacketPerChange() throws Exception {
 		var roster = roster();
 		var structure = structure();

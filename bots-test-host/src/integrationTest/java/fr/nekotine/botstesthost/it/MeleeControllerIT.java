@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
@@ -28,6 +29,10 @@ import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.bukkit.Bukkit;
@@ -81,7 +86,8 @@ class MeleeControllerIT {
 		final PathWalker targetWalker;
 		final PathFinder finder;
 		final Location retreat;
-		final List<Hit> hits = new ArrayList<>();
+		/** Filled on the main thread, read from the test thread. */
+		final List<Hit> hits = new CopyOnWriteArrayList<>();
 		/** Per melee tick, before the controller ran: the bot's look and heading. */
 		final List<float[]> looks = new ArrayList<>();
 		final List<Float> headings = new ArrayList<>();
@@ -90,6 +96,8 @@ class MeleeControllerIT {
 		volatile boolean cut;
 		/** The walker's status right after {@link MeleeController#disengage()}. */
 		volatile WalkStatus afterDisengage;
+		/** The first exception the controller or walker threw while ticking. */
+		volatile RuntimeException error;
 		volatile Consumer<Fight> before = f -> {
 		};
 
@@ -113,8 +121,14 @@ class MeleeControllerIT {
 				if (retreat != null && !cut) {
 					cut = cuts(melee.player().getLocation(), target.player().getLocation(), retreat);
 				}
-				controller.tick();
-				statuses.add(walker.tick());
+				try {
+					controller.tick();
+					statuses.add(walker.tick());
+				} catch (RuntimeException e) {
+					if (error == null) {
+						error = e;
+					}
+				}
 			} else if (event.getBot() == target && ticks < CHASE_TICKS) {
 				var player = target.player();
 				if (player.isDead()) {
@@ -332,6 +346,111 @@ class MeleeControllerIT {
 						"the look did not turn back to the target: " + looks.get(brainTo + 2)[0]);
 				return null;
 			});
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	/**
+	 * Engages a melee bot walking toward a target 6 blocks away, applies
+	 * {@code leave} to the target on the main thread outside the tick event, then
+	 * checks the controller disengaged cleanly.
+	 */
+	private static void disengagesWhenTheTarget(String why, Consumer<Bot> leave) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 6, 0));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setStandoff(3);
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.ticks >= 5, 200);
+			assertTrue(PaperServer.onMain(() -> running.walker.getStatus() == WalkStatus.WALKING),
+					"the walker is not walking before the target " + why);
+			int at = PaperServer.onMain(() -> {
+				leave.accept(target);
+				return running.ticks;
+			});
+			PaperServer.awaitUntil(() -> running.ticks >= at + 5, 200);
+			PaperServer.onMain(() -> {
+				assertFalse(running.controller.isEngaged(), "still engaged after the target " + why);
+				assertNull(running.controller.getTarget());
+				assertEquals(WalkStatus.IDLE, running.walker.getStatus(), "the walker still walks");
+				assertNull(running.error, "the tick threw after the target " + why);
+				return null;
+			});
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aTargetInAnotherWorldDisengages() throws Exception {
+		disengagesWhenTheTarget("left the world", target -> {
+			var other = Bukkit.getWorlds().stream().filter(w -> !w.equals(target.player().getWorld())).findFirst()
+					.orElseThrow();
+			assertTrue(target.player().teleport(other.getSpawnLocation()), "the teleport was refused");
+		});
+	}
+
+	@Test
+	void aRemovedTargetDisengages() throws Exception {
+		var roster = roster();
+		disengagesWhenTheTarget("was removed", roster::remove);
+	}
+
+	/** Counts the searches of a finder. */
+	private record CountingFinder(PathFinder inner, AtomicInteger searches) implements PathFinder {
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
+			searches.incrementAndGet();
+			return inner.find(from, to, rule);
+		}
+	}
+
+	@Test
+	void aStoppedWalkerRestartsOnlyOnceTheGoalMovedOneBlock() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 6, -6));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var searches = new AtomicInteger();
+			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			var goal = new AtomicReference<>(at(structure, 0, 3));
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPositioning((self, t, standoff) -> goal.get().clone());
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.walker.getStatus() == WalkStatus.ARRIVED, 200);
+			int arrived = searches.get();
+			assertTrue(arrived >= 1, "the walker never searched");
+			// Less than 1 block from the last goal given: no new search.
+			goal.set(at(structure, 0.5, 3));
+			PaperServer.awaitTicks(10);
+			goal.set(at(structure, 0.9, 3));
+			PaperServer.awaitTicks(10);
+			assertEquals(arrived, searches.get(), "searched again while the goal moved less than 1 block");
+			assertEquals(WalkStatus.ARRIVED, PaperServer.onMain(() -> running.walker.getStatus()));
+			// 1.5 blocks from the last goal given: one new search.
+			goal.set(at(structure, 1.5, 3));
+			PaperServer.awaitTicks(20);
+			assertEquals(arrived + 1, searches.get(), "not one new search once the goal moved 1 block or more");
+			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
 			cleanUp(roster, fight);
 			clear(structure);
