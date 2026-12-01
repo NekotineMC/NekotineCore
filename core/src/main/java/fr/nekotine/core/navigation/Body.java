@@ -1,6 +1,10 @@
 package fr.nekotine.core.navigation;
 
 import org.bukkit.Location;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.HumanEntity;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.util.Vector;
 
 /**
@@ -42,9 +46,8 @@ public interface Body {
 	/**
 	 * @return the body's velocity, in blocks per tick, world-space, as the body's
 	 *         own movement produced it: an adapter may return a simulated velocity
-	 *         that ignores velocity the server or a plugin applies (a bot returns
-	 *         its client velocity, which ignores knockback and {@code setVelocity},
-	 *         see {@code Bot})
+	 *         (a bot returns its client velocity, which includes the knockback and
+	 *         {@code setVelocity} the server sent it, see {@code Bot})
 	 */
 	Vector getVelocity();
 
@@ -56,6 +59,31 @@ public interface Body {
 
 	/** @return the body's look pitch, in degrees (Minecraft convention). */
 	float getLookPitch();
+
+	/**
+	 * @return a copy of the body's eye location, with its world, as
+	 *         {@link LivingEntity#getEyeLocation()}
+	 */
+	Location getEyeLocation();
+
+	/**
+	 * @return how far from its eye the body reaches entities, in blocks: the value
+	 *         of its {@link Attribute#ENTITY_INTERACTION_RANGE}
+	 */
+	double getEntityReach();
+
+	/**
+	 * @return the body's attack cooldown, from 0 (just attacked) to 1 (a full
+	 *         strength attack is ready), as {@link HumanEntity#getAttackCooldown()}
+	 *         reads it on the server
+	 */
+	float getAttackCooldown();
+
+	/**
+	 * @return whether the body sees {@code entity}, as
+	 *         {@link LivingEntity#hasLineOfSight(Entity)}
+	 */
+	boolean hasLineOfSight(Entity entity);
 
 	/**
 	 * @return the writer of the body's controls at {@code priority}; the same

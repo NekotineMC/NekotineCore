@@ -7,6 +7,7 @@ import fr.nekotine.core.navigation.ControlArbiter;
 import fr.nekotine.core.navigation.ControlPriority;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
@@ -69,6 +70,30 @@ final class BotControlPort implements Body {
 	public float getLookPitch() {
 		BotBody.requireMainThread();
 		return bot.getLookPitch();
+	}
+
+	@Override
+	public Location getEyeLocation() {
+		BotBody.requireMainThread();
+		return bot.player().getEyeLocation();
+	}
+
+	@Override
+	public double getEntityReach() {
+		BotBody.requireMainThread();
+		return bot.player().getAttribute(Attribute.ENTITY_INTERACTION_RANGE).getValue();
+	}
+
+	@Override
+	public float getAttackCooldown() {
+		BotBody.requireMainThread();
+		return bot.player().getAttackCooldown();
+	}
+
+	@Override
+	public boolean hasLineOfSight(Entity entity) {
+		BotBody.requireMainThread();
+		return bot.player().hasLineOfSight(entity);
 	}
 
 	@Override

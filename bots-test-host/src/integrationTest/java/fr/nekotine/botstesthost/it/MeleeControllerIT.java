@@ -1,0 +1,383 @@
+package fr.nekotine.botstesthost.it;
+
+import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
+import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
+import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
+import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
+import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
+import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
+import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
+import fr.nekotine.core.bot.Bot;
+import fr.nekotine.core.bot.BotRoster;
+import fr.nekotine.core.bot.BotTickEvent;
+import fr.nekotine.core.combat.MeleeController;
+import fr.nekotine.core.combat.MeleePositioning;
+import fr.nekotine.core.navigation.PathFinder;
+import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.PathWalker;
+import fr.nekotine.core.navigation.WalkStatus;
+import fr.nekotine.core.navigation.astar.AStarPathFinder;
+import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.BoundingBox;
+import org.bukkit.util.Vector;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Story 6.1: a melee controller drives a real bot through the control port: it
+ * cuts off a fleeing bot's retreat and hits it within cooldown and reach, and
+ * leaves the bot to its walker once disengaged.
+ */
+class MeleeControllerIT {
+
+	private static final String MELEE = "Bot_Melee";
+
+	private static final String TARGET = "Bot_Target";
+
+	/** Feet level on the platform. */
+	private static final int FEET_Y = FLOOR_Y + 1;
+
+	/** How long the chase runs, in melee bot ticks. */
+	private static final int CHASE_TICKS = 300;
+
+	/** How far the retreat point is from the target's start, along +Z. */
+	private static final int RETREAT_DZ = 20;
+
+	/** One hit of the melee bot on the target. */
+	private record Hit(int tick, double eyeToBox, double reach) {
+	}
+
+	/**
+	 * Runs a melee bot's controller and walker, and a target bot's walker, from
+	 * their own tick events; records the melee bot's hits on the target. Main
+	 * thread only.
+	 */
+	public static final class Fight implements Listener {
+		final Bot melee;
+		final Bot target;
+		final MeleeController controller;
+		final PathWalker walker;
+		final PathWalker targetWalker;
+		final PathFinder finder;
+		final Location retreat;
+		final List<Hit> hits = new ArrayList<>();
+		/** Per melee tick, before the controller ran: the bot's look and heading. */
+		final List<float[]> looks = new ArrayList<>();
+		final List<Float> headings = new ArrayList<>();
+		final List<WalkStatus> statuses = new ArrayList<>();
+		volatile int ticks;
+		volatile boolean cut;
+		/** The walker's status right after {@link MeleeController#disengage()}. */
+		volatile WalkStatus afterDisengage;
+		volatile Consumer<Fight> before = f -> {
+		};
+
+		Fight(Bot melee, Bot target, PathFinder finder, Location retreat) {
+			this.melee = melee;
+			this.target = target;
+			this.finder = finder;
+			this.retreat = retreat;
+			this.walker = new PathWalker(melee.body());
+			this.controller = new MeleeController(melee.body(), walker, finder, PathRule.ANY);
+			this.targetWalker = new PathWalker(target.body());
+		}
+
+		@EventHandler
+		public void onTick(BotTickEvent event) {
+			if (event.getBot() == melee && ticks < CHASE_TICKS) {
+				ticks++;
+				looks.add(new float[]{melee.getLookYaw(), melee.getLookPitch()});
+				headings.add(melee.getHeading());
+				before.accept(this);
+				if (retreat != null && !cut) {
+					cut = cuts(melee.player().getLocation(), target.player().getLocation(), retreat);
+				}
+				controller.tick();
+				statuses.add(walker.tick());
+			} else if (event.getBot() == target && ticks < CHASE_TICKS) {
+				var player = target.player();
+				if (player.isDead()) {
+					return;
+				}
+				double max = player.getAttribute(Attribute.MAX_HEALTH).getValue();
+				if (player.getHealth() < max) {
+					player.setHealth(max);
+				}
+				if (retreat != null && targetWalker.getStatus() != WalkStatus.WALKING
+						&& player.getLocation().distance(retreat) > 1) {
+					targetWalker.walkTo(retreat, finder, PathRule.ANY);
+				}
+				targetWalker.tick();
+			}
+		}
+
+		@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+		public void onHit(EntityDamageByEntityEvent event) {
+			if (event.getDamager().equals(melee.player()) && event.getEntity().equals(target.player())) {
+				hits.add(new Hit(Bukkit.getCurrentTick(),
+						distance(melee.player().getEyeLocation().toVector(), target.player().getBoundingBox()),
+						melee.player().getAttribute(Attribute.ENTITY_INTERACTION_RANGE).getValue()));
+			}
+		}
+
+		boolean done() {
+			return ticks >= CHASE_TICKS;
+		}
+	}
+
+	/**
+	 * @return whether {@code self} is within 1.5 blocks of the segment from
+	 *         {@code target} to {@code retreat}, and closer to {@code retreat} than
+	 *         {@code target}
+	 */
+	static boolean cuts(Location self, Location target, Location retreat) {
+		var a = target.toVector();
+		var ab = retreat.toVector().subtract(a);
+		var p = self.toVector();
+		double length = ab.lengthSquared();
+		double t = length < 1e-9 ? 0 : Math.clamp(p.clone().subtract(a).dot(ab) / length, 0, 1);
+		var closest = a.clone().add(ab.multiply(t));
+		return p.distance(closest) <= 1.5 && self.distance(retreat) < target.distance(retreat);
+	}
+
+	static double distance(Vector eye, BoundingBox box) {
+		double dx = Math.max(Math.max(box.getMinX() - eye.getX(), 0), eye.getX() - box.getMaxX());
+		double dy = Math.max(Math.max(box.getMinY() - eye.getY(), 0), eye.getY() - box.getMaxY());
+		double dz = Math.max(Math.max(box.getMinZ() - eye.getZ(), 0), eye.getZ() - box.getMaxZ());
+		return Math.sqrt(dx * dx + dy * dy + dz * dz);
+	}
+
+	private static PathFinder finder() {
+		return new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
+	}
+
+	private static Location at(Structure structure, double dx, double dz) {
+		return new Location(structure.world, structure.cx + dx + 0.5, FEET_Y, structure.cz + dz + 0.5, 0, 0);
+	}
+
+	private static Bot spawn(BotRoster roster, String name, Location location) throws Exception {
+		return PaperServer.onMain(() -> roster.spawn(name, location));
+	}
+
+	/** Builds a fight on the main thread, gives its first orders and starts it. */
+	private static Fight start(Supplier<Fight> build, Consumer<Fight> order) throws Exception {
+		return PaperServer.onMain(() -> {
+			var fight = build.get();
+			order.accept(fight);
+			Bukkit.getPluginManager().registerEvents(fight, PaperServer.plugin());
+			return fight;
+		});
+	}
+
+	@RepeatedTest(3)
+	void theMeleeBotCutsTheRetreatAndHitsWithinCooldownAndReach() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var meleeEvents = new MoveEvents(MELEE);
+		var targetEvents = new MoveEvents(TARGET);
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.fill(-12, FLOOR_Y, -12, 12, FLOOR_Y, RETREAT_DZ + 8));
+			var target = spawn(roster, TARGET, at(structure, 0, 0));
+			// Beside the target, on the retreat side: both walk at the same speed.
+			var melee = spawn(roster, MELEE, at(structure, 2, 6));
+			PaperServer.onMain(() -> {
+				melee.player().getInventory().setItemInMainHand(new ItemStack(Material.IRON_SWORD));
+				return null;
+			});
+			PaperServer.awaitTicks(20);
+			register(meleeEvents);
+			register(targetEvents);
+			var retreat = at(structure, 0, RETREAT_DZ);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			fight = start(() -> new Fight(melee, target, finder, retreat), f -> {
+				f.controller.setStandoff(0);
+				f.controller.setPositioning(MeleePositioning.cutRetreat(retreat));
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(running::done, CHASE_TICKS * 4);
+			var hits = PaperServer.onMain(() -> List.copyOf(running.hits));
+			double attackSpeed = PaperServer
+					.onMain(() -> melee.player().getAttribute(Attribute.ATTACK_SPEED).getValue());
+			int cooldown = (int) Math.floor(20 / attackSpeed);
+			assertEquals(12, cooldown, "the iron sword's cooldown is not the expected one: " + attackSpeed);
+			assertTrue(PaperServer.onMain(() -> running.cut), "the melee bot never cut the retreat");
+			assertTrue(hits.size() >= 3, "fewer than 3 hits: " + hits);
+			for (int i = 0; i < hits.size(); i++) {
+				var hit = hits.get(i);
+				assertTrue(hit.eyeToBox() <= hit.reach(), "hit " + i + " beyond reach: " + hits);
+				if (i > 0) {
+					assertTrue(hit.tick() - hits.get(i - 1).tick() >= cooldown,
+							"hits " + (i - 1) + " and " + i + " closer than the cooldown: " + hits);
+				}
+			}
+			assertEquals(List.of(), List.copyOf(meleeEvents.fails), "PlayerFailMoveEvent fired for the melee bot");
+			assertEquals(List.of(), List.copyOf(targetEvents.fails), "PlayerFailMoveEvent fired for the target");
+		} finally {
+			cleanUp(roster, meleeEvents, targetEvents, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aDisengagedControllerLeavesTheLookToTheWalker() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 6, 0));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var south = at(structure, 0, -8);
+			var north = at(structure, 0, 8);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			final int disengageAt = 30;
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				// Walk away from the target, so the look (at the target, east) and the
+				// walker's heading (south) differ.
+				f.controller.setPositioning((self, t, standoff) -> south.clone());
+				f.controller.engage(f.target.player());
+				f.before = g -> {
+					if (g.ticks == disengageAt) {
+						g.controller.disengage();
+						g.afterDisengage = g.walker.getStatus();
+						g.walker.walkTo(north, finder, PathRule.ANY);
+					}
+				};
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.ticks >= disengageAt + 20, 400);
+			PaperServer.onMain(() -> {
+				assertFalse(running.controller.isEngaged());
+				assertEquals(WalkStatus.IDLE, running.afterDisengage, "disengage did not stop the walker");
+				// Before disengaging: the controller's aim, not the walker's look.
+				int engagedWalking = 0;
+				for (int i = 10; i < disengageAt; i++) {
+					var heading = running.headings.get(i);
+					if (heading != null) {
+						engagedWalking++;
+						assertTrue(angle(running.looks.get(i)[0], heading) > 45,
+								"the walker's look won while engaged, at tick " + i);
+					}
+				}
+				assertTrue(engagedWalking > 0, "the walker never walked while engaged");
+				// Recorded at the start of a tick: the state of the tick before. From the
+				// tick after disengaging, the look is the walker's.
+				for (int i = disengageAt + 1; i < running.ticks; i++) {
+					var heading = running.headings.get(i);
+					if (heading == null) {
+						continue;
+					}
+					assertTrue(angle(running.looks.get(i)[0], heading) < 1,
+							"the look does not follow the walker at tick " + i + ": " + running.looks.get(i)[0] + " vs "
+									+ heading);
+				}
+				return null;
+			});
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aDeadTargetDisengages() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 6, 0));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setStandoff(3);
+				f.controller.engage(f.target.player());
+				f.before = g -> {
+					if (g.ticks == 10) {
+						g.target.player().setHealth(0);
+					}
+				};
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.ticks >= 15, 200);
+			PaperServer.onMain(() -> {
+				assertFalse(running.controller.isEngaged(), "still engaged on a dead target");
+				assertNull(running.controller.getTarget());
+				assertEquals(WalkStatus.IDLE, running.walker.getStatus(), "the walker still walks");
+				return null;
+			});
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void badCallsAreRejected() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 3, 0));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			var controller = PaperServer.onMain(() -> {
+				var walker = new PathWalker(melee.body());
+				var finder = finder();
+				assertThrows(IllegalArgumentException.class,
+						() -> new MeleeController(null, walker, finder, PathRule.ANY));
+				assertThrows(IllegalArgumentException.class,
+						() -> new MeleeController(melee.body(), null, finder, PathRule.ANY));
+				assertThrows(IllegalArgumentException.class,
+						() -> new MeleeController(melee.body(), walker, null, PathRule.ANY));
+				assertThrows(IllegalArgumentException.class,
+						() -> new MeleeController(melee.body(), walker, finder, null));
+				var built = new MeleeController(melee.body(), walker, finder, PathRule.ANY);
+				assertThrows(IllegalArgumentException.class, () -> built.engage(null));
+				assertThrows(IllegalArgumentException.class, () -> built.setPositioning(null));
+				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(-1));
+				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(Double.NaN));
+				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(Double.POSITIVE_INFINITY));
+				assertFalse(built.isEngaged());
+				// Ticking a disengaged controller writes nothing and does not fail.
+				built.tick();
+				return built;
+			});
+			assertThrows(IllegalStateException.class, () -> controller.engage(target.player()));
+			assertThrows(IllegalStateException.class, controller::tick);
+			assertThrows(IllegalStateException.class, controller::disengage);
+		} finally {
+			cleanUp(roster);
+			clear(structure);
+		}
+	}
+
+	/** @return the absolute difference of two yaws, in degrees, in 0-180 */
+	private static double angle(float a, float b) {
+		double d = Math.abs(((a - b) % 360 + 360) % 360);
+		return Math.min(d, 360 - d);
+	}
+}

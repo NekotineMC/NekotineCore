@@ -62,8 +62,11 @@ import org.bukkit.inventory.EquipmentSlot;
  * one-shots.
  *
  * <p>
- * Not modelled yet: velocity the server or a plugin applies (setVelocity,
- * knockback, explosions) and creative or spectator flight up and down.
+ * Velocity the server sends the bot's own entity (knockback, a plugin's
+ * {@code setVelocity}, explosion knockback) applies as on a client: the bot's
+ * next physics step starts from it, so a hit bot flies back like a player; a
+ * teleport still lands it with no velocity. Not modelled yet: creative or
+ * spectator flight up and down.
  *
  * <p>
  * Setters are main-thread only: off it, they throw
@@ -83,7 +86,8 @@ public interface Bot {
 	/**
 	 * The bot's control port, for navigation strategies (walkers, melee
 	 * controllers) and brains that drive it by {@link ControlPriority}: reads
-	 * (location, client velocity and on-ground, look) and one
+	 * (location, client velocity and on-ground, look, eye, entity reach, attack
+	 * cooldown, line of sight) and one
 	 * {@link fr.nekotine.core.navigation.BodyControls} writer per priority, mapped
 	 * 1:1 onto this bot's controls.
 	 *

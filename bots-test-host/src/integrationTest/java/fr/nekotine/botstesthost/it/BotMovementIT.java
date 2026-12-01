@@ -44,6 +44,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.player.PlayerToggleSprintEvent;
+import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -521,6 +522,48 @@ class BotMovementIT {
 			PaperServer.awaitTicks(15);
 			var end = location(bot);
 			assertTrue(end.distance(target) < EPSILON, "bot did not stay at the teleport target: " + end);
+			assertOnGroundAt(bot, FLOOR_Y + 1);
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			assertNoServerMoveWarnings(logs);
+		} finally {
+			cleanUp(roster, events);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void serverVelocityPushesTheBot() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		try (var logs = new LogCapture()) {
+			build(structure);
+			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
+			PaperServer.awaitTicks(10);
+			register(events);
+			var start = location(bot);
+			var ticks = new Ticks(bot);
+			var pushed = new AtomicInteger();
+			ticks.hook = e -> {
+				if (pushed.getAndIncrement() == 0) {
+					// As knockback does: the server sends the bot's own entity motion. Set
+					// inside the bot's tick event, after its server tick, which would
+					// otherwise apply a tick of ground friction before the motion is sent,
+					// as it does for any player.
+					bot.player().setVelocity(new Vector(0.8, 0, 0));
+				}
+			};
+			register(ticks);
+			PaperServer.awaitTicks(20);
+			var end = location(bot);
+			assertTrue(pushed.get() > 0, "the tick hook never ran");
+			PaperServer.onMain(() -> {
+				HandlerList.unregisterAll(ticks);
+				return null;
+			});
+			assertTrue(end.getX() - start.getX() >= 1,
+					"the velocity did not push the bot along +X: " + start + " -> " + end);
+			assertTrue(Math.abs(end.getZ() - start.getZ()) < EPSILON, "bot drifted on Z: " + start + " -> " + end);
 			assertOnGroundAt(bot, FLOOR_Y + 1);
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
