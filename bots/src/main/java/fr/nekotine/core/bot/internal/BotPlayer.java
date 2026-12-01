@@ -90,6 +90,14 @@ final class BotPlayer extends ServerPlayer {
 	}
 
 	/**
+	 * The client adopts a velocity the server sent (entity motion, explosion
+	 * knockback): the next {@link #simulate} starts from it.
+	 */
+	void setClientVelocity(Vec3 velocity) {
+		clientVelocity = velocity;
+	}
+
+	/**
 	 * @return the client's velocity after the last {@link #simulate}, in blocks per
 	 *         tick
 	 */

@@ -179,6 +179,7 @@ public final class BotBody implements Bot {
 			connection.setupOutboundProtocol(GameProtocols.CLIENTBOUND_TEMPLATE
 					.bind(RegistryFriendlyByteBuf.decorator(server.registryAccess())));
 			var player = new BotPlayer(server, level, profile, ClientInformation.createDefault());
+			connection.ownEntity(player.getId());
 			player.setServerLevel(level);
 			player.snapTo(location.getX(), location.getY(), location.getZ(), location.getYaw(), location.getPitch());
 			server.getPlayerList().placeNewPlayer(connection, player,
@@ -539,10 +540,11 @@ public final class BotBody implements Bot {
 
 	/**
 	 * Sends the controls as a client would: the input if it changed (and the sprint
-	 * command if sprint changed), then one client physics step along the heading
-	 * and the resulting position with the look, then the slot if it changed, then
-	 * the queued one-shots in call order. Stops writing as soon as the connection
-	 * closes; what is left is dropped.
+	 * command if sprint changed), then one client physics step along the heading,
+	 * from the velocity the server last gave the bot if any, and the resulting
+	 * position with the look, then the slot if it changed, then the queued
+	 * one-shots in call order. Stops writing as soon as the connection closes; what
+	 * is left is dropped.
 	 */
 	private void apply() {
 		var input = new Input(forward, backward, left, right, jump, sneak, sprint);
@@ -560,6 +562,8 @@ public final class BotBody implements Bot {
 		if (!connection.isConnected()) {
 			return;
 		}
+		// Knockback and setVelocity, as the client takes them before its tick.
+		handle.setClientVelocity(connection.takeVelocity(handle.clientVelocity()));
 		var target = handle.simulate(input, heading != null ? heading : lookYaw, lookPitch);
 		writeInbound(new ServerboundMovePlayerPacket.PosRot(target, lookYaw, lookPitch, handle.clientOnGround(),
 				handle.clientHorizontalCollision()));

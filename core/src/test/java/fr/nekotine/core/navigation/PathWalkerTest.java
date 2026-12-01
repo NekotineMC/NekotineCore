@@ -172,6 +172,26 @@ class PathWalkerTest {
 		}
 
 		@Override
+		public Location getEyeLocation() {
+			return new Location(world, x, y + 1.62, z);
+		}
+
+		@Override
+		public double getEntityReach() {
+			return 3;
+		}
+
+		@Override
+		public float getAttackCooldown() {
+			return 1;
+		}
+
+		@Override
+		public boolean hasLineOfSight(Entity entity) {
+			return true;
+		}
+
+		@Override
 		public BodyControls controls(ControlPriority priority) {
 			return arbiter.writer(priority);
 		}

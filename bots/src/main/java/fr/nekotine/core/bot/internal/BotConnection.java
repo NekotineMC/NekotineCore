@@ -11,15 +11,19 @@ import net.minecraft.network.protocol.BundlePacket;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
+import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The bot's server-side connection. {@link #send} may run on any thread: it
  * only records what the bot must answer or adopt (latest teleport id,
- * keep-alive ids, latest held slot, a respawn) in thread-safe fields; the bot
- * answers from its tick, on the main thread.
+ * keep-alive ids, latest held slot, a respawn, the velocity the server gives
+ * the bot's own entity) in thread-safe fields; the bot answers from its tick,
+ * on the main thread.
  */
 final class BotConnection extends Connection {
 
@@ -34,6 +38,18 @@ final class BotConnection extends Connection {
 	private final AtomicInteger pendingHeldSlot = new AtomicInteger(NO_SLOT);
 
 	private final AtomicBoolean pendingRespawn = new AtomicBoolean();
+
+	/** The bot's own entity id, set once its player exists. */
+	private volatile int ownEntityId = Integer.MIN_VALUE;
+
+	/** Guards {@link #pendingMotion} and {@link #pendingPush}. */
+	private final Object motionLock = new Object();
+
+	/** The latest velocity the server set on the bot's entity, or {@code null}. */
+	private Vec3 pendingMotion;
+
+	/** Explosion knockback received since, added on top. */
+	private Vec3 pendingPush = Vec3.ZERO;
 
 	/**
 	 * Paper's packet limiter counter, or {@code null} if this Paper build has none
@@ -64,7 +80,26 @@ final class BotConnection extends Connection {
 
 	private void record(Packet<?> packet) {
 		switch (packet) {
-			case ClientboundPlayerPositionPacket position -> pendingTeleportId.set(position.id());
+			case ClientboundPlayerPositionPacket position -> {
+				// The client lands on the teleport target with no velocity: what came
+				// before is gone.
+				synchronized (motionLock) {
+					pendingMotion = null;
+					pendingPush = Vec3.ZERO;
+				}
+				pendingTeleportId.set(position.id());
+			}
+			case ClientboundSetEntityMotionPacket motion when motion.id() == ownEntityId -> {
+				synchronized (motionLock) {
+					pendingMotion = motion.movement();
+					pendingPush = Vec3.ZERO;
+				}
+			}
+			case ClientboundExplodePacket explosion when explosion.playerKnockback().isPresent() -> {
+				synchronized (motionLock) {
+					pendingPush = pendingPush.add(explosion.playerKnockback().get());
+				}
+			}
 			case ClientboundKeepAlivePacket keepAlive -> pendingKeepAlives.add(keepAlive.getId());
 			case ClientboundSetHeldSlotPacket heldSlot -> pendingHeldSlot.set(heldSlot.slot());
 			case ClientboundRespawnPacket _ -> pendingRespawn.set(true);
@@ -107,6 +142,30 @@ final class BotConnection extends Connection {
 	 */
 	int takeHeldSlot() {
 		return pendingHeldSlot.getAndSet(NO_SLOT);
+	}
+
+	/** Sets the bot's own entity id, whose motion packets the bot adopts. */
+	void ownEntity(int id) {
+		ownEntityId = id;
+	}
+
+	/**
+	 * Takes the velocity the server gave the bot since the last call, as a client
+	 * applies it: the latest entity motion replaces {@code current}, then the
+	 * explosion knockback received after it is added.
+	 *
+	 * @return the client's new velocity, or {@code current} if nothing came
+	 */
+	Vec3 takeVelocity(Vec3 current) {
+		synchronized (motionLock) {
+			if (pendingMotion == null && pendingPush.equals(Vec3.ZERO)) {
+				return current;
+			}
+			var velocity = (pendingMotion != null ? pendingMotion : current).add(pendingPush);
+			pendingMotion = null;
+			pendingPush = Vec3.ZERO;
+			return velocity;
+		}
 	}
 
 	/** @return whether the server sent a respawn since the last call. */
