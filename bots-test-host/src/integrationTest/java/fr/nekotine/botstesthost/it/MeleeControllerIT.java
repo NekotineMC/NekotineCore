@@ -458,6 +458,74 @@ class MeleeControllerIT {
 	}
 
 	@Test
+	void aStuckWalkerRestartsOnTheSameGoalWhileTheTargetIsOutOfReach() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 6, -6));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var searches = new AtomicInteger();
+			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			// In mid-air, never reached: the walker gets stuck, and the goal never moves.
+			var goal = at(structure, 0, 3).add(0, 6, 0);
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPositioning((self, t, standoff) -> goal.clone());
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.walker.getStatus() == WalkStatus.STUCK, 200);
+			int stuck = searches.get();
+			int stuckAt = running.ticks;
+			assertTrue(stuck >= 1, "the walker never searched");
+			// Searches land asynchronously: wait for two restarts, however long they take.
+			PaperServer.awaitUntil(() -> searches.get() >= stuck + 2, 250);
+			int restarts = searches.get() - stuck;
+			int elapsed = running.ticks - stuckAt;
+			assertTrue(restarts <= elapsed / MeleeController.RETRY_TICKS + 1,
+					restarts + " restarts in " + elapsed + " ticks: more than one per " + MeleeController.RETRY_TICKS);
+			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aStuckWalkerDoesNotRestartWhileTheTargetIsInReach() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			// A wall behind the target: knockback cannot push it out of reach.
+			PaperServer.onMain(() -> structure.platform().fill(-1, FEET_Y, 3, 1, FEET_Y + 2, 3));
+			var target = spawn(roster, TARGET, at(structure, 0, 2));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(20);
+			var searches = new AtomicInteger();
+			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			// Straight above the melee bot, never reached: it gets stuck where it stands.
+			var goal = at(structure, 0, 0).add(0, 6, 0);
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPositioning((self, t, standoff) -> goal.clone());
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.walker.getStatus() == WalkStatus.STUCK, 200);
+			int stuck = searches.get();
+			PaperServer.awaitTicks(MeleeController.RETRY_TICKS * 3);
+			assertFalse(running.hits.isEmpty(), "the target was never in reach");
+			assertEquals(stuck, searches.get(), "a stuck walker restarted while the target was in reach");
+			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
 	void aDisengagedControllerLeavesTheLookToTheWalker() throws Exception {
 		var roster = roster();
 		var structure = structure();
