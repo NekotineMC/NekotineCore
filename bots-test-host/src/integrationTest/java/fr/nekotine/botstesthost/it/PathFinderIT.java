@@ -282,6 +282,8 @@ class PathFinderIT {
 			var path = find(structure, blocked, 0, 0, 5, 5, OVER_THE_COURSE).result();
 			assertTrue(path.canReachFinalPoint(), "goal not reached: " + points(path));
 			assertAdjacent(path);
+			assertTrue(points(path).contains(point(structure, 3, FEET_Y + 3, 3)),
+					"the path does not go over the course: " + points(path));
 			assertFalse(hops(path, point(structure, 1, FEET_Y + 1, 1), point(structure, 2, FEET_Y + 2, 2)),
 					"the blocked corner is cut: " + points(path));
 		} finally {

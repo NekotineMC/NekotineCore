@@ -20,16 +20,20 @@ import java.util.Arrays;
  * blocks lower. A diagonal move, walk, step or drop, never cuts a corner: both
  * side columns must be {@link Cell#OPEN} (no door) at every level the body
  * passes through (feet and head on a walk, y to y+2 on a step up, the landing
- * feet to y+1 on a drop), and neither end may be a door. Cells are the grid's,
- * except where the rule's {@link PathRule#passage} overrides a block the view
- * covers ({@link Passage#OPEN} reads as {@link Cell#OPEN},
- * {@link Passage#FLOOR} as {@link Cell#SOLID}, {@link Passage#BLOCKED} as
- * {@link Cell#BLOCKED}); each block is read once per search. On top of that,
- * the rule's {@link PathRule#allows} only removes positions and its
- * {@link PathRule#cost} adds cost; it is never asked about the start, but is
- * asked about every block the body's feet pass through: a diagonal's two sides
- * at every feet level passed (y and y+1 on a step up, the landing to y on a
- * drop), a drop's edge and the levels it falls through.
+ * feet to y+1 on a drop), and neither end may be a door. So a diagonal step or
+ * drop only takes an outside corner (a lone block, the corner of a ledge): onto
+ * a wide step or off a straight ledge, the side is the step or the ledge
+ * itself, and the path zigzags. A diagonal step also needs the block above the
+ * source head {@link Cell#OPEN}, where a straight step only needs it passable.
+ * Cells are the grid's, except where the rule's {@link PathRule#passage}
+ * overrides a block the view covers ({@link Passage#OPEN} reads as
+ * {@link Cell#OPEN}, {@link Passage#FLOOR} as {@link Cell#SOLID},
+ * {@link Passage#BLOCKED} as {@link Cell#BLOCKED}); each block is read once per
+ * search. On top of that, the rule's {@link PathRule#allows} only removes
+ * positions and its {@link PathRule#cost} adds cost; it is never asked about
+ * the start, but is asked about every block the body's feet pass through: a
+ * diagonal's two sides at every feet level passed (y and y+1 on a step up, the
+ * landing to y on a drop), a drop's edge and the levels it falls through.
  *
  * <h2>Determinism</h2>
  *
