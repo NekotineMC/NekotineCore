@@ -46,9 +46,10 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@link #setPace} picks walking or sprinting, {@link Pace#WALK} by default.
  * The pace is kept across walks, stops and arrivals, and a change applies from
  * the next tick's write, also mid-walk (no neutral tick, the path and stuck
- * delay are kept). The walker only holds the sprint key; the server decides
- * whether the body sprints (not while hungry), and the body's own rules resend
- * the sprint start after the server cleared it.
+ * delay are kept). The walker only holds the sprint key: a bot sends
+ * START_SPRINTING on each press, whatever its food, and resends it after the
+ * server cleared sprinting by its own rules; no fallback for a hungry body is
+ * modelled.
  *
  * <h2>Paths</h2>
  *

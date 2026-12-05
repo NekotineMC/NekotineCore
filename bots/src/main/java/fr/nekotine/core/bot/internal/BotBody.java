@@ -555,29 +555,32 @@ public final class BotBody implements Bot {
 
 	/**
 	 * Sends the controls as a client would: the input if it changed (and the sprint
-	 * command if sprint changed), or else START_SPRINTING again if the server
-	 * cleared the sprinting of a bot that holds sprint and could sprint (see
-	 * {@link #shouldResyncSprint}), then one client physics step along the heading,
-	 * from the velocity the server last gave the bot if any, and the resulting
-	 * position with the look, then the slot if it changed, then the queued
-	 * one-shots in call order. Stops writing as soon as the connection closes; what
-	 * is left is dropped.
+	 * command if sprint changed), START_SPRINTING again if sprint did not change
+	 * but the server cleared the sprinting of a bot that holds sprint and could
+	 * sprint (see {@link #shouldResyncSprint}), then one client physics step along
+	 * the heading, from the velocity the server last gave the bot if any, and the
+	 * resulting position with the look, then the slot if it changed, then the
+	 * queued one-shots in call order. Stops writing as soon as the connection
+	 * closes; what is left is dropped.
 	 */
 	private void apply() {
 		applySteps++;
 		var input = new Input(forward, backward, left, right, jump, sneak, sprint);
+		boolean sprintChanged = input.sprint() != sentInput.sprint();
 		if (!input.equals(sentInput)) {
-			var previous = sentInput;
 			sentInput = input;
 			writeInbound(new ServerboundPlayerInputPacket(input));
-			if (input.sprint() != previous.sprint() && connection.isConnected()) {
+			if (sprintChanged && connection.isConnected()) {
 				lastSprintCommand = applySteps;
 				writeInbound(new ServerboundPlayerCommandPacket(handle,
 						input.sprint()
 								? ServerboundPlayerCommandPacket.Action.START_SPRINTING
 								: ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
 			}
-		} else if (shouldResyncSprint(input)) {
+		}
+		// Also on a tick another key changed (a jump on a step): only a sprint
+		// change sends its own command.
+		if (!sprintChanged && connection.isConnected() && shouldResyncSprint(input)) {
 			lastSprintCommand = applySteps;
 			writeInbound(
 					new ServerboundPlayerCommandPacket(handle, ServerboundPlayerCommandPacket.Action.START_SPRINTING));
@@ -609,15 +612,15 @@ public final class BotBody implements Bot {
 	/**
 	 * Whether to resend START_SPRINTING with an unchanged input, as a client
 	 * holding the sprint key does once the server cleared its sprinting (a sprint
-	 * hit, damage, a cancelled toggle): sprint and forward held, sneak released,
-	 * the server not sprinting, the player able to sprint (enough food, or flight
+	 * hit, a cancelled toggle): alive, sprint and forward held, sneak released, the
+	 * server not sprinting, the player able to sprint (enough food, or flight
 	 * allowed), and at least {@value #SPRINT_RESYNC_TICKS} apply steps since the
 	 * last sprint command, so a plugin refusing every toggle gets one retry per
 	 * {@value #SPRINT_RESYNC_TICKS} ticks, not a flood.
 	 */
 	private boolean shouldResyncSprint(Input input) {
-		return input.sprint() && input.forward() && !input.shift() && !handle.isSprinting() && hasEnoughFoodToSprint()
-				&& applySteps - lastSprintCommand >= SPRINT_RESYNC_TICKS;
+		return input.sprint() && input.forward() && !input.shift() && handle.isAlive() && !handle.isSprinting()
+				&& hasEnoughFoodToSprint() && applySteps - lastSprintCommand >= SPRINT_RESYNC_TICKS;
 	}
 
 	/**

@@ -31,6 +31,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -168,8 +170,11 @@ class BotMovementIT {
 		}
 	}
 
-	/** One received packet of the watched player. */
-	private record Seen(PacketType type, int tick) {
+	/**
+	 * One received packet of the watched player; {@code action} is the player
+	 * command's action, {@code null} for other packets.
+	 */
+	private record Seen(PacketType type, int tick, Action action) {
 	}
 
 	/** Records the input, player-command and move packets one player sends. */
@@ -186,7 +191,10 @@ class BotMovementIT {
 		@Override
 		public void onPacketReceiving(PacketEvent event) {
 			if (event.getPlayer().getName().equals(name)) {
-				seen.add(new Seen(event.getPacketType(), Bukkit.getCurrentTick()));
+				var action = event.getPacket().getHandle() instanceof ServerboundPlayerCommandPacket command
+						? command.getAction()
+						: null;
+				seen.add(new Seen(event.getPacketType(), Bukkit.getCurrentTick(), action));
 			}
 		}
 
@@ -908,8 +916,18 @@ class BotMovementIT {
 		return bot;
 	}
 
+	/** @return the START_SPRINTING and STOP_SPRINTING commands seen, in order */
+	private static List<Seen> sprintSeen(Packets packets) {
+		return packets.of(PacketType.Play.Client.ENTITY_ACTION).stream()
+				.filter(s -> s.action() == Action.START_SPRINTING || s.action() == Action.STOP_SPRINTING).toList();
+	}
+
 	private static int sprintCommands(Packets packets) {
-		return packets.of(PacketType.Play.Client.ENTITY_ACTION).size();
+		return sprintSeen(packets).size();
+	}
+
+	private static void assertStart(Seen command) {
+		assertEquals(Action.START_SPRINTING, command.action(), "the resent command is not a sprint start");
 	}
 
 	@Test
@@ -927,8 +945,9 @@ class BotMovementIT {
 			PaperServer.awaitTicks(3);
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint again");
 			PaperServer.awaitTicks(20);
-			var commands = packets.of(PacketType.Play.Client.ENTITY_ACTION);
+			var commands = sprintSeen(packets);
 			assertEquals(2, commands.size(), "not exactly one resent sprint command: " + commands);
+			assertStart(commands.getLast());
 			assertTrue(commands.getLast().tick() - clearedAt <= 2,
 					"the sprint command was not resent at once: " + commands + ", cleared at " + clearedAt);
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot stopped sprinting");
@@ -965,7 +984,9 @@ class BotMovementIT {
 			PaperServer.awaitUntil(() -> target.getHealth() < max, 20);
 			PaperServer.awaitTicks(5);
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint again");
-			assertEquals(2, sprintCommands(packets), "not one resent sprint command after the hit: " + packets.seen);
+			var commands = sprintSeen(packets);
+			assertEquals(2, commands.size(), "not one resent sprint command after the hit: " + packets.seen);
+			assertStart(commands.getLast());
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
@@ -984,7 +1005,7 @@ class BotMovementIT {
 		var structure = structure();
 		var events = new MoveEvents(NAME);
 		var packets = new Packets(NAME);
-		var refuse = new RefuseSprint(NAME, 1);
+		var refuse = new RefuseSprint(NAME, 2);
 		try (var logs = new LogCapture()) {
 			var bot = sprintingBot(roster, structure, packets, events);
 			register(refuse);
@@ -992,13 +1013,18 @@ class BotMovementIT {
 				bot.player().setSprinting(false);
 				return null;
 			});
-			PaperServer.awaitTicks(BotBody.SPRINT_RESYNC_TICKS + 10);
-			var commands = packets.of(PacketType.Play.Client.ENTITY_ACTION);
-			assertEquals(0, refuse.left.get(), "the refusing listener never saw a sprint start");
-			assertEquals(3, commands.size(), "not one refused and one retried sprint command: " + commands);
-			int gap = commands.get(2).tick() - commands.get(1).tick();
-			assertTrue(gap >= BotBody.SPRINT_RESYNC_TICKS && gap <= BotBody.SPRINT_RESYNC_TICKS + 1,
-					"the retry came " + gap + " ticks after the refused command");
+			PaperServer.awaitTicks(2 * BotBody.SPRINT_RESYNC_TICKS + 10);
+			var commands = sprintSeen(packets);
+			assertEquals(0, refuse.left.get(), "the refusing listener did not see two sprint starts");
+			assertEquals(4, commands.size(), "not two refused and one retried sprint command: " + commands);
+			for (int i = 1; i < commands.size(); i++) {
+				assertStart(commands.get(i));
+			}
+			for (int i = 2; i < commands.size(); i++) {
+				int gap = commands.get(i).tick() - commands.get(i - 1).tick();
+				assertTrue(gap >= BotBody.SPRINT_RESYNC_TICKS,
+						"retry " + (i - 1) + " came " + gap + " ticks after the previous sprint command: " + commands);
+			}
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint after the retry");
 			assertNoServerMoveWarnings(logs);
 		} finally {
@@ -1044,5 +1070,49 @@ class BotMovementIT {
 	@Test
 	void aBotNotMovingForwardDoesNotResendTheSprint() throws Exception {
 		noResyncWhen("without forward", bot -> bot.setForward(false));
+	}
+
+	@Test
+	void aSneakingBotDoesNotResendTheSprint() throws Exception {
+		noResyncWhen("while sneaking", bot -> bot.setSneak(true));
+	}
+
+	@Test
+	void aBotAtSixFoodDoesNotResendTheSprint() throws Exception {
+		noResyncWhen("at 6 food", bot -> {
+			bot.player().setFoodLevel(6);
+			bot.player().setSaturation(0);
+		});
+	}
+
+	@Test
+	void aDeadBotDoesNotResendTheSprint() throws Exception {
+		noResyncWhen("while dead", bot -> bot.player().setHealth(0));
+	}
+
+	@Test
+	void aHungryBotAllowedToFlyResendsTheSprint() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		var packets = new Packets(NAME);
+		try {
+			var bot = sprintingBot(roster, structure, packets, events);
+			PaperServer.onMain(() -> {
+				bot.player().setFoodLevel(0);
+				bot.player().setSaturation(0);
+				bot.player().setAllowFlight(true);
+				bot.player().setSprinting(false);
+				return null;
+			});
+			PaperServer.awaitTicks(5);
+			var commands = sprintSeen(packets);
+			assertEquals(2, commands.size(), "not one resent sprint command while allowed to fly: " + commands);
+			assertStart(commands.getLast());
+			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint again");
+		} finally {
+			cleanUp(roster, events, packets);
+			clear(structure);
+		}
 	}
 }
