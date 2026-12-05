@@ -299,8 +299,13 @@ class PathWalkerTest {
 
 	/** The movement writes of a walking tick heading at {@code yaw}. */
 	private static List<String> walking(float yaw, boolean jump) {
+		return walking(yaw, jump, false);
+	}
+
+	/** The movement writes of a walking tick heading at {@code yaw}, at a pace. */
+	private static List<String> walking(float yaw, boolean jump, boolean sprint) {
 		return List.of("heading " + yaw, "forward true", "backward false", "left false", "right false", "jump " + jump,
-				"sneak false", "sprint false");
+				"sneak false", "sprint " + sprint);
 	}
 
 	private static List<String> movement(List<String> applied) {
@@ -729,5 +734,86 @@ class PathWalkerTest {
 		assertEquals(runs.getFirst(), runs.get(1));
 		assertEquals(runs.getFirst(), runs.get(2));
 		assertEquals("ARRIVED", runs.getFirst().get(runs.getFirst().size() - NEUTRAL.size() - 1));
+	}
+
+	// Story 7.1: pace.
+
+	@Test
+	void thePaceIsWalkByDefaultAndNullOrOffMainIsRejected() {
+		var walker = walker();
+		assertEquals(Pace.WALK, walker.getPace());
+		assertThrows(IllegalArgumentException.class, () -> walker.setPace(null));
+		onMain = false;
+		assertThrows(IllegalStateException.class, () -> walker.setPace(Pace.SPRINT));
+		onMain = true;
+		assertEquals(Pace.WALK, walker.getPace(), "a rejected call changed the pace");
+		walker.follow(path(0, 0, 0, 0, 0, 1, 0, 0, 2));
+		walker.tick();
+		assertEquals(walking(0f, false, false), movement(body.applied()), "the default pace sprinted");
+	}
+
+	@Test
+	void aSprintPaceHoldsSprintWhileDrivingAndReleasesItWhenStopping() {
+		var walker = walker();
+		walker.setPace(Pace.SPRINT);
+		walker.follow(path(0, 0, 0, 0, 0, 1, 0, 0, 2));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		// Arrived: neutral, sprint released.
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()));
+		assertEquals(Pace.SPRINT, walker.getPace(), "the pace was not kept after arriving");
+
+		// Stopped: neutral.
+		body.at(0.5, 0, 0.5);
+		walker.follow(path(0, 0, 0, 0, 0, 1, 0, 0, 2));
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		walker.stop();
+		assertEquals(NEUTRAL, movement(body.applied()));
+
+		// Stuck: neutral.
+		var stuck = walker(2);
+		stuck.setPace(Pace.SPRINT);
+		stuck.follow(path(0, 0, 0, 0, 0, 1, 0, 0, 2));
+		stuck.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		assertEquals(WalkStatus.STUCK, stuck.tick());
+		assertEquals(NEUTRAL, movement(body.applied()));
+
+		// Waiting for the first path of a goal: sprint released.
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), new ManualFinder(), PathRule.ANY);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()));
+	}
+
+	@Test
+	void aPaceChangedMidWalkAppliesAtTheNextTickKeepingThePathAndStuckDelay() {
+		var walker = walker(3);
+		var path = path(0, 0, 0, 0, 0, 1, 0, 0, 2);
+		walker.follow(path);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, false), movement(body.applied()));
+		walker.setPace(Pace.SPRINT);
+		assertEquals(List.of(), body.applied(), "setPace wrote before the next tick");
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, true), movement(body.applied()), "not sprinting, or a neutral tick");
+		assertSame(path, walker.getPath());
+		// No progress since follow: the third tick is the stuck delay's last.
+		assertEquals(WalkStatus.STUCK, walker.tick(), "the pace change restarted the stuck delay");
+		assertEquals(NEUTRAL, movement(body.applied()));
+
+		var back = walker();
+		back.setPace(Pace.SPRINT);
+		back.follow(path);
+		back.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		back.setPace(Pace.WALK);
+		back.tick();
+		assertEquals(walking(0f, false, false), movement(body.applied()));
 	}
 }

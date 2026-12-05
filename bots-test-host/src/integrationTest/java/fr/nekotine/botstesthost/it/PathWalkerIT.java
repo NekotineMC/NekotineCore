@@ -20,6 +20,7 @@ import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.HintedPathResult;
+import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -106,6 +107,10 @@ class PathWalkerIT {
 		final List<Boolean> forwardHeld = new ArrayList<>();
 		final List<Boolean> hadPath = new ArrayList<>();
 		final List<Point> feet = new ArrayList<>();
+		/**
+		 * Per tick, before the walker ran: whether the server had the bot sprinting.
+		 */
+		final List<Boolean> sprinting = new ArrayList<>();
 		volatile Consumer<Walk> before = w -> {
 		};
 
@@ -123,6 +128,7 @@ class PathWalkerIT {
 			var location = bot.player().getLocation();
 			locations.add(location);
 			forwardHeld.add(bot.isForward());
+			sprinting.add(bot.player().isSprinting());
 			var point = Point.of(location);
 			if (feet.isEmpty() || !feet.getLast().equals(point)) {
 				feet.add(point);
@@ -430,6 +436,83 @@ class PathWalkerIT {
 			cleanUp(roster, events, walk);
 			clear(structure);
 		}
+	}
+
+	/** Start and end of the straight runway walk, along +Z. */
+	private static final int RUNWAY_FROM = -8;
+
+	private static final int RUNWAY_TO = 16;
+
+	private record PacedRun(int ticks, List<Boolean> sprinting, List<WalkStatus> phases, boolean sprintAfter) {
+	}
+
+	/**
+	 * Spawns a bot at the runway's start and follows a straight flat path of
+	 * {@code RUNWAY_TO - RUNWAY_FROM} blocks to its end, starting at {@code pace};
+	 * {@code before} runs at each tick before the walker.
+	 */
+	private static PacedRun runway(Pace pace, Consumer<Walk> before) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> structure.fill(-2, FLOOR_Y, RUNWAY_FROM - 2, 2, FLOOR_Y, RUNWAY_TO + 2));
+			var bot = spawn(roster, structure, 0, RUNWAY_FROM);
+			register(events);
+			var points = new ArrayList<Location>();
+			for (int dz = RUNWAY_FROM; dz <= RUNWAY_TO; dz++) {
+				points.add(new Location(structure.world, structure.cx, FEET_Y, structure.cz + dz));
+			}
+			var path = new Plain(points, true);
+			walk = start(bot, w -> {
+				w.setPace(pace);
+				w.follow(path);
+			}, before);
+			awaitDone(walk);
+			PaperServer.awaitTicks(5);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new PacedRun(w.statuses.size(), List.copyOf(w.sprinting), w.phases(),
+					bot.isSprint() || bot.player().isSprinting()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+			var end = PaperServer.onMain(() -> bot.player().getLocation());
+			assertTrue(horizontalDistance(end, at(structure, 0, FEET_Y, RUNWAY_TO)) <= 1,
+					"stopped away from the runway's end: " + end);
+			assertFalse(run.sprintAfter(), "still sprinting after arriving");
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			return run;
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aSprintPaceCoversAStraightPathFasterAndStopsSprintingOnArrival() throws Exception {
+		var walking = runway(Pace.WALK, w -> {
+		});
+		assertFalse(walking.sprinting().contains(true), "sprinted at walking pace");
+		var sprinting = runway(Pace.SPRINT, w -> {
+		});
+		long sprintTicks = sprinting.sprinting().stream().filter(b -> b).count();
+		assertTrue(sprintTicks >= sprinting.ticks() / 2,
+				"the server did not keep the bot sprinting: " + sprinting.sprinting());
+		assertTrue(sprinting.ticks() < walking.ticks() * 0.85,
+				"sprinting took " + sprinting.ticks() + " ticks, walking " + walking.ticks());
+	}
+
+	@Test
+	void aPaceChangedMidWalkMakesTheBotSprint() throws Exception {
+		final int switchAt = 20;
+		var run = runway(Pace.WALK, w -> {
+			if (w.statuses.size() == switchAt) {
+				w.walker.setPace(Pace.SPRINT);
+			}
+		});
+		assertTrue(run.ticks() > switchAt + 10, "arrived too soon: " + run.ticks());
+		assertFalse(run.sprinting().subList(0, switchAt + 1).contains(true), "sprinted before the switch");
+		assertTrue(run.sprinting().subList(switchAt + 1, run.ticks()).contains(true),
+				"the server never had the bot sprinting after the switch: " + run.sprinting());
 	}
 
 	@Test
