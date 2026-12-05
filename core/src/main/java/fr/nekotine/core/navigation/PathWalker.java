@@ -30,13 +30,26 @@ import org.bukkit.inventory.EquipmentSlot;
  *
  * <p>
  * Each tick spent {@link WalkStatus#WALKING} writes the whole movement group
- * (heading toward the next point, forward held, jump on a step, every other key
- * released) and a look toward the next point; to open a door it also writes
- * hands. When it stops ({@link WalkStatus#ARRIVED}, {@link WalkStatus#STUCK} or
- * {@link #stop()}), it writes neutral movement once (every key released,
- * heading {@code null}), then nothing until it gets a new path or goal. The
- * walker never sprints, sneaks, swims, climbs, closes doors, smooths paths,
- * teleports or sets velocity: the body's own physics move it.
+ * (heading toward the next point, forward held, jump on a step, sprint held at
+ * {@link Pace#SPRINT}, every other key released) and a look toward the next
+ * point; to open a door it also writes hands. While it waits for the first path
+ * of a goal, and when it stops ({@link WalkStatus#ARRIVED},
+ * {@link WalkStatus#STUCK} or {@link #stop()}), it writes neutral movement
+ * (every key released, sprint included, heading {@code null}); once stopped, it
+ * then writes nothing until it gets a new path or goal. The walker never
+ * sneaks, swims, climbs, closes doors, smooths paths, teleports or sets
+ * velocity: the body's own physics move it.
+ *
+ * <h2>Pace</h2>
+ *
+ * <p>
+ * {@link #setPace} picks walking or sprinting, {@link Pace#WALK} by default.
+ * The pace is kept across walks, stops and arrivals, and a change applies from
+ * the next tick's write, also mid-walk (no neutral tick, the path and stuck
+ * delay are kept). The walker only holds the sprint key: a bot sends
+ * START_SPRINTING on each press, whatever its food, and resends it after the
+ * server cleared sprinting by its own rules; no fallback for a hungry body is
+ * modelled.
  *
  * <h2>Paths</h2>
  *
@@ -80,9 +93,9 @@ import org.bukkit.inventory.EquipmentSlot;
  *
  * <p>
  * The same world and inputs give the same walk. Main thread only:
- * {@link #follow}, {@link #walkTo}, {@link #stop} and {@link #tick} throw
- * {@link IllegalStateException} off it. Exceptions thrown while ticking (by the
- * body or the finder) propagate to the caller.
+ * {@link #follow}, {@link #walkTo}, {@link #stop}, {@link #setPace} and
+ * {@link #tick} throw {@link IllegalStateException} off it. Exceptions thrown
+ * while ticking (by the body or the finder) propagate to the caller.
  */
 public final class PathWalker {
 
@@ -167,6 +180,8 @@ public final class PathWalker {
 
 	/** Tick of the last door click, or a value long ago. */
 	private long lastDoorClick = Long.MIN_VALUE / 2;
+
+	private Pace pace = Pace.WALK;
 
 	// Goal mode.
 
@@ -370,6 +385,28 @@ public final class PathWalker {
 		openDoor(location);
 		searchIfMoved();
 		return status;
+	}
+
+	/**
+	 * Sets the pace, from the next tick's write; kept across walks.
+	 * {@link Pace#WALK} by default.
+	 *
+	 * @throws IllegalStateException
+	 *             if not called on the main thread
+	 * @throws IllegalArgumentException
+	 *             if {@code pace} is {@code null}
+	 */
+	public void setPace(Pace pace) {
+		requireMainThread();
+		if (pace == null) {
+			throw new IllegalArgumentException("pace is null");
+		}
+		this.pace = pace;
+	}
+
+	/** @return the pace */
+	public Pace getPace() {
+		return pace;
 	}
 
 	/** @return the status of the last {@link #tick()}, or after the last call */
@@ -592,7 +629,7 @@ public final class PathWalker {
 		controls.setRight(false);
 		controls.setJump(jump);
 		controls.setSneak(false);
-		controls.setSprint(false);
+		controls.setSprint(forward && pace == Pace.SPRINT);
 	}
 
 	private void neutral() {

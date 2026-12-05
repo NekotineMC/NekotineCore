@@ -21,6 +21,7 @@ import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.combat.MeleeController;
 import fr.nekotine.core.combat.MeleePositioning;
 import fr.nekotine.core.navigation.ControlPriority;
+import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -251,6 +252,54 @@ class MeleeControllerIT {
 			assertEquals(List.of(), List.copyOf(targetEvents.fails), "PlayerFailMoveEvent fired for the target");
 		} finally {
 			cleanUp(roster, meleeEvents, targetEvents, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aSprintPaceIsPassedToTheWalkerAndTheBotSprintsWhileClosingIn() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(MELEE);
+		Fight fight = null;
+		try {
+			PaperServer.onMain(() -> structure.platform());
+			var target = spawn(roster, TARGET, at(structure, 0, 8));
+			var melee = spawn(roster, MELEE, at(structure, 0, -8));
+			PaperServer.awaitTicks(20);
+			register(events);
+			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			// Per melee tick, before the controller: walker pace, server sprint, distance.
+			var paces = new CopyOnWriteArrayList<Pace>();
+			var sprinting = new CopyOnWriteArrayList<Boolean>();
+			var distances = new CopyOnWriteArrayList<Double>();
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPace(Pace.SPRINT);
+				f.controller.engage(f.target.player());
+				f.before = g -> {
+					paces.add(g.walker.getPace());
+					sprinting.add(g.melee.player().isSprinting());
+					distances.add(g.melee.player().getLocation().distance(g.target.player().getLocation()));
+				};
+			});
+			var running = fight;
+			assertEquals(Pace.SPRINT, PaperServer.onMain(() -> running.controller.getPace()));
+			PaperServer.awaitUntil(() -> running.ticks >= 40, 400);
+			assertEquals(Pace.WALK, paces.getFirst(), "the walker's pace changed before an engaged tick");
+			assertEquals(Pace.SPRINT, PaperServer.onMain(() -> running.walker.getPace()),
+					"the controller did not pass its pace to the walker");
+			int closingSprints = 0;
+			for (int i = 1; i < sprinting.size(); i++) {
+				assertEquals(Pace.SPRINT, paces.get(i), "the walker's pace at tick " + i);
+				if (sprinting.get(i) && distances.get(i) > 4) {
+					closingSprints++;
+				}
+			}
+			assertTrue(closingSprints >= 5, "the bot did not sprint while closing in: " + sprinting);
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
+		} finally {
+			cleanUp(roster, events, fight);
 			clear(structure);
 		}
 	}
@@ -643,6 +692,8 @@ class MeleeControllerIT {
 				var built = new MeleeController(melee.body(), walker, finder, PathRule.ANY);
 				assertThrows(IllegalArgumentException.class, () -> built.engage(null));
 				assertThrows(IllegalArgumentException.class, () -> built.setPositioning(null));
+				assertThrows(IllegalArgumentException.class, () -> built.setPace(null));
+				assertEquals(Pace.WALK, built.getPace());
 				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(-1));
 				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(Double.NaN));
 				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(Double.POSITIVE_INFINITY));
@@ -654,6 +705,7 @@ class MeleeControllerIT {
 			assertThrows(IllegalStateException.class, () -> controller.engage(target.player()));
 			assertThrows(IllegalStateException.class, controller::tick);
 			assertThrows(IllegalStateException.class, controller::disengage);
+			assertThrows(IllegalStateException.class, () -> controller.setPace(Pace.SPRINT));
 		} finally {
 			cleanUp(roster);
 			clear(structure);
