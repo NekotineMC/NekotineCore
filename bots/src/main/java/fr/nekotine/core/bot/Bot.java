@@ -146,7 +146,16 @@ public interface Bot {
 
 	/**
 	 * Holds or releases the sprint key. The bot sends the matching sprint command
-	 * on each change; client sprint rules (hunger, walls) are not modelled.
+	 * (START_SPRINTING or STOP_SPRINTING) once on each change. While the key stays
+	 * held and the server is not sprinting the bot (it cleared sprinting after a
+	 * sprint hit or damage, or a plugin cancelled the {@code
+	 * PlayerToggleSprintEvent}), the bot resends START_SPRINTING on a later tick,
+	 * as a client does, but only while a vanilla client could sprint: forward held,
+	 * sneak released, and enough food (or flight allowed). It sends at most one
+	 * sprint command every 10 ticks this way, so a plugin that refuses every toggle
+	 * sees one retry every 10 ticks. The client's other sprint-stopping rules
+	 * (walls, letting go of forward) are not modelled: the key stays held until the
+	 * caller releases it.
 	 */
 	void setSprint(boolean sprint);
 
