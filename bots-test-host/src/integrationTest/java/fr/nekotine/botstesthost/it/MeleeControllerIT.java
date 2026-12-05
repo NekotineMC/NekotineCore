@@ -257,7 +257,7 @@ class MeleeControllerIT {
 	}
 
 	@Test
-	void aSprintPaceIsPassedToTheWalkerAndTheBotSprintsWhileClosingIn() throws Exception {
+	void theBotClosesInAtTheWalkersSprintPace() throws Exception {
 		var roster = roster();
 		var structure = structure();
 		var events = new MoveEvents(MELEE);
@@ -274,7 +274,7 @@ class MeleeControllerIT {
 			var sprinting = new CopyOnWriteArrayList<Boolean>();
 			var distances = new CopyOnWriteArrayList<Double>();
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
-				f.controller.setPace(Pace.SPRINT);
+				f.walker.setPace(Pace.SPRINT);
 				f.controller.engage(f.target.player());
 				f.before = g -> {
 					paces.add(g.walker.getPace());
@@ -283,13 +283,11 @@ class MeleeControllerIT {
 				};
 			});
 			var running = fight;
-			assertEquals(Pace.SPRINT, PaperServer.onMain(() -> running.controller.getPace()));
 			PaperServer.awaitUntil(() -> running.ticks >= 40, 400);
-			assertEquals(Pace.WALK, paces.getFirst(), "the walker's pace changed before an engaged tick");
 			assertEquals(Pace.SPRINT, PaperServer.onMain(() -> running.walker.getPace()),
-					"the controller did not pass its pace to the walker");
+					"the controller changed the walker's pace");
 			int closingSprints = 0;
-			for (int i = 1; i < sprinting.size(); i++) {
+			for (int i = 0; i < sprinting.size(); i++) {
 				assertEquals(Pace.SPRINT, paces.get(i), "the walker's pace at tick " + i);
 				if (sprinting.get(i) && distances.get(i) > 4) {
 					closingSprints++;
@@ -692,8 +690,6 @@ class MeleeControllerIT {
 				var built = new MeleeController(melee.body(), walker, finder, PathRule.ANY);
 				assertThrows(IllegalArgumentException.class, () -> built.engage(null));
 				assertThrows(IllegalArgumentException.class, () -> built.setPositioning(null));
-				assertThrows(IllegalArgumentException.class, () -> built.setPace(null));
-				assertEquals(Pace.WALK, built.getPace());
 				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(-1));
 				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(Double.NaN));
 				assertThrows(IllegalArgumentException.class, () -> built.setStandoff(Double.POSITIVE_INFINITY));
@@ -705,7 +701,6 @@ class MeleeControllerIT {
 			assertThrows(IllegalStateException.class, () -> controller.engage(target.player()));
 			assertThrows(IllegalStateException.class, controller::tick);
 			assertThrows(IllegalStateException.class, controller::disengage);
-			assertThrows(IllegalStateException.class, () -> controller.setPace(Pace.SPRINT));
 		} finally {
 			cleanUp(roster);
 			clear(structure);

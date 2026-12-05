@@ -3,7 +3,6 @@ package fr.nekotine.core.combat;
 import fr.nekotine.core.navigation.Body;
 import fr.nekotine.core.navigation.BodyControls;
 import fr.nekotine.core.navigation.ControlPriority;
-import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -49,10 +48,8 @@ import org.bukkit.util.BoundingBox;
  * <h2>Pace</h2>
  *
  * <p>
- * {@link #setPace} picks how fast the body closes in, {@link Pace#WALK} by
- * default. Each engaged tick sets that pace on the walker
- * ({@link PathWalker#setPace}) before moving its goal; the walker keeps it
- * after {@link #disengage()}, until its caller sets another.
+ * The controller never sets the walker's pace: the caller sets it on the walker
+ * ({@link PathWalker#setPace}), and the body closes in at that pace.
  *
  * <h2>Disengage</h2>
  *
@@ -107,8 +104,6 @@ public final class MeleeController {
 	private double standoff;
 
 	private MeleePositioning positioning = MeleePositioning.closeIn();
-
-	private Pace pace = Pace.WALK;
 
 	/** The last goal given to the walker, or {@code null} since engaging. */
 	private Location lastGoal;
@@ -236,28 +231,6 @@ public final class MeleeController {
 	}
 
 	/**
-	 * Sets the pace the walker moves at, from the next engaged tick;
-	 * {@link Pace#WALK} by default.
-	 *
-	 * @throws IllegalStateException
-	 *             if not called on the main thread
-	 * @throws IllegalArgumentException
-	 *             if {@code pace} is {@code null}
-	 */
-	public void setPace(Pace pace) {
-		requireMainThread();
-		if (pace == null) {
-			throw new IllegalArgumentException("pace is null");
-		}
-		this.pace = pace;
-	}
-
-	/** @return the pace */
-	public Pace getPace() {
-		return pace;
-	}
-
-	/**
 	 * Fights for this tick; call it once per body tick, from the body's tick event,
 	 * before ticking the walker. Disengages first if the target died, became
 	 * invalid or left the body's world, then writes nothing this tick.
@@ -304,13 +277,12 @@ public final class MeleeController {
 	}
 
 	/**
-	 * Sets the walker's pace and moves its goal; restarts a walker that stopped
-	 * once the goal moved, or once it stayed stuck {@value #RETRY_TICKS} ticks with
-	 * the target out of reach.
+	 * Moves the walker's goal; restarts a walker that stopped once the goal moved,
+	 * or once it stayed stuck {@value #RETRY_TICKS} ticks with the target out of
+	 * reach.
 	 */
 	private void position(Location self, boolean inReach) {
 		var goal = positioning.goal(self, target, standoff);
-		walker.setPace(pace);
 		var status = walker.getStatus();
 		stuckTicks = status == WalkStatus.STUCK && !inReach ? stuckTicks + 1 : 0;
 		if (status == WalkStatus.WALKING || lastGoal == null || stuckTicks >= RETRY_TICKS
