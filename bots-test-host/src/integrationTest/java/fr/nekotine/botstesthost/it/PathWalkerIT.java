@@ -43,7 +43,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Story 5.3: the walker drives a real bot along A* and vanilla paths over
  * steps, a drop and a door, reports stuck and arrival, follows a moving goal,
- * and walks the same course the same way every time.
+ * and walks the same course the same way every time. Story 7.2: it follows
+ * diagonal steps up and drops.
  */
 class PathWalkerIT {
 
@@ -173,8 +174,11 @@ class PathWalkerIT {
 	}
 
 	private static PathResult find(Bot bot, Location to) throws Exception {
-		return PaperServer.onMain(() -> finder().find(bot.body().getLocation(), to, PathRule.ANY)).get(10,
-				TimeUnit.SECONDS);
+		return find(bot, to, PathRule.ANY);
+	}
+
+	private static PathResult find(Bot bot, Location to, PathRule rule) throws Exception {
+		return PaperServer.onMain(() -> finder().find(bot.body().getLocation(), to, rule)).get(10, TimeUnit.SECONDS);
 	}
 
 	/**
@@ -259,6 +263,52 @@ class PathWalkerIT {
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), first.phases());
 		assertEquals(first, walkCourse(false), "the second walk differs");
 		assertEquals(first, walkCourse(false), "the third walk differs");
+	}
+
+	/**
+	 * Walks the 7.2 diagonal course (three diagonal steps up a pillar staircase, a
+	 * diagonal 3-block drop) from (0,0) to (5,5) along an A* path.
+	 */
+	private static Run walkDiagonalCourse() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				PathFinderIT.diagonalCourse(structure);
+				return null;
+			});
+			var bot = spawn(roster, structure, 0, 0);
+			register(events);
+			var goal = at(structure, 5, FEET_Y, 5);
+			var path = find(bot, goal, PathFinderIT.OVER_THE_COURSE);
+			assertTrue(path.canReachFinalPoint(), "the diagonal course has no path");
+			var top = new Point(structure.cx + 3, FEET_Y + 3, structure.cz + 3);
+			assertTrue(path.getPoints().stream().map(Point::of).toList().contains(top),
+					"the path does not go over the course: " + path.getPoints());
+			walk = start(bot, w -> w.follow(path));
+			awaitDone(walk);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					"arrived away from the goal");
+			assertTrue(run.feet().contains(top), "not over the top pillar: " + run.feet());
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			return run;
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theDiagonalCourseIsWalkedTheSameWayThreeTimes() throws Exception {
+		var first = walkDiagonalCourse();
+		assertEquals(first, walkDiagonalCourse(), "the second walk differs");
+		assertEquals(first, walkDiagonalCourse(), "the third walk differs");
 	}
 
 	@Test

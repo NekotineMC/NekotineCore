@@ -21,7 +21,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Story 5.2: the pure A* search over hand-built cell grids, with no server: the
  * walking model, hints, the caller's rule, unreachable goals, the node budget
- * and determinism. Story 5.4: the rule's passage overrides.
+ * and determinism. Story 5.4: the rule's passage overrides. Story 7.2: diagonal
+ * steps up and drops.
  */
 class AStarSearchTest {
 
@@ -487,5 +488,152 @@ class AStarSearchTest {
 		};
 		assertThrows(IllegalStateException.class,
 				() -> search(new Grid(3, 3), covering(3, 3), rule, new Point(0, 1, 0), new Point(3, 1, 3)));
+	}
+
+	// Story 7.2: diagonal steps up and drops
+
+	/** Whether the path goes straight from one point to the other. */
+	private static boolean hops(AStarSearch.Result result, Point from, Point to) {
+		var points = points(result);
+		for (int i = 1; i < points.size(); i++) {
+			if (points.get(i - 1).equals(from) && points.get(i).equals(to)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Pillars 1, 2 and 3 high at (1,1), (2,2), (3,3): a diagonal staircase of
+	 * isolated blocks. A straight staircase along x 5 to a 3-high block at (4,3)
+	 * reaches the same top, the long way round.
+	 */
+	private static Grid pillarStaircase() {
+		return new Grid(6, 6).solid(1, 1, 1, 1, 1, 1).solid(2, 1, 2, 2, 2, 2).solid(3, 1, 3, 3, 3, 3)
+				.solid(5, 1, 1, 5, 1, 1).solid(5, 1, 2, 5, 2, 2).solid(5, 1, 3, 5, 3, 3).solid(4, 1, 3, 4, 3, 3);
+	}
+
+	@Test
+	void climbsADiagonalPillarStaircase() {
+		var result = search(pillarStaircase(), PathRule.ANY, new Point(0, 1, 0), new Point(3, 4, 3));
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 2, 1), new Point(2, 3, 2), new Point(3, 4, 3)),
+				points(result), "the diagonal staircase is not used");
+		assertEquals(List.of(PathMove.START, PathMove.STEP_UP, PathMove.STEP_UP, PathMove.STEP_UP),
+				List.of(result.moves()));
+		// Without the diagonal staircase, the straight one still gets there.
+		var straight = pillarStaircase().set(Cell.OPEN, 1, 1, 1, 2, 2, 2);
+		var around = search(straight, PathRule.ANY, new Point(0, 1, 0), new Point(3, 4, 3));
+		assertTrue(around.reached(), "goal not reached the long way: " + points(around));
+		assertAdjacent(around);
+	}
+
+	@Test
+	void aDiagonalStepUpCostsLessThanAStraightStepAndAWalk() {
+		// A 1-high platform over x >= 1 and z >= 1: its corner is a diagonal step.
+		var grid = new Grid(3, 3).solid(1, 1, 1, 3, 1, 3);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(1, 2, 1));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 2, 1)), points(result));
+		assertEquals(PathMove.STEP_UP, result.moves()[1]);
+	}
+
+	/** A 1-high pillar at (1,1): the diagonal step up (0,1,0) -> (1,2,1). */
+	private static Grid stepCorner() {
+		return new Grid(2, 2).solid(1, 1, 1, 1, 1, 1);
+	}
+
+	private static final Point STEP_FROM = new Point(0, 1, 0);
+
+	private static final Point STEP_TO = new Point(1, 2, 1);
+
+	@Test
+	void noDiagonalStepUpPastABlockedSideOrADoor() {
+		assertTrue(hops(search(stepCorner(), PathRule.ANY, STEP_FROM, STEP_TO), STEP_FROM, STEP_TO),
+				"the open diagonal step is not used");
+		for (var cell : List.of(Cell.SOLID, Cell.BLOCKED, Cell.DOOR)) {
+			for (int y = 1; y <= 3; y++) {
+				var xSide = stepCorner().set(cell, 1, y, 0, 1, y, 0);
+				assertFalse(hops(search(xSide, PathRule.ANY, STEP_FROM, STEP_TO), STEP_FROM, STEP_TO),
+						"stepped past a " + cell + " side at (1," + y + ",0)");
+				var zSide = stepCorner().set(cell, 0, y, 1, 0, y, 1);
+				assertFalse(hops(search(zSide, PathRule.ANY, STEP_FROM, STEP_TO), STEP_FROM, STEP_TO),
+						"stepped past a " + cell + " side at (0," + y + ",1)");
+			}
+			var aboveHead = stepCorner().set(cell, 0, 3, 0, 0, 3, 0);
+			assertFalse(hops(search(aboveHead, PathRule.ANY, STEP_FROM, STEP_TO), STEP_FROM, STEP_TO),
+					"stepped with a " + cell + " above the head");
+		}
+		// A door at either end.
+		var doorTarget = stepCorner().set(Cell.DOOR, 1, 2, 1, 1, 3, 1);
+		var toDoor = search(doorTarget, PathRule.ANY, STEP_FROM, STEP_TO);
+		assertTrue(toDoor.reached(), "door not reached straight: " + points(toDoor));
+		assertFalse(hops(toDoor, STEP_FROM, STEP_TO), "stepped diagonally into a door");
+		var doorSource = stepCorner().set(Cell.DOOR, 0, 1, 0, 0, 2, 0);
+		var fromDoor = search(doorSource, PathRule.ANY, STEP_FROM, STEP_TO);
+		assertTrue(fromDoor.reached(), "goal not reached straight from the door: " + points(fromDoor));
+		assertFalse(hops(fromDoor, STEP_FROM, STEP_TO), "stepped diagonally out of a door");
+	}
+
+	@Test
+	void noDiagonalStepUpPastASideTheRuleForbids() {
+		PathRule rule = (view, x, y, z) -> !(x == 1 && y == 2 && z == 0);
+		var result = search(stepCorner(), rule, STEP_FROM, STEP_TO);
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertFalse(hops(result, STEP_FROM, STEP_TO), "stepped past a side the rule forbids at y+1");
+		PathRule feet = (view, x, y, z) -> !(x == 0 && y == 1 && z == 1);
+		assertFalse(hops(search(stepCorner(), feet, STEP_FROM, STEP_TO), STEP_FROM, STEP_TO),
+				"stepped past a side the rule forbids at y");
+	}
+
+	/** A 3-high pillar at (0,0): the diagonal drop (0,4,0) -> (1,1,1). */
+	private static Grid dropCorner() {
+		return new Grid(2, 2).solid(0, 1, 0, 0, 3, 0);
+	}
+
+	private static final Point DROP_FROM = new Point(0, 4, 0);
+
+	private static final Point DROP_TO = new Point(1, 1, 1);
+
+	@Test
+	void dropsDiagonallyOffACorner() {
+		var result = search(dropCorner(), PathRule.ANY, DROP_FROM, DROP_TO);
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertEquals(List.of(DROP_FROM, DROP_TO), points(result));
+		assertEquals(PathMove.DROP, result.moves()[1]);
+		// A 4-block diagonal drop is too high.
+		var tall = new Grid(2, 2).solid(0, 1, 0, 0, 4, 0);
+		var fromTall = new Point(0, 5, 0);
+		var tooHigh = search(tall, PathRule.ANY, fromTall, DROP_TO);
+		assertFalse(tooHigh.reached(), "dropped 4 blocks: " + points(tooHigh));
+		assertEquals(List.of(fromTall), points(tooHigh));
+	}
+
+	@Test
+	void noDiagonalDropPastABlockedSideOrADoor() {
+		for (var cell : List.of(Cell.SOLID, Cell.BLOCKED, Cell.DOOR)) {
+			for (int y = 1; y <= 5; y++) {
+				var xSide = dropCorner().set(cell, 1, y, 0, 1, y, 0);
+				assertFalse(hops(search(xSide, PathRule.ANY, DROP_FROM, DROP_TO), DROP_FROM, DROP_TO),
+						"dropped past a " + cell + " side at (1," + y + ",0)");
+				var zSide = dropCorner().set(cell, 0, y, 1, 0, y, 1);
+				assertFalse(hops(search(zSide, PathRule.ANY, DROP_FROM, DROP_TO), DROP_FROM, DROP_TO),
+						"dropped past a " + cell + " side at (0," + y + ",1)");
+			}
+		}
+		// A door at the landing.
+		var doorLanding = dropCorner().set(Cell.DOOR, 1, 1, 1, 1, 2, 1);
+		var toDoor = search(doorLanding, PathRule.ANY, DROP_FROM, DROP_TO);
+		assertTrue(toDoor.reached(), "door not reached straight: " + points(toDoor));
+		assertFalse(hops(toDoor, DROP_FROM, DROP_TO), "dropped diagonally into a door");
+	}
+
+	@Test
+	void noDiagonalDropPastASideEdgeOrFallTheRuleForbids() {
+		for (var forbidden : List.of(new Point(1, 2, 0), new Point(0, 4, 1), new Point(1, 1, 0), new Point(1, 4, 1),
+				new Point(1, 2, 1))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			assertFalse(hops(search(dropCorner(), rule, DROP_FROM, DROP_TO), DROP_FROM, DROP_TO),
+					"dropped past " + forbidden + ", which the rule forbids");
+		}
 	}
 }

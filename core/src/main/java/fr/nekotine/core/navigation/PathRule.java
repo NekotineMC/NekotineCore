@@ -11,9 +11,10 @@ package fr.nekotine.core.navigation;
  * <p>
  * A rule is asked about the feet blocks of the path's points, and also about
  * the feet blocks the body passes through between two points (for
- * {@code AStarPathFinder}: a diagonal's two side blocks, a drop's edge block
- * and the blocks it falls through); refusing one of those refuses the move. It
- * is never asked about the start.
+ * {@code AStarPathFinder}: a diagonal's two side blocks at every feet level it
+ * passes, both levels of a diagonal step up and every level down to the landing
+ * of a diagonal drop, a drop's edge block and the blocks it falls through);
+ * refusing one of those refuses the move. It is never asked about the start.
  *
  * <p>
  * A rule reads blocks only through the {@link BlockView} it is given, never a

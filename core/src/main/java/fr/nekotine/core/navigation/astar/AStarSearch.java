@@ -15,18 +15,21 @@ import java.util.Arrays;
  * <p>
  * A body stands at a feet block with a {@link Cell#SOLID} floor below and
  * passable feet and head blocks. From there it may walk to any of the 8
- * neighbouring columns on the same level (a diagonal only when both sides are
- * clear for feet and head, and neither end is a door), step one block up on a
- * straight move when the block above its head is clear, or walk off an edge on
- * a straight move and land up to {@link #MAX_DROP} blocks lower. Cells are the
- * grid's, except where the rule's {@link PathRule#passage} overrides a block
- * the view covers ({@link Passage#OPEN} reads as {@link Cell#OPEN},
+ * neighbouring columns on the same level, step one block up when the block
+ * above its head is clear, or walk off an edge and land up to {@link #MAX_DROP}
+ * blocks lower. A diagonal move, walk, step or drop, never cuts a corner: both
+ * side columns must be {@link Cell#OPEN} (no door) at every level the body
+ * passes through (feet and head on a walk, y to y+2 on a step up, the landing
+ * feet to y+1 on a drop), and neither end may be a door. Cells are the grid's,
+ * except where the rule's {@link PathRule#passage} overrides a block the view
+ * covers ({@link Passage#OPEN} reads as {@link Cell#OPEN},
  * {@link Passage#FLOOR} as {@link Cell#SOLID}, {@link Passage#BLOCKED} as
  * {@link Cell#BLOCKED}); each block is read once per search. On top of that,
  * the rule's {@link PathRule#allows} only removes positions and its
  * {@link PathRule#cost} adds cost; it is never asked about the start, but is
- * asked about every block the body's feet pass through: a diagonal's two sides,
- * a drop's edge and the levels it falls through.
+ * asked about every block the body's feet pass through: a diagonal's two sides
+ * at every feet level passed (y and y+1 on a step up, the landing to y on a
+ * drop), a drop's edge and the levels it falls through.
  *
  * <h2>Determinism</h2>
  *
@@ -242,11 +245,81 @@ final class AStarSearch {
 		for (int i = 4; i < 8; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
-			if (standable(nx, y, nz) && grid.cell(nx, y, nz) == Cell.OPEN && clear(nx, y, z) && clear(x, y, nz)
-					&& allowed(nx, y, z) && allowed(x, y, nz)) {
-				relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST);
+			if (standable(nx, y, nz)) {
+				if (grid.cell(nx, y, nz) == Cell.OPEN && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z)
+						&& allowed(x, y, nz)) {
+					relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST);
+				}
+			} else if (standable(nx, y + 1, nz)) {
+				diagonalStepUp(current, x, y, z, nx, nz);
+			} else {
+				diagonalDrop(current, x, y, z, nx, nz);
 			}
 		}
+	}
+
+	/**
+	 * A diagonal step one block up: the feet rise from y to y+1 and the head
+	 * reaches y+2, so both sides must be open (no door) from y to y+2, as must the
+	 * block above the source head and the target feet and head; the rule is asked
+	 * about the sides at y and y+1.
+	 */
+	private void diagonalStepUp(int current, int x, int y, int z, int nx, int nz) {
+		if (grid.cell(x, y + 2, z) != Cell.OPEN || !clear(nx, y + 1, nz) || !sidesOpen(x, z, nx, nz, y, y + 2)
+				|| !sidesAllowed(x, z, nx, nz, y, y + 1)) {
+			return;
+		}
+		relax(current, nx, y + 1, nz, PathMove.STEP_UP, DIAGONAL_COST + (STEP_UP_COST - WALK_COST));
+	}
+
+	/**
+	 * A diagonal walk off an edge, landing up to {@link #MAX_DROP} blocks lower:
+	 * the target column must be open (no door) from the landing feet up to y+1, and
+	 * both sides open from the landing feet up to y+1; the rule is asked about the
+	 * sides from the landing feet up to y, the edge and the levels fallen through.
+	 */
+	private void diagonalDrop(int current, int x, int y, int z, int nx, int nz) {
+		if (!clear(nx, y, nz)) {
+			return;
+		}
+		for (int drop = 1; drop <= MAX_DROP; drop++) {
+			if (grid.cell(nx, y - drop, nz) != Cell.OPEN) {
+				return;
+			}
+			if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
+				if (sidesOpen(x, z, nx, nz, y - drop, y + 1) && sidesAllowed(x, z, nx, nz, y - drop, y)
+						&& fallAllowed(nx, y, nz, drop)) {
+					relax(current, nx, y - drop, nz, PathMove.DROP, DIAGONAL_COST + drop * DROP_COST_PER_BLOCK);
+				}
+				return;
+			}
+		}
+	}
+
+	/**
+	 * @return whether both side columns of the diagonal from (x, z) to (nx, nz) are
+	 *         {@link Cell#OPEN} at every level from {@code from} to {@code to}
+	 */
+	private boolean sidesOpen(int x, int z, int nx, int nz, int from, int to) {
+		for (int level = from; level <= to; level++) {
+			if (grid.cell(nx, level, z) != Cell.OPEN || grid.cell(x, level, nz) != Cell.OPEN) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether the rule allows both side columns of the diagonal from (x, z)
+	 *         to (nx, nz) at every feet level from {@code from} to {@code to}
+	 */
+	private boolean sidesAllowed(int x, int z, int nx, int nz, int from, int to) {
+		for (int level = from; level <= to; level++) {
+			if (!allowed(nx, level, z) || !allowed(x, level, nz)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
