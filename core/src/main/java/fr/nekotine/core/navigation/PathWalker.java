@@ -15,7 +15,7 @@ import org.bukkit.inventory.EquipmentSlot;
 
 /**
  * Drives a {@link Body} along a path, like a vanilla mob follows its own: over
- * 1-block steps, off drops and through wooden doors, reporting a
+ * 1-block steps, off drops, across gaps and through wooden doors, reporting a
  * {@link WalkStatus} at each tick.
  *
  * <h2>Tick</h2>
@@ -30,15 +30,15 @@ import org.bukkit.inventory.EquipmentSlot;
  *
  * <p>
  * Each tick spent {@link WalkStatus#WALKING} writes the whole movement group
- * (heading toward the next point, forward held, jump on a step or a
- * sprint-jump, sprint as the pace asks, every other key released) and a look
- * toward the next point; to open a door it also writes hands. While it waits
- * for the first path of a goal, and when it stops ({@link WalkStatus#ARRIVED},
- * {@link WalkStatus#STUCK} or {@link #stop()}), it writes neutral movement
- * (every key released, sprint included, heading {@code null}); once stopped, it
- * then writes nothing until it gets a new path or goal. The walker never
- * sneaks, swims, climbs, closes doors, smooths paths, teleports or sets
- * velocity: the body's own physics move it.
+ * (heading toward the next point, forward held, jump on a step, a gap's
+ * take-off or a sprint-jump, sprint as the pace asks, every other key released)
+ * and a look toward the next point; to open a door it also writes hands. While
+ * it waits for the first path of a goal, and when it stops
+ * ({@link WalkStatus#ARRIVED}, {@link WalkStatus#STUCK} or {@link #stop()}), it
+ * writes neutral movement (every key released, sprint included, heading
+ * {@code null}); once stopped, it then writes nothing until it gets a new path
+ * or goal. The walker never sneaks, swims, climbs, closes doors, smooths paths,
+ * teleports or sets velocity: the body's own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -49,7 +49,7 @@ import org.bukkit.inventory.EquipmentSlot;
  * kept). Every movement is keys held through the body's controls, never a
  * velocity: the body's own physics move it.
  * <ul>
- * <li>{@link Pace#WALK}: sprint released.</li>
+ * <li>{@link Pace#WALK}: sprint released, also for a gap that needs it.</li>
  * <li>{@link Pace#SPRINT}: sprint held, whatever {@link Body#canSprint()}: a
  * bot starts sprinting only when a vanilla client could, and walks with the key
  * held otherwise.</li>
@@ -64,11 +64,14 @@ import org.bukkit.inventory.EquipmentSlot;
  * move included). A stretch is a run of consecutive points on one level, each
  * one step in the same axis or diagonal direction, from the point before the
  * current one, with no door in any point's feet or head block; a turn, step,
- * drop or door ends it. Jump is pressed on each grounded tick that qualifies
- * and released in the air, so the body jumps again on its first tick on the
- * ground; the reach leaves it a stride of ground to settle at sprint speed
- * before the stretch ends.</li>
+ * drop, gap or door ends it. Jump is pressed on each grounded tick that
+ * qualifies and released in the air, so the body jumps again on its first tick
+ * on the ground; the reach leaves it a stride of ground to settle at sprint
+ * speed before the stretch ends.</li>
  * </ul>
+ * A {@link PathFinder} search started by {@link #walkTo} is for the pace at
+ * that time ({@link PathFinder#find(Location, Location, PathRule, Pace)}), so
+ * at {@link Pace#WALK} it offers no gap that needs sprint.
  *
  * <h2>Paths</h2>
  *
@@ -81,10 +84,18 @@ import org.bukkit.inventory.EquipmentSlot;
  * step, jumped when the body is on the ground within {@value #STEP_REACH}
  * blocks of it; a lower point is a drop, walked off with no special input, and
  * reached only once the body landed; a body in the air one block above a flat
- * point (as a sprint-jump passes it) reaches that point; a closed wooden door
- * in the next point's feet or head block is right-clicked, at most once every
- * {@value #DOOR_RETRY_TICKS} ticks. A {@link HintedPathResult}'s hints name the
- * same moves, so the walker needs none. Points are aimed at their block centre.
+ * point (as a sprint-jump passes it) reaches that point; a point more than one
+ * block from the one before along one axis (the other coordinate equal) is a
+ * gap jump from that take-off point, which needs sprint when the gap between
+ * them is more than 1 block: the body heads for the landing with forward held
+ * (and sprint, at {@link Pace#SPRINT}, or at {@link Pace#FASTEST} when it can
+ * sprint, on the run-up as in the air), presses jump once it stands on the
+ * ground at the take-off level at least {@value #GAP_TAKEOFF} block past the
+ * take-off block's centre along the gap's axis, and reaches the landing only
+ * once landed in it; a closed wooden door in the next point's feet or head
+ * block is right-clicked, at most once every {@value #DOOR_RETRY_TICKS} ticks.
+ * A {@link HintedPathResult}'s hints name the same moves, so the walker needs
+ * none. Points are aimed at their block centre.
  *
  * <h2>Status</h2>
  *
@@ -95,7 +106,10 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@link PathResult#canReachFinalPoint()} is false, the walker reports
  * {@link WalkStatus#STUCK} instead. {@link WalkStatus#STUCK} also when, for the
  * stuck delay, the body reached no new point and got no {@value #PROGRESS_STEP}
- * block closer to the current one.
+ * block closer to the current one; and at once when the body stands on the
+ * ground with a gap that needs sprint as its current point, and cannot sprint
+ * for it (at {@link Pace#WALK}, or {@link Body#canSprint()} false), so it never
+ * jumps a gap it cannot clear and stops on the take-off.
  *
  * <h2>Goal</h2>
  *
@@ -143,6 +157,13 @@ public final class PathWalker {
 	 * with half the body's width (0.3), its box stays inside the stretch's columns.
 	 */
 	public static final double LINE_TOLERANCE = 0.2;
+
+	/**
+	 * How far past the take-off block's centre, along the gap's axis, the body
+	 * jumps a gap, in blocks. Its box leaves the block past 0.8, so a body moving
+	 * up to 0.5 block per tick still jumps from the block.
+	 */
+	public static final double GAP_TAKEOFF = 0.3;
 
 	/** Ticks between two right-clicks on the same closed door. */
 	public static final int DOOR_RETRY_TICKS = 10;
@@ -213,9 +234,35 @@ public final class PathWalker {
 			return i > 0 && ys[i] < ys[i - 1];
 		}
 
-		/** Whether point {@code i} is level with the one before, itself no drop. */
+		/**
+		 * Whether point {@code i} is a gap jump: more than one block from the one
+		 * before along one axis, the other coordinate equal.
+		 */
+		boolean isGap(int i) {
+			if (i == 0) {
+				return false;
+			}
+			int dx = Math.abs(xs[i] - xs[i - 1]);
+			int dz = Math.abs(zs[i] - zs[i - 1]);
+			return (dx == 0) != (dz == 0) && Math.max(dx, dz) > 1;
+		}
+
+		/** Whether point {@code i} is a gap jump over more than 1 block. */
+		boolean gapNeedsSprint(int i) {
+			return isGap(i) && Math.abs(xs[i] - xs[i - 1]) + Math.abs(zs[i] - zs[i - 1]) > 2;
+		}
+
+		/** Whether point {@code i} is reached only once the body landed in it. */
+		boolean needsGround(int i) {
+			return isDrop(i) || isGap(i);
+		}
+
+		/**
+		 * Whether point {@code i} is a walk level with the one before, itself reached
+		 * on foot.
+		 */
 		boolean isFlat(int i) {
-			return i > 0 && ys[i] == ys[i - 1] && !isDrop(i - 1);
+			return i > 0 && ys[i] == ys[i - 1] && !isGap(i) && !needsGround(i - 1);
 		}
 	}
 
@@ -444,6 +491,10 @@ public final class PathWalker {
 		if (cursor == last && arrived(location, level, onGround) && !newerGoalPending()) {
 			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
 		}
+		if (onGround && track.gapNeedsSprint(cursor) && !canSprintForGaps()) {
+			// Never jump a gap the body cannot clear: stop on the take-off.
+			return finish(WalkStatus.STUCK);
+		}
 		double distance = distanceTo(cursor, location);
 		if (advanced || distance <= best - PROGRESS_STEP) {
 			best = distance;
@@ -583,7 +634,7 @@ public final class PathWalker {
 		searching = true;
 		CompletableFuture<PathResult> future;
 		try {
-			future = finder.find(body.getLocation(), target.clone(), rule);
+			future = finder.find(body.getLocation(), target.clone(), rule, pace);
 		} catch (RuntimeException e) {
 			searching = false;
 			throw e;
@@ -647,7 +698,7 @@ public final class PathWalker {
 			return false;
 		}
 		if (level == track.ys()[i]) {
-			return onGround || !track.isDrop(i);
+			return onGround || !track.needsGround(i);
 		}
 		// Passed over in a sprint-jump.
 		return !onGround && level == track.ys()[i] + 1 && track.isFlat(i);
@@ -656,7 +707,7 @@ public final class PathWalker {
 	private boolean arrived(Location location, int level, boolean onGround) {
 		int last = track.size() - 1;
 		return level == track.ys()[last] && horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS
-				&& (onGround || !track.isDrop(last));
+				&& (onGround || !track.needsGround(last));
 	}
 
 	private void drive(Location location, int level, boolean onGround) {
@@ -665,13 +716,37 @@ public final class PathWalker {
 		double horizontal = Math.sqrt(dx * dx + dz * dz);
 		// + 0f turns -0.0 into 0.0.
 		float yaw = horizontal > 1e-6 ? (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f : body.getLookYaw();
-		boolean step = track.ys()[cursor] > level && onGround && horizontal <= STEP_REACH;
-		var movement = movement(location, level, onGround);
-		writeMovement(yaw, true, step || movement == Movement.SPRINT_JUMP, movement != Movement.WALK);
+		boolean jump;
+		Movement movement;
+		if (track.isGap(cursor)) {
+			movement = canSprintForGaps() || pace == Pace.SPRINT ? Movement.SPRINT : Movement.WALK;
+			jump = onGround && level == track.ys()[cursor - 1] && pastTakeOff(location) >= GAP_TAKEOFF;
+		} else {
+			movement = movement(location, level, onGround);
+			boolean step = track.ys()[cursor] > level && onGround && horizontal <= STEP_REACH;
+			jump = step || movement == Movement.SPRINT_JUMP;
+		}
+		writeMovement(yaw, true, jump, movement != Movement.WALK);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
 		controls.setLook(yaw, Math.clamp(pitch, -90f, 90f));
+	}
+
+	/** Whether the body may sprint for a gap: a pace above walking, and food. */
+	private boolean canSprintForGaps() {
+		return pace != Pace.WALK && body.canSprint();
+	}
+
+	/**
+	 * @return how far the body is past the take-off block's centre, along the axis
+	 *         of the gap jump to the current point
+	 */
+	private double pastTakeOff(Location location) {
+		int from = cursor - 1;
+		int sx = Integer.signum(track.xs()[cursor] - track.xs()[from]);
+		int sz = Integer.signum(track.zs()[cursor] - track.zs()[from]);
+		return (location.getX() - (track.xs()[from] + 0.5)) * sx + (location.getZ() - (track.zs()[from] + 0.5)) * sz;
 	}
 
 	/** The movement for this tick, from the pace and where the body is. */

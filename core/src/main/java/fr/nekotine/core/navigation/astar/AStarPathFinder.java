@@ -2,6 +2,7 @@ package fr.nekotine.core.navigation.astar;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.HintedPathResult;
+import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import java.util.concurrent.CompletableFuture;
@@ -31,18 +32,26 @@ import org.bukkit.plugin.Plugin;
  * Walking model: a solid floor below, feet and head in non-solid blocks, a
  * carpet or a wooden door; 8-way walks, 1-block steps up and drops of up to 3
  * blocks, straight or diagonal (a diagonal only when both sides are clear at
- * every level the body passes through, and never into or out of a door). So
- * diagonal steps and drops only take outside corners (a lone block, a ledge's
- * corner); onto a wide step or off a straight ledge the path zigzags. A
- * diagonal step also needs the block above the start head free of any door,
- * where a straight step only needs it passable. Other partial blocks (slabs,
- * stairs, snow layers) count as full blocks. No swimming, ladders or jumps over
- * gaps; liquids, fences, walls and hazards block. A start or goal inside a
- * non-passable block (a slab, a dirt path) counts from the block above; one in
- * the air, from the first floor up to 3 blocks below. The rule's
- * {@link PathRule#passage} overrides are honoured inside the snapshot (outside
- * it, blocks stay impassable and the rule is not asked). Results are
- * {@link HintedPathResult}s. A search expands at most its node budget of
+ * every level the body passes through, and never into or out of a door), and
+ * axis-aligned jumps over gaps of 1 to 3 blocks with no floor and a clear arc
+ * (up to 2 onto a block one level up, up to 3 onto one up to 3 levels lower;
+ * hinted {@link fr.nekotine.core.navigation.PathMove#GAP_JUMP}). So diagonal
+ * steps and drops only take outside corners (a lone block, a ledge's corner);
+ * onto a wide step or off a straight ledge the path zigzags. A diagonal step
+ * also needs the block above the start head free of any door, where a straight
+ * step only needs it passable. Other partial blocks (slabs, stairs, snow
+ * layers) count as full blocks. No swimming, ladders, diagonal gap jumps or
+ * jumps off ladders or under a head-hitter; liquids, fences, walls and hazards
+ * block. A start or goal inside a non-passable block (a slab, a dirt path)
+ * counts from the block above; one in the air, from the first floor up to 3
+ * blocks below. The rule's {@link PathRule#passage} overrides are honoured
+ * inside the snapshot (outside it, blocks stay impassable and the rule is not
+ * asked). Results are {@link HintedPathResult}s. Each search is for a
+ * {@link Pace} ({@link Pace#WALK} for
+ * {@link #find(Location, Location, PathRule)}): at {@link Pace#WALK} it only
+ * jumps 1-block gaps, which need no sprint, and at the other paces every gap;
+ * move costs are travel times at that pace (walking one block costs 1), so the
+ * path is the fastest at it. A search expands at most its node budget of
  * positions; running out counts as unreachable. No caching: each call snapshots
  * and searches anew.
  */
@@ -98,11 +107,22 @@ public final class AStarPathFinder implements PathFinder {
 	 */
 	@Override
 	public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
+		return find(from, to, rule, Pace.WALK);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @throws IllegalStateException
+	 *             also if the owning plugin is disabled
+	 */
+	@Override
+	public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace) {
 		if (!Bukkit.isPrimaryThread()) {
 			throw new IllegalStateException("PathFinder.find must be called on the main thread");
 		}
-		if (from == null || to == null || rule == null) {
-			throw new IllegalArgumentException("from, to and rule must not be null");
+		if (from == null || to == null || rule == null || pace == null) {
+			throw new IllegalArgumentException("from, to, rule and pace must not be null");
 		}
 		var world = from.getWorld();
 		var toWorld = to.getWorld();
@@ -131,7 +151,8 @@ public final class AStarPathFinder implements PathFinder {
 			PathResult result = null;
 			Throwable error = null;
 			try {
-				result = new AStarPath(world, AStarSearch.search(view, view, rule, fx, fy, fz, tx, ty, tz, nodeBudget));
+				result = new AStarPath(world,
+						AStarSearch.search(view, view, rule, pace, fx, fy, fz, tx, ty, tz, nodeBudget));
 			} catch (Throwable t) {
 				error = t;
 				plugin.getLogger().log(Level.WARNING, "path search from " + fx + " " + fy + " " + fz + " to " + tx + " "

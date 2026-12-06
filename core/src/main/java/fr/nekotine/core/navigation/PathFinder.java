@@ -53,4 +53,27 @@ public interface PathFinder {
 	 *             locations are in different worlds
 	 */
 	CompletableFuture<PathResult> find(Location from, Location to, PathRule rule);
+
+	/**
+	 * Finds a path for a body moving at {@code pace}: an implementation may offer
+	 * only moves usable at that pace and cost each move by its travel time at it,
+	 * so the path is the fastest rather than the shortest. By default, the pace is
+	 * ignored and this calls {@link #find(Location, Location, PathRule)}.
+	 *
+	 * @param pace
+	 *            how fast the body will follow the path
+	 * @return a future of the path, completed on the main thread
+	 * @throws IllegalStateException
+	 *             as {@link #find(Location, Location, PathRule)}
+	 * @throws IllegalArgumentException
+	 *             as {@link #find(Location, Location, PathRule)}, or if
+	 *             {@code pace} is {@code null}
+	 * @see #find(Location, Location, PathRule)
+	 */
+	default CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace) {
+		if (pace == null) {
+			throw new IllegalArgumentException("pace is null");
+		}
+		return find(from, to, rule);
+	}
 }

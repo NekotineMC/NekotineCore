@@ -1,6 +1,7 @@
 package fr.nekotine.core.navigation.astar;
 
 import fr.nekotine.core.navigation.BlockView;
+import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.Passage;
@@ -25,15 +26,40 @@ import java.util.Arrays;
  * a wide step or off a straight ledge, the side is the step or the ledge
  * itself, and the path zigzags. A diagonal step also needs the block above the
  * source head {@link Cell#OPEN}, where a straight step only needs it passable.
- * Cells are the grid's, except where the rule's {@link PathRule#passage}
- * overrides a block the view covers ({@link Passage#OPEN} reads as
- * {@link Cell#OPEN}, {@link Passage#FLOOR} as {@link Cell#SOLID},
- * {@link Passage#BLOCKED} as {@link Cell#BLOCKED}); each block is read once per
- * search. On top of that, the rule's {@link PathRule#allows} only removes
- * positions and its {@link PathRule#cost} adds cost; it is never asked about
- * the start, but is asked about every block the body's feet pass through: a
- * diagonal's two sides at every feet level passed (y and y+1 on a step up, the
- * landing to y on a drop), a drop's edge and the levels it falls through.
+ * Along an axis, it may also jump a gap ({@link PathMove#GAP_JUMP}): over 1 to
+ * {@link #MAX_GAP} gap columns onto a standable landing on the same level, over
+ * up to {@link #MAX_GAP_UP} onto one a level up, or over up to {@link #MAX_GAP}
+ * onto one 1 to {@link #MAX_DROP} levels lower. The take-off is
+ * {@link Cell#OPEN} from its feet y to y+2, every gap column from the lower of
+ * y-1 and the landing feet up to y+2 (no floor, nothing in the arc), the
+ * landing from its feet up to the higher of y and the landing feet, plus 2; no
+ * door anywhere. Landing lower, no gap column has a {@link Cell#SOLID} floor at
+ * the landing level: walking off the edge drops there, and there is no gap. A
+ * search at {@link Pace#WALK} only jumps 1-block gaps (walked, no sprint); at
+ * the other paces, every gap. Cells are the grid's, except where the rule's
+ * {@link PathRule#passage} overrides a block the view covers
+ * ({@link Passage#OPEN} reads as {@link Cell#OPEN}, {@link Passage#FLOOR} as
+ * {@link Cell#SOLID}, {@link Passage#BLOCKED} as {@link Cell#BLOCKED}); each
+ * block is read once per search. On top of that, the rule's
+ * {@link PathRule#allows} only removes positions and its {@link PathRule#cost}
+ * adds cost; it is never asked about the start, but is asked about every block
+ * the body's feet pass through: a diagonal's two sides at every feet level
+ * passed (y and y+1 on a step up, the landing to y on a drop), a drop's edge
+ * and the levels it falls through, a gap jump's gap columns at every feet level
+ * from the lower of y and the landing feet up to y+1, and the landing column's
+ * levels it falls through.
+ *
+ * <h2>Costs</h2>
+ *
+ * <p>
+ * Costs are travel times at the search's {@link Pace}, in walk units (walking
+ * one block costs 1, as {@link PathRule#cost} assumes): every move costs its
+ * walking cost scaled by walking speed over the pace's speed
+ * ({@link #WALK_SPEED} over {@link #SPRINT_SPEED} at {@link Pace#SPRINT} and
+ * {@link Pace#FASTEST}), a gap jump its horizontal distance at sprint-jump
+ * speed ({@link #WALK_SPEED} over {@link #SPRINT_JUMP_SPEED} per block; at
+ * {@link Pace#WALK}, 1 per block). The heuristic is the octile distance times
+ * the cheapest per-block cost, so it never overestimates.
  *
  * <h2>Determinism</h2>
  *
@@ -64,6 +90,26 @@ final class AStarSearch {
 
 	/** A drop costs a walk plus this much per block of fall. */
 	static final double DROP_COST_PER_BLOCK = 0.5;
+
+	/** The widest gap a path may jump on the same level or lower, in blocks. */
+	static final int MAX_GAP = 3;
+
+	/** The widest gap a path may jump onto a block one level up, in blocks. */
+	static final int MAX_GAP_UP = 2;
+
+	/** A player's walking speed on flat ground, in blocks per tick. */
+	static final double WALK_SPEED = 0.2158;
+
+	/** A player's sprinting speed on flat ground, in blocks per tick. */
+	static final double SPRINT_SPEED = 0.2806;
+
+	/**
+	 * A player's mean horizontal speed over a sprint-jump, in blocks per tick
+	 * (about 3.85 blocks per 12-tick jump).
+	 */
+	static final double SPRINT_JUMP_SPEED = 0.32;
+
+	private static final int NO_LANDING = Integer.MIN_VALUE;
 
 	private static final double OCTILE = Math.sqrt(2) - 1;
 
@@ -96,6 +142,18 @@ final class AStarSearch {
 	private final BlockView view;
 
 	private final PathRule rule;
+
+	/** Walking speed over the pace's speed: the factor of every walking cost. */
+	private final double scale;
+
+	/** The cost of each block a gap jump covers. */
+	private final double gapCostPerBlock;
+
+	/** The widest gap this search jumps. */
+	private final int maxGap;
+
+	/** The cheapest cost of a block of horizontal travel, for the heuristic. */
+	private final double cheapest;
 
 	private final IdTable table = new IdTable();
 
@@ -133,10 +191,29 @@ final class AStarSearch {
 
 	private int gz;
 
-	private AStarSearch(CellGrid grid, BlockView view, PathRule rule) {
+	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace) {
 		this.grid = new PassageGrid(grid, view, rule);
 		this.view = view;
 		this.rule = rule;
+		if (pace == Pace.WALK) {
+			scale = 1;
+			gapCostPerBlock = 1;
+			maxGap = 1;
+		} else {
+			scale = WALK_SPEED / SPRINT_SPEED;
+			gapCostPerBlock = WALK_SPEED / SPRINT_JUMP_SPEED;
+			maxGap = MAX_GAP;
+		}
+		cheapest = Math.min(scale, gapCostPerBlock);
+	}
+
+	/**
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, int, int, int, int, int, int, int)}
+	 * at {@link Pace#WALK}.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, int sx, int sy, int sz, int gx, int gy, int gz,
+			int budget) {
+		return search(grid, view, rule, Pace.WALK, sx, sy, sz, gx, gy, gz, budget);
 	}
 
 	/**
@@ -146,6 +223,9 @@ final class AStarSearch {
 	 * (e.g. mid-jump) moves down to the first standable block within
 	 * {@link #MAX_DROP} blocks, if any.
 	 *
+	 * @param pace
+	 *            the pace the path is for: which gap jumps it may take, and the
+	 *            speed its costs are travel times at
 	 * @param budget
 	 *            how many nodes the search may expand; running out counts as
 	 *            unreachable
@@ -155,12 +235,15 @@ final class AStarSearch {
 	 *             if the rule returns a negative or non-finite cost, or a
 	 *             {@code null} passage
 	 */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, int sx, int sy, int sz, int gx, int gy, int gz,
-			int budget) {
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, int sx, int sy, int sz, int gx,
+			int gy, int gz, int budget) {
 		if (budget < 1) {
 			throw new IllegalArgumentException("node budget must be at least 1, got " + budget);
 		}
-		var search = new AStarSearch(grid, view, rule);
+		if (pace == null) {
+			throw new IllegalArgumentException("pace is null");
+		}
+		var search = new AStarSearch(grid, view, rule, pace);
 		var cells = search.grid;
 		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
 	}
@@ -226,9 +309,9 @@ final class AStarSearch {
 			int nz = z + DZ[i];
 			if (standable(nx, y, nz)) {
 				boolean door = grid.cell(nx, y, nz) == Cell.DOOR;
-				relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, door ? DOOR_COST : WALK_COST);
+				relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, (door ? DOOR_COST : WALK_COST) * scale);
 			} else if (standable(nx, y + 1, nz) && grid.cell(x, y + 2, z).passable()) {
-				relax(current, nx, y + 1, nz, PathMove.STEP_UP, STEP_UP_COST);
+				relax(current, nx, y + 1, nz, PathMove.STEP_UP, STEP_UP_COST * scale);
 			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()) {
 				for (int drop = 1; drop <= MAX_DROP; drop++) {
 					if (!grid.cell(nx, y - drop, nz).passable()) {
@@ -236,12 +319,14 @@ final class AStarSearch {
 					}
 					if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
 						if (fallAllowed(nx, y, nz, drop)) {
-							relax(current, nx, y - drop, nz, PathMove.DROP, WALK_COST + drop * DROP_COST_PER_BLOCK);
+							relax(current, nx, y - drop, nz, PathMove.DROP,
+									(WALK_COST + drop * DROP_COST_PER_BLOCK) * scale);
 						}
 						break;
 					}
 				}
 			}
+			gapJumps(current, x, y, z, DX[i], DZ[i]);
 		}
 		if (grid.cell(x, y, z) == Cell.DOOR) {
 			return;
@@ -252,7 +337,7 @@ final class AStarSearch {
 			if (standable(nx, y, nz)) {
 				if (grid.cell(nx, y, nz) == Cell.OPEN && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z)
 						&& allowed(x, y, nz)) {
-					relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST);
+					relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST * scale);
 				}
 			} else if (standable(nx, y + 1, nz)) {
 				diagonalStepUp(current, x, y, z, nx, nz);
@@ -273,7 +358,7 @@ final class AStarSearch {
 				|| !sidesAllowed(x, z, nx, nz, y, y + 1)) {
 			return;
 		}
-		relax(current, nx, y + 1, nz, PathMove.STEP_UP, DIAGONAL_COST + (STEP_UP_COST - WALK_COST));
+		relax(current, nx, y + 1, nz, PathMove.STEP_UP, (DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
 	}
 
 	/**
@@ -293,11 +378,119 @@ final class AStarSearch {
 			if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
 				if (sidesOpen(x, z, nx, nz, y - drop, y + 1) && sidesAllowed(x, z, nx, nz, y - drop, y)
 						&& fallAllowed(nx, y, nz, drop)) {
-					relax(current, nx, y - drop, nz, PathMove.DROP, DIAGONAL_COST + drop * DROP_COST_PER_BLOCK);
+					relax(current, nx, y - drop, nz, PathMove.DROP,
+							(DIAGONAL_COST + drop * DROP_COST_PER_BLOCK) * scale);
 				}
 				return;
 			}
 		}
+	}
+
+	/**
+	 * The gap jumps from (x, y, z) along (dx, dz): over n gap columns, 1 to the
+	 * search's widest gap, onto the first column after them. See the class Javadoc
+	 * for what each column must hold.
+	 */
+	private void gapJumps(int current, int x, int y, int z, int dx, int dz) {
+		if (!columnOpen(x, z, y, y + 2)) {
+			return;
+		}
+		for (int n = 1; n <= maxGap; n++) {
+			if (!columnOpen(x + n * dx, z + n * dz, y - 1, y + 2)) {
+				return;
+			}
+			int lx = x + (n + 1) * dx;
+			int lz = z + (n + 1) * dz;
+			int ly = landing(lx, y, lz);
+			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)) {
+				continue;
+			}
+			if (ly < y && (!gapsOpen(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
+				continue;
+			}
+			if (!gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
+				continue;
+			}
+			relax(current, lx, ly, lz, PathMove.GAP_JUMP, (n + 1) * gapCostPerBlock);
+		}
+	}
+
+	/**
+	 * @return the feet y of the only possible gap landing in the column (one level
+	 *         up onto a solid block at y, or on the first solid floor below y
+	 *         within {@link #MAX_DROP} blocks), or {@link #NO_LANDING}; whether the
+	 *         column is open above it is left to the caller
+	 */
+	private int landing(int x, int y, int z) {
+		if (grid.cell(x, y, z) == Cell.SOLID) {
+			return y + 1;
+		}
+		for (int level = y - 1; level >= y - 1 - MAX_DROP; level--) {
+			var cell = grid.cell(x, level, z);
+			if (cell == Cell.SOLID) {
+				return level + 1;
+			}
+			if (cell != Cell.OPEN) {
+				return NO_LANDING;
+			}
+		}
+		return NO_LANDING;
+	}
+
+	/**
+	 * @return whether the column is {@link Cell#OPEN} at every level from
+	 *         {@code from} to {@code to}
+	 */
+	private boolean columnOpen(int x, int z, int from, int to) {
+		for (int level = from; level <= to; level++) {
+			if (grid.cell(x, level, z) != Cell.OPEN) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether the n gap columns after (x, z) along (dx, dz) are
+	 *         {@link Cell#OPEN} at every level from {@code from} to {@code to}
+	 */
+	private boolean gapsOpen(int x, int z, int dx, int dz, int n, int from, int to) {
+		for (int k = 1; k <= n; k++) {
+			if (!columnOpen(x + k * dx, z + k * dz, from, to)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether one of the n gap columns after (x, z) along (dx, dz) has a
+	 *         {@link Cell#SOLID} floor at {@code level}: a body could stand in it
+	 *         at the landing level, so walking off the edge drops there and there
+	 *         is no gap to jump
+	 */
+	private boolean gapHasFloor(int x, int z, int dx, int dz, int n, int level) {
+		for (int k = 1; k <= n; k++) {
+			if (grid.cell(x + k * dx, level, z + k * dz) == Cell.SOLID) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * @return whether the rule allows the n gap columns after (x, z) along (dx, dz)
+	 *         at every feet level from {@code from} to {@code to}
+	 */
+	private boolean gapsAllowed(int x, int z, int dx, int dz, int n, int from, int to) {
+		for (int k = 1; k <= n; k++) {
+			for (int level = from; level <= to; level++) {
+				if (!allowed(x + k * dx, level, z + k * dz)) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -395,11 +588,14 @@ final class AStarSearch {
 		return dx * dx + dy * dy + dz * dz;
 	}
 
-	/** Octile distance on the horizontal plane: no move costs less. */
+	/**
+	 * Octile distance on the horizontal plane, at the cheapest cost per block: no
+	 * move costs less.
+	 */
 	private double heuristic(int x, int z) {
 		int dx = Math.abs(x - gx);
 		int dz = Math.abs(z - gz);
-		return Math.max(dx, dz) + OCTILE * Math.min(dx, dz);
+		return (Math.max(dx, dz) + OCTILE * Math.min(dx, dz)) * cheapest;
 	}
 
 	private Result path(int last, boolean reached) {

@@ -463,6 +463,12 @@ class MeleeControllerIT {
 			searches.incrementAndGet();
 			return inner.find(from, to, rule);
 		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace) {
+			searches.incrementAndGet();
+			return inner.find(from, to, rule, pace);
+		}
 	}
 
 	@Test

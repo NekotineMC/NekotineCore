@@ -21,5 +21,12 @@ public enum PathMove {
 	DROP,
 
 	/** A walk into a wooden door, which the body may have to open. */
-	DOOR
+	DOOR,
+
+	/**
+	 * A jump straight along an axis over 1 to 3 gap columns with no floor, landing
+	 * on the same level, one level up or up to 3 blocks lower. The point before is
+	 * the take-off; a gap of more than 1 block needs sprint.
+	 */
+	GAP_JUMP
 }

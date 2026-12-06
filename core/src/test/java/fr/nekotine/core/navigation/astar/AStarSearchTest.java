@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.nekotine.core.navigation.BlockView;
+import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.Passage;
@@ -22,7 +23,7 @@ import org.junit.jupiter.api.Test;
  * Story 5.2: the pure A* search over hand-built cell grids, with no server: the
  * walking model, hints, the caller's rule, unreachable goals, the node budget
  * and determinism. Story 5.4: the rule's passage overrides. Story 7.2: diagonal
- * steps up and drops.
+ * steps up and drops. Story 7.4: gap jumps and costs at the search's pace.
  */
 class AStarSearchTest {
 
@@ -744,5 +745,239 @@ class AStarSearchTest {
 		var ledge = new Grid(2, 2).solid(0, 1, 0, 2, 2, 0);
 		assertDetour(ledge, PathRule.ANY, new Point(1, 3, 0), new Point(2, 1, 1),
 				"dropped diagonally off a straight ledge");
+	}
+
+	// Story 7.4: gap jumps and pace-scaled costs
+
+	private static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to) {
+		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
+	}
+
+	/** The indexes of the gap jumps of a path. */
+	private static List<Integer> gapJumps(AStarSearch.Result result) {
+		var jumps = new ArrayList<Integer>();
+		for (int i = 0; i < result.size(); i++) {
+			if (result.moves()[i] == PathMove.GAP_JUMP) {
+				jumps.add(i);
+			}
+		}
+		return jumps;
+	}
+
+	/**
+	 * A 1-wide corridor along z at x 0, floor at y 0, with no floor (and nothing
+	 * under it) at z 3 to {@code 2 + gap}: a gap of {@code gap} blocks between the
+	 * take-off (0,1,2) and the landing (0,1,3+gap).
+	 */
+	private static Grid gapCorridor(int gap) {
+		return new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 2 + gap);
+	}
+
+	private static final Point GAP_FROM = new Point(0, 1, 0);
+
+	private static final Point GAP_GOAL = new Point(0, 1, 12);
+
+	private static final Point TAKE_OFF = new Point(0, 1, 2);
+
+	@Test
+	void flatGapsOfOneToThreeBlocksAreJumpedAtASprintPace() {
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			for (int gap = 1; gap <= 3; gap++) {
+				var landing = new Point(0, 1, 3 + gap);
+				var result = search(gapCorridor(gap), PathRule.ANY, pace, GAP_FROM, GAP_GOAL);
+				assertTrue(result.reached(),
+						"a " + gap + "-block gap is not jumped at " + pace + ": " + points(result));
+				assertEquals(1, gapJumps(result).size(), "not one gap jump: " + List.of(result.moves()));
+				assertTrue(hops(result, TAKE_OFF, landing), "not from the edge to the landing: " + points(result));
+				assertEquals(PathMove.GAP_JUMP, result.moves()[points(result).indexOf(landing)]);
+			}
+			var tooWide = search(gapCorridor(4), PathRule.ANY, pace, GAP_FROM, GAP_GOAL);
+			assertFalse(tooWide.reached(), "a 4-block gap is jumped at " + pace + ": " + points(tooWide));
+			assertEquals(TAKE_OFF, last(tooWide));
+		}
+	}
+
+	@Test
+	void atWalkingPaceOnlyOneBlockGapsAreJumped() {
+		var one = search(gapCorridor(1), PathRule.ANY, Pace.WALK, GAP_FROM, GAP_GOAL);
+		assertTrue(one.reached(), "a 1-block gap is not jumped at walking pace: " + points(one));
+		assertTrue(hops(one, TAKE_OFF, new Point(0, 1, 4)));
+		assertEquals(PathMove.GAP_JUMP, one.moves()[3]);
+		// The search without a pace walks too.
+		assertEquals(points(one), points(search(gapCorridor(1), PathRule.ANY, GAP_FROM, GAP_GOAL)));
+		for (int gap = 2; gap <= 3; gap++) {
+			var wide = search(gapCorridor(gap), PathRule.ANY, Pace.WALK, GAP_FROM, GAP_GOAL);
+			assertFalse(wide.reached(), "a " + gap + "-block gap is jumped at walking pace: " + points(wide));
+		}
+	}
+
+	@Test
+	void gapsAreJumpedOneLevelUpUpToTwoBlocks() {
+		for (int gap = 1; gap <= 3; gap++) {
+			// The landing side is a step one block up.
+			var grid = gapCorridor(gap).solid(0, 1, 3 + gap, 0, 1, 12);
+			var landing = new Point(0, 2, 3 + gap);
+			var result = search(grid, PathRule.ANY, Pace.FASTEST, GAP_FROM, new Point(0, 2, 12));
+			if (gap <= 2) {
+				assertTrue(result.reached(), "a " + gap + "-block gap up is not jumped: " + points(result));
+				assertTrue(hops(result, TAKE_OFF, landing), "not from the edge to the landing: " + points(result));
+				assertEquals(PathMove.GAP_JUMP, result.moves()[points(result).indexOf(landing)]);
+			} else {
+				assertFalse(result.reached(), "a 3-block gap up is jumped: " + points(result));
+			}
+		}
+		// Up needs the landing column open up to the take-off feet + 3.
+		var low = gapCorridor(2).solid(0, 1, 5, 0, 1, 12).solid(0, 4, 5, 0, 4, 5);
+		assertFalse(search(low, PathRule.ANY, Pace.FASTEST, GAP_FROM, new Point(0, 2, 12)).reached(),
+				"jumped up under a block at the landing's y+2");
+	}
+
+	@Test
+	void gapsAreJumpedOntoALowerLandingUpToThreeLevelsDown() {
+		for (int down = 1; down <= 4; down++) {
+			// The take-off side is raised by down blocks, the gap 2 blocks.
+			var grid = new Grid(0, 12).solid(0, 1, 0, 0, down, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 4);
+			var from = new Point(0, 1 + down, 0);
+			var takeOff = new Point(0, 1 + down, 2);
+			var landing = new Point(0, 1, 5);
+			var result = search(grid, PathRule.ANY, Pace.FASTEST, from, GAP_GOAL);
+			if (down <= AStarSearch.MAX_DROP) {
+				assertTrue(result.reached(), "a gap " + down + " down is not jumped: " + points(result));
+				assertTrue(hops(result, takeOff, landing), "not from the edge to the landing: " + points(result));
+				assertEquals(PathMove.GAP_JUMP, result.moves()[points(result).indexOf(landing)]);
+			} else {
+				assertFalse(result.reached(), "a gap 4 down is jumped: " + points(result));
+			}
+		}
+	}
+
+	@Test
+	void noGapJumpUnderALowCeilingOrThroughADoorOrABlock() {
+		assertTrue(search(gapCorridor(2), PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL).reached());
+		for (var cell : List.of(Cell.SOLID, Cell.BLOCKED, Cell.DOOR)) {
+			// In a gap column, from its floor level up to y+2.
+			for (int y = 0; y <= 3; y++) {
+				for (int z = 3; z <= 4; z++) {
+					var grid = gapCorridor(2).set(cell, 0, y, z, 0, y, z);
+					var result = search(grid, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL);
+					assertFalse(hops(result, TAKE_OFF, new Point(0, 1, 5)),
+							"jumped past a " + cell + " at (0," + y + "," + z + "): " + points(result));
+				}
+			}
+			// In the take-off and landing columns, up to y+2.
+			for (int y = 1; y <= 3; y++) {
+				for (int z : new int[]{2, 5}) {
+					var grid = gapCorridor(2).set(cell, 0, y, z, 0, y, z);
+					var result = search(grid, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL);
+					assertFalse(hops(result, TAKE_OFF, new Point(0, 1, 5)),
+							"jumped with a " + cell + " at (0," + y + "," + z + "): " + points(result));
+				}
+			}
+		}
+		// A ceiling at y+3 over the gap is fine.
+		var high = gapCorridor(2).solid(0, 4, 3, 0, 4, 4);
+		assertTrue(search(high, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL).reached(),
+				"a ceiling at y+3 stopped the jump");
+	}
+
+	@Test
+	void noGapJumpOverAColumnTheRuleForbids() {
+		for (var forbidden : List.of(new Point(0, 1, 3), new Point(0, 2, 3), new Point(0, 1, 4), new Point(0, 2, 4),
+				new Point(0, 1, 5))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(gapCorridor(2), rule, Pace.FASTEST, GAP_FROM, GAP_GOAL);
+			assertFalse(result.reached(), "jumped past " + forbidden + ", which the rule forbids: " + points(result));
+		}
+		// Landing 2 lower: the gap columns down to the landing feet, and the landing
+		// column's levels fallen through.
+		var grid = new Grid(0, 12).solid(0, 1, 0, 0, 2, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 4);
+		for (var forbidden : List.of(new Point(0, 3, 5), new Point(0, 2, 5), new Point(0, 1, 3), new Point(0, 4, 4))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(grid, rule, Pace.FASTEST, new Point(0, 3, 0), GAP_GOAL);
+			assertFalse(result.reached(), "jumped down past " + forbidden + ": " + points(result));
+		}
+		// The rule is never asked about a gap column's floor level, below the feet.
+		var asked = new ArrayList<Point>();
+		PathRule recording = (view, x, y, z) -> asked.add(new Point(x, y, z));
+		assertTrue(search(gapCorridor(2), recording, Pace.FASTEST, GAP_FROM, GAP_GOAL).reached());
+		assertFalse(asked.contains(new Point(0, 0, 3)), "asked about a gap's floor level");
+		assertTrue(asked.contains(new Point(0, 2, 3)), "not asked about a gap column at y+1");
+		assertEquals(asked.size(), asked.stream().distinct().count(), "the rule was asked twice about a position");
+	}
+
+	/**
+	 * A field x 0 to 4 with a 2-block trench across it at z 4 and 5 (no floor),
+	 * bridged at x {@code bridge}.
+	 */
+	private static Grid trench(int bridge) {
+		return new Grid(4, 10).set(Cell.OPEN, 0, 0, 4, 4, 0, 5).solid(bridge, 0, 4, bridge, 0, 5);
+	}
+
+	@Test
+	void thePaceChangesThePathAndTheFastestJumpsRatherThanDetour() {
+		var from = new Point(0, 1, 1);
+		var to = new Point(0, 1, 8);
+		var walking = search(trench(4), PathRule.ANY, Pace.WALK, from, to);
+		assertTrue(walking.reached(), "no detour at walking pace: " + points(walking));
+		assertAdjacent(walking);
+		assertEquals(List.of(), gapJumps(walking), "a 2-block gap jumped at walking pace");
+		assertTrue(points(walking).contains(new Point(4, 1, 4)), "not over the bridge: " + points(walking));
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var fast = search(trench(4), PathRule.ANY, pace, from, to);
+			assertTrue(fast.reached());
+			assertEquals(
+					List.of(from, new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 6), new Point(0, 1, 7), to),
+					points(fast), "the gap is not jumped at " + pace);
+			assertEquals(List.of(3), gapJumps(fast));
+		}
+		// A bridge right on the way is walked over, even at the fastest pace.
+		var bridged = search(trench(0), PathRule.ANY, Pace.FASTEST, from, to);
+		assertEquals(List.of(), gapJumps(bridged), "jumped next to a bridge: " + points(bridged));
+	}
+
+	@Test
+	void aGapJumpCostsItsTravelTimeAtThePace() {
+		// x 0 and 1: a 2-block hole at (0, 4..5). From (0,1,3) to (0,1,7), avoiding
+		// (0,1,6): round the hole by x 1, 2 sqrt(2) + 2 = 4.83 walk units, 3.71 at
+		// sprint speed; over it, a 3-block jump at sprint-jump speed (2.02) and a
+		// walk (0.77), 2.79. An extra cost at (0,1,6) flips the path at about 0.92.
+		var grid = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 5);
+		var from = new Point(0, 1, 3);
+		var landing = new Point(0, 1, 6);
+		var to = new Point(0, 1, 7);
+		var over = search(grid, costAt(landing, 0.85), Pace.FASTEST, from, to);
+		assertTrue(hops(over, from, landing), "the jump is priced too high: " + points(over));
+		var round = search(grid, costAt(landing, 1.0), Pace.FASTEST, from, to);
+		assertTrue(round.reached());
+		assertFalse(points(round).contains(landing), "the jump is priced too low: " + points(round));
+		// At walking pace, a 1-block hole at (0,4): over it, a 2-block jump at
+		// walking speed (2) and a walk (1), 3; round it by x 1, sqrt(2) + 1 +
+		// sqrt(2) = 3.83. The extra cost at (0,1,5) flips the path at about 0.83.
+		var hole = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 4);
+		var near = new Point(0, 1, 5);
+		var to6 = new Point(0, 1, 6);
+		var walkOver = search(hole, costAt(near, 0.75), Pace.WALK, from, to6);
+		assertTrue(hops(walkOver, from, near), "the walked jump is priced too high: " + points(walkOver));
+		var walkRound = search(hole, costAt(near, 0.9), Pace.WALK, from, to6);
+		assertFalse(points(walkRound).contains(near), "the walked jump is priced too low: " + points(walkRound));
+	}
+
+	@Test
+	void sameInputsGiveTheSameGapPath() {
+		var first = search(trench(4), PathRule.ANY, Pace.FASTEST, new Point(2, 1, 1), new Point(2, 1, 8));
+		assertEquals(1, gapJumps(first).size(), "no gap jump: " + points(first));
+		for (int run = 0; run < 3; run++) {
+			var again = search(trench(4), PathRule.ANY, Pace.FASTEST, new Point(2, 1, 1), new Point(2, 1, 8));
+			assertArrayEquals(first.xs(), again.xs());
+			assertArrayEquals(first.ys(), again.ys());
+			assertArrayEquals(first.zs(), again.zs());
+			assertArrayEquals(first.moves(), again.moves());
+		}
+	}
+
+	@Test
+	void aNullPaceIsRejected() {
+		assertThrows(IllegalArgumentException.class,
+				() -> search(new Grid(3, 3), PathRule.ANY, null, GAP_FROM, TAKE_OFF));
 	}
 }

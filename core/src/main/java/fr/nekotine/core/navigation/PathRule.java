@@ -14,10 +14,13 @@ package fr.nekotine.core.navigation;
  * {@code AStarPathFinder}: a diagonal walk's two side blocks at feet level y; a
  * diagonal step up's side blocks at y and y+1; a diagonal drop's side blocks at
  * every level from the landing feet up to y; a drop's edge block and the blocks
- * it falls through, straight or diagonal); refusing one of those refuses the
- * move. Some of those positions have no floor (the blocks beside or under a
- * drop), so a rule that refuses positions with no floor refuses every drop. It
- * is never asked about the start.
+ * it falls through, straight or diagonal; a gap jump's gap columns at every
+ * feet level from the lower of the take-off and landing feet up to the take-off
+ * feet + 1, and, landing lower, the landing column's levels it falls through);
+ * refusing one of those refuses the move. Some of those positions have no floor
+ * (the blocks beside or under a drop, over a gap), so a rule that refuses
+ * positions with no floor refuses every drop and gap jump. It is never asked
+ * about the start.
  *
  * <p>
  * A rule reads blocks only through the {@link BlockView} it is given, never a
@@ -59,8 +62,8 @@ public interface PathRule {
 	 * @param z
 	 *            feet block z
 	 * @return the extra cost of moving into that position, on top of the move's own
-	 *         cost (a walk is about 1 per block); finite and {@code >= 0},
-	 *         otherwise the search fails; 0 by default
+	 *         cost (walking one block costs 1; moves at a faster pace cost less);
+	 *         finite and {@code >= 0}, otherwise the search fails; 0 by default
 	 */
 	default double cost(BlockView view, int x, int y, int z) {
 		return 0;
