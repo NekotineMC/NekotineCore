@@ -125,6 +125,7 @@ class PathWalkerTest {
 		double y;
 		double z;
 		boolean onGround = true;
+		boolean canSprint = true;
 
 		FakeBody(World world) {
 			this.world = world;
@@ -192,6 +193,11 @@ class PathWalkerTest {
 		}
 
 		@Override
+		public boolean canSprint() {
+			return canSprint;
+		}
+
+		@Override
 		public BodyControls controls(ControlPriority priority) {
 			return arbiter.writer(priority);
 		}
@@ -252,11 +258,30 @@ class PathWalkerTest {
 
 	private boolean onMain = true;
 
+	/** Blocks of the fake world a head does not pass, by "x y z". */
+	private final Set<String> solid = new HashSet<>();
+
+	/** Doors of the fake world, open or closed, by "x y z". */
+	private final Set<String> anyDoors = new HashSet<>();
+
+	private final PathWalker.Clearance clearance = new PathWalker.Clearance() {
+
+		@Override
+		public boolean passable(World w, int x, int y, int z) {
+			return !solid.contains(x + " " + y + " " + z);
+		}
+
+		@Override
+		public boolean door(World w, int x, int y, int z) {
+			return anyDoors.contains(x + " " + y + " " + z);
+		}
+	};
+
 	private final PathWalker.Doors doors = (w, x, y,
 			z) -> closedDoors.contains(x + " " + y + " " + z) ? block(x + " " + y + " " + z) : null;
 
 	private PathWalker walker(int stuckTicks) {
-		return new PathWalker(body, stuckTicks, () -> onMain, doors);
+		return new PathWalker(body, stuckTicks, () -> onMain, doors, clearance);
 	}
 
 	private PathWalker walker() {
@@ -815,5 +840,183 @@ class PathWalkerTest {
 		back.setPace(Pace.WALK);
 		back.tick();
 		assertEquals(walking(0f, false, false), movement(body.applied()));
+	}
+
+	// Story 7.3: fastest pace.
+
+	/** A straight flat path along +Z, from z 0 to {@code to}, at x 0 and y 0. */
+	private Path straight(int to) {
+		var xyz = new int[(to + 1) * 3];
+		for (int z = 0; z <= to; z++) {
+			xyz[z * 3 + 2] = z;
+		}
+		return path(xyz);
+	}
+
+	private PathWalker fastest(Path path) {
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(path);
+		return walker;
+	}
+
+	@Test
+	void aLongOpenStretchIsSprintJumpedAndTheJumpPressedAgainOnLanding() {
+		var walker = fastest(straight(12));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true, true), movement(body.applied()), "no sprint-jump on a long open stretch");
+		// In the air: sprint held, jump released.
+		body.onGround = false;
+		body.at(0.5, 1.1, 2.5);
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		// Landed, still far from the end: jump again.
+		body.onGround = true;
+		body.at(0.5, 0, 4.5);
+		walker.tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()), "no jump again on landing");
+	}
+
+	@Test
+	void noSprintJumpWithinReachOfTheStretchEnd() {
+		body.at(0.5, 0, 12.5 - PathWalker.SPRINT_JUMP_REACH + 0.1);
+		var walker = fastest(straight(12));
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped within reach of the end");
+		// A short stretch: sprints, no jump.
+		body.at(0.5, 0, 0.5);
+		var shortWalker = fastest(straight(4));
+		shortWalker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped on a short stretch");
+	}
+
+	@Test
+	void noSprintJumpUnderACeilingAtFeetPlusTwo() {
+		solid.add("0 2 7");
+		var walker = fastest(straight(12));
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped under a ceiling at y+2");
+		// A ceiling at y+3 is fine.
+		solid.clear();
+		solid.add("0 3 7");
+		walker.tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()), "a ceiling at y+3 stopped the jump");
+	}
+
+	@Test
+	void aTurnStepDropOrDoorEndsTheStretch() {
+		// A turn 3 blocks ahead.
+		var turn = fastest(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 1, 0, 3, 2, 0, 3, 3, 0, 3, 4, 0, 3, 5, 0, 3, 6, 0,
+				3, 7, 0, 3, 8, 0, 3));
+		turn.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped toward a turn");
+		// A step 4 blocks ahead.
+		var step = fastest(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 1, 4, 0, 1, 5, 0, 1, 6, 0, 1, 7, 0, 1, 8, 0, 1,
+				9, 0, 1, 10));
+		step.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped toward a step");
+		// A drop 4 blocks ahead.
+		body.at(0.5, 1, 0.5);
+		var drop = fastest(path(0, 1, 0, 0, 1, 1, 0, 1, 2, 0, 1, 3, 0, 0, 4, 0, 0, 5, 0, 0, 6, 0, 0, 7, 0, 0, 8, 0, 0,
+				9, 0, 0, 10));
+		drop.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped toward a drop");
+		// An open door (head half) 4 blocks ahead.
+		body.at(0.5, 0, 0.5);
+		anyDoors.add("0 1 4");
+		var door = fastest(straight(12));
+		door.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped toward a door");
+		// A door far enough ahead leaves room to jump.
+		anyDoors.clear();
+		anyDoors.add("0 0 10");
+		var far = fastest(straight(12));
+		far.tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()), "a far door stopped the jump");
+	}
+
+	@Test
+	void aDiagonalStretchIsSprintJumpedOnlyWithBothSidesOpenAtFeetPlusTwo() {
+		var xyz = new int[9 * 3];
+		for (int i = 0; i <= 8; i++) {
+			xyz[i * 3] = i;
+			xyz[i * 3 + 2] = i;
+		}
+		var walker = fastest(path(xyz));
+		walker.tick();
+		assertEquals(walking(-45f, true, true), movement(body.applied()), "no sprint-jump along a diagonal");
+		solid.add("4 2 3");
+		walker.tick();
+		assertEquals(walking(-45f, false, true), movement(body.applied()), "jumped beside a blocked side");
+		solid.clear();
+		solid.add("3 2 4");
+		walker.tick();
+		assertEquals(walking(-45f, false, true), movement(body.applied()), "jumped beside the other blocked side");
+	}
+
+	@Test
+	void noSprintJumpAwayFromTheStretchLine() {
+		body.at(0.9, 0, 0.5);
+		var walker = fastest(straight(12));
+		walker.tick();
+		var movement = movement(body.applied());
+		assertEquals("jump false", movement.get(5), "jumped 0.4 block off the line: " + movement);
+		assertEquals("sprint true", movement.get(7));
+	}
+
+	@Test
+	void aBodyThatCannotSprintWalksAtTheFastestPaceButStillClimbsSteps() {
+		body.canSprint = false;
+		var walker = fastest(straight(12));
+		walker.tick();
+		assertEquals(walking(0f, false, false), movement(body.applied()), "sprinted or jumped while hungry");
+		var step = fastest(path(0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 1, 3));
+		body.at(0.5, 0, 1.5);
+		step.tick();
+		assertEquals(walking(0f, true, false), movement(body.applied()), "did not climb the step while hungry");
+		// Food back: sprint-jumps again.
+		body.canSprint = true;
+		body.at(0.5, 0, 0.5);
+		walker.tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()));
+	}
+
+	@Test
+	void theSprintPaceHoldsTheKeyWhateverTheBody() {
+		body.canSprint = false;
+		var walker = walker();
+		walker.setPace(Pace.SPRINT);
+		walker.follow(straight(12));
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+	}
+
+	@Test
+	void aFlatPointPassedInTheAirIsReached() {
+		var walker = fastest(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 1, 0, 3, 2, 0, 4));
+		walker.tick();
+		body.applied();
+		// In the air over the third point, a block above its level.
+		body.onGround = false;
+		body.at(0.5, 1.2, 2.3);
+		walker.tick();
+		var movement = movement(body.applied());
+		float yaw = Float.parseFloat(movement.getFirst().substring("heading ".length()));
+		assertTrue(yaw < 0, "still heading for the point passed in the air: " + movement);
+	}
+
+	@Test
+	void aFlatPointAfterADropIsNotReachedInTheAir() {
+		body.at(0.5, 2, 1.5);
+		var walker = fastest(path(0, 2, 0, 0, 2, 1, 0, 0, 2, 0, 0, 3, 1, 0, 4));
+		walker.tick();
+		body.applied();
+		// Past the drop point, over the next one, a block above it.
+		body.onGround = false;
+		body.at(0.5, 1.2, 3.3);
+		walker.tick();
+		var movement = movement(body.applied());
+		float yaw = Float.parseFloat(movement.getFirst().substring("heading ".length()));
+		assertEquals(180f, Math.abs(yaw), "skipped the drop point in the air: " + movement);
 	}
 }

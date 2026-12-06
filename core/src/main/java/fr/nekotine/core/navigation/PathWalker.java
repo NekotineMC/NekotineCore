@@ -30,10 +30,10 @@ import org.bukkit.inventory.EquipmentSlot;
  *
  * <p>
  * Each tick spent {@link WalkStatus#WALKING} writes the whole movement group
- * (heading toward the next point, forward held, jump on a step, sprint held at
- * {@link Pace#SPRINT}, every other key released) and a look toward the next
- * point; to open a door it also writes hands. While it waits for the first path
- * of a goal, and when it stops ({@link WalkStatus#ARRIVED},
+ * (heading toward the next point, forward held, jump on a step or a
+ * sprint-jump, sprint as the pace asks, every other key released) and a look
+ * toward the next point; to open a door it also writes hands. While it waits
+ * for the first path of a goal, and when it stops ({@link WalkStatus#ARRIVED},
  * {@link WalkStatus#STUCK} or {@link #stop()}), it writes neutral movement
  * (every key released, sprint included, heading {@code null}); once stopped, it
  * then writes nothing until it gets a new path or goal. The walker never
@@ -43,13 +43,32 @@ import org.bukkit.inventory.EquipmentSlot;
  * <h2>Pace</h2>
  *
  * <p>
- * {@link #setPace} picks walking or sprinting, {@link Pace#WALK} by default.
- * The pace is kept across walks, stops and arrivals, and a change applies from
- * the next tick's write, also mid-walk (no neutral tick, the path and stuck
- * delay are kept). The walker only holds the sprint key: a bot sends
- * START_SPRINTING on each press, whatever its food, and resends it after the
- * server cleared sprinting by its own rules; no fallback for a hungry body is
- * modelled.
+ * {@link #setPace} picks the pace, {@link Pace#WALK} by default. The pace is
+ * kept across walks, stops and arrivals, and a change applies from the next
+ * tick's write, also mid-walk (no neutral tick, the path and stuck delay are
+ * kept). Every movement is keys held through the body's controls, never a
+ * velocity: the body's own physics move it.
+ * <ul>
+ * <li>{@link Pace#WALK}: sprint released.</li>
+ * <li>{@link Pace#SPRINT}: sprint held, whatever {@link Body#canSprint()}: a
+ * bot starts sprinting only when a vanilla client could, and walks with the key
+ * held otherwise.</li>
+ * <li>{@link Pace#FASTEST}: the walker picks the movement on each tick. When
+ * {@link Body#canSprint()} is false it walks (sprint released, jump only for a
+ * step). Otherwise it holds sprint, and also jump (a sprint-jump, which the
+ * body's physics boost) when the body stands on the ground on a straight flat
+ * stretch, within {@value #LINE_TOLERANCE} block of its line, at least
+ * {@value #SPRINT_JUMP_REACH} blocks horizontally from the stretch's last
+ * point, and the block above head height (feet + 2) is passable in every column
+ * from the body's segment to that point (both side columns of each diagonal
+ * move included). A stretch is a run of consecutive points on one level, each
+ * one step in the same axis or diagonal direction, from the point before the
+ * current one, with no door in any point's feet or head block; a turn, step,
+ * drop or door ends it. Jump is pressed on each grounded tick that qualifies
+ * and released in the air, so the body jumps again on its first tick on the
+ * ground; the reach leaves it a stride of ground to settle at sprint speed
+ * before the stretch ends.</li>
+ * </ul>
  *
  * <h2>Paths</h2>
  *
@@ -61,8 +80,9 @@ import org.bukkit.inventory.EquipmentSlot;
  * body. The walker infers each move without hints: a point one block up is a
  * step, jumped when the body is on the ground within {@value #STEP_REACH}
  * blocks of it; a lower point is a drop, walked off with no special input, and
- * reached only once the body landed; a closed wooden door in the next point's
- * feet or head block is right-clicked, at most once every
+ * reached only once the body landed; a body in the air one block above a flat
+ * point (as a sprint-jump passes it) reaches that point; a closed wooden door
+ * in the next point's feet or head block is right-clicked, at most once every
  * {@value #DOOR_RETRY_TICKS} ticks. A {@link HintedPathResult}'s hints name the
  * same moves, so the walker needs none. Points are aimed at their block centre.
  *
@@ -111,6 +131,19 @@ public final class PathWalker {
 	/** How far, horizontally, from a step the body jumps, in blocks. */
 	public static final double STEP_REACH = 1.2;
 
+	/**
+	 * How far, horizontally, from a stretch's last point the body must stand to
+	 * sprint-jump, in blocks: one sprint-jump (about 3.7 to 4 blocks, measured on a
+	 * bot in {@code PathWalkerIT}) plus a stride to settle.
+	 */
+	public static final double SPRINT_JUMP_REACH = 5.0;
+
+	/**
+	 * How far from a stretch's line the body may stand to sprint-jump, in blocks:
+	 * with half the body's width (0.3), its box stays inside the stretch's columns.
+	 */
+	public static final double LINE_TOLERANCE = 0.2;
+
 	/** Ticks between two right-clicks on the same closed door. */
 	public static final int DOOR_RETRY_TICKS = 10;
 
@@ -140,6 +173,35 @@ public final class PathWalker {
 		return null;
 	};
 
+	/** Reads the blocks a sprint-jump needs clear; a seam for tests. */
+	interface Clearance {
+
+		/** @return whether a body's head passes through the block at that position */
+		boolean passable(World world, int x, int y, int z);
+
+		/** @return whether the block at that position is a door, open or closed */
+		boolean door(World world, int x, int y, int z);
+	}
+
+	/** The live world's blocks. */
+	static final Clearance WORLD_CLEARANCE = new Clearance() {
+
+		@Override
+		public boolean passable(World world, int x, int y, int z) {
+			return world.getBlockAt(x, y, z).isPassable();
+		}
+
+		@Override
+		public boolean door(World world, int x, int y, int z) {
+			return Tag.DOORS.isTagged(world.getBlockAt(x, y, z).getType());
+		}
+	};
+
+	/** How the walker moves its body this tick, picked from the pace. */
+	private enum Movement {
+		WALK, SPRINT, SPRINT_JUMP
+	}
+
 	/** A copied path: feet block positions, read-only. */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean reaches) {
 
@@ -149,6 +211,11 @@ public final class PathWalker {
 
 		boolean isDrop(int i) {
 			return i > 0 && ys[i] < ys[i - 1];
+		}
+
+		/** Whether point {@code i} is level with the one before, itself no drop. */
+		boolean isFlat(int i) {
+			return i > 0 && ys[i] == ys[i - 1] && !isDrop(i - 1);
 		}
 	}
 
@@ -161,6 +228,8 @@ public final class PathWalker {
 	private final BooleanSupplier mainThread;
 
 	private final Doors doors;
+
+	private final Clearance clearance;
 
 	private WalkStatus status = WalkStatus.IDLE;
 
@@ -228,10 +297,10 @@ public final class PathWalker {
 	 *             if {@code body} is {@code null} or {@code stuckTicks} is below 1
 	 */
 	public PathWalker(Body body, int stuckTicks) {
-		this(body, stuckTicks, Bukkit::isPrimaryThread, WORLD_DOORS);
+		this(body, stuckTicks, Bukkit::isPrimaryThread, WORLD_DOORS, WORLD_CLEARANCE);
 	}
 
-	PathWalker(Body body, int stuckTicks, BooleanSupplier mainThread, Doors doors) {
+	PathWalker(Body body, int stuckTicks, BooleanSupplier mainThread, Doors doors, Clearance clearance) {
 		if (body == null) {
 			throw new IllegalArgumentException("body is null");
 		}
@@ -242,6 +311,7 @@ public final class PathWalker {
 		this.stuckTicks = stuckTicks;
 		this.mainThread = Objects.requireNonNull(mainThread, "mainThread");
 		this.doors = Objects.requireNonNull(doors, "doors");
+		this.clearance = Objects.requireNonNull(clearance, "clearance");
 		this.controls = body.controls(ControlPriority.WALKER);
 	}
 
@@ -350,7 +420,7 @@ public final class PathWalker {
 			if (++stall >= stuckTicks) {
 				return finish(WalkStatus.STUCK);
 			}
-			writeMovement(null, false, false);
+			writeMovement(null, false, false, false);
 			return status;
 		}
 		if (!track.world().equals(location.getWorld())) {
@@ -568,10 +638,19 @@ public final class PathWalker {
 		return Math.sqrt(dx * dx + dz * dz);
 	}
 
-	/** Whether the body stands in point {@code i}'s block (landed, for a drop). */
+	/**
+	 * Whether the body stands in point {@code i}'s block (landed, for a drop), or
+	 * is in the air one block above it, for a flat point.
+	 */
 	private boolean reached(int i, Location location, int level, boolean onGround) {
-		return location.getBlockX() == track.xs()[i] && location.getBlockZ() == track.zs()[i] && level == track.ys()[i]
-				&& (onGround || !track.isDrop(i));
+		if (location.getBlockX() != track.xs()[i] || location.getBlockZ() != track.zs()[i]) {
+			return false;
+		}
+		if (level == track.ys()[i]) {
+			return onGround || !track.isDrop(i);
+		}
+		// Passed over in a sprint-jump.
+		return !onGround && level == track.ys()[i] + 1 && track.isFlat(i);
 	}
 
 	private boolean arrived(Location location, int level, boolean onGround) {
@@ -586,12 +665,88 @@ public final class PathWalker {
 		double horizontal = Math.sqrt(dx * dx + dz * dz);
 		// + 0f turns -0.0 into 0.0.
 		float yaw = horizontal > 1e-6 ? (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f : body.getLookYaw();
-		boolean jump = track.ys()[cursor] > level && onGround && horizontal <= STEP_REACH;
-		writeMovement(yaw, true, jump);
+		boolean step = track.ys()[cursor] > level && onGround && horizontal <= STEP_REACH;
+		var movement = movement(location, level, onGround);
+		writeMovement(yaw, true, step || movement == Movement.SPRINT_JUMP, movement != Movement.WALK);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
 		controls.setLook(yaw, Math.clamp(pitch, -90f, 90f));
+	}
+
+	/** The movement for this tick, from the pace and where the body is. */
+	private Movement movement(Location location, int level, boolean onGround) {
+		return switch (pace) {
+			case WALK -> Movement.WALK;
+			case SPRINT -> Movement.SPRINT;
+			case FASTEST -> {
+				if (!body.canSprint()) {
+					yield Movement.WALK;
+				}
+				yield sprintJumps(location, level, onGround) ? Movement.SPRINT_JUMP : Movement.SPRINT;
+			}
+		};
+	}
+
+	/**
+	 * Whether the body may sprint-jump: on the ground on the level of the stretch
+	 * it walks, near its line, far enough from its last point, with headroom over
+	 * it. Geometry first, world reads last.
+	 */
+	private boolean sprintJumps(Location location, int level, boolean onGround) {
+		if (!onGround || cursor == 0) {
+			return false;
+		}
+		var xs = track.xs();
+		var ys = track.ys();
+		var zs = track.zs();
+		int from = cursor - 1;
+		if (ys[from] != level || ys[cursor] != level) {
+			return false;
+		}
+		int dx = xs[cursor] - xs[from];
+		int dz = zs[cursor] - zs[from];
+		if (Math.abs(dx) > 1 || Math.abs(dz) > 1 || (dx == 0 && dz == 0)) {
+			return false;
+		}
+		int end = cursor;
+		while (end + 1 < track.size() && ys[end + 1] == level && xs[end + 1] - xs[end] == dx
+				&& zs[end + 1] - zs[end] == dz) {
+			end++;
+		}
+		double ox = location.getX() - (xs[from] + 0.5);
+		double oz = location.getZ() - (zs[from] + 0.5);
+		if (Math.abs(ox * dz - oz * dx) / Math.hypot(dx, dz) > LINE_TOLERANCE) {
+			return false;
+		}
+		if (horizontalDistanceTo(end, location) < SPRINT_JUMP_REACH) {
+			return false;
+		}
+		var world = track.world();
+		// A door ends the stretch before it.
+		for (int i = from; i <= end; i++) {
+			if (clearance.door(world, xs[i], level, zs[i]) || clearance.door(world, xs[i], level + 1, zs[i])) {
+				if (i <= cursor) {
+					return false;
+				}
+				end = i - 1;
+				break;
+			}
+		}
+		if (horizontalDistanceTo(end, location) < SPRINT_JUMP_REACH) {
+			return false;
+		}
+		int head = level + 2;
+		for (int i = from; i <= end; i++) {
+			if (!clearance.passable(world, xs[i], head, zs[i])) {
+				return false;
+			}
+			if (i < end && dx != 0 && dz != 0 && (!clearance.passable(world, xs[i + 1], head, zs[i])
+					|| !clearance.passable(world, xs[i], head, zs[i + 1]))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Right-clicks a closed wooden door in the next point's feet or head block. */
@@ -621,7 +776,7 @@ public final class PathWalker {
 		lastDoorClick = ticks;
 	}
 
-	private void writeMovement(Float heading, boolean forward, boolean jump) {
+	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint) {
 		controls.setHeading(heading);
 		controls.setForward(forward);
 		controls.setBackward(false);
@@ -629,11 +784,11 @@ public final class PathWalker {
 		controls.setRight(false);
 		controls.setJump(jump);
 		controls.setSneak(false);
-		controls.setSprint(forward && pace == Pace.SPRINT);
+		controls.setSprint(sprint);
 	}
 
 	private void neutral() {
-		writeMovement(null, false, false);
+		writeMovement(null, false, false, false);
 	}
 
 	private WalkStatus finish(WalkStatus end) {

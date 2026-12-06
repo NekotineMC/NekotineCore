@@ -86,6 +86,13 @@ public interface Body {
 	boolean hasLineOfSight(Entity entity);
 
 	/**
+	 * @return whether the body has what sprinting needs, as a vanilla client's food
+	 *         rule reads it: more than 6 food, or flight allowed. Keys (forward,
+	 *         sneak) are not part of it.
+	 */
+	boolean canSprint();
+
+	/**
 	 * @return the writer of the body's controls at {@code priority}; the same
 	 *         writer for every call with the same priority
 	 */
