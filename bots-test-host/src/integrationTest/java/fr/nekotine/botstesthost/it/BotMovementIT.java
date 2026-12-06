@@ -34,6 +34,7 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -69,7 +70,16 @@ class BotMovementIT {
 
 	private static final double EPSILON = 0.01;
 
-	/** Stone blocks placed by a test, cleared afterwards. */
+	/** Ticks a structure's chunks may take to start entity ticking. */
+	private static final int CHUNK_LOAD_TICKS = 10_000;
+
+	/**
+	 * Stone blocks placed by a test, cleared afterwards. Its chunks hold a plugin
+	 * ticket from creation to {@link #clear}: this world has no spawn chunks, and a
+	 * bot's own chunks load at a rate counted in wall-clock time, so at a high tick
+	 * rate nothing else keeps them entity ticking (entity physics, entity tracking,
+	 * path searches) from the first tick on.
+	 */
 	static final class Structure {
 		final World world;
 		final int cx;
@@ -80,6 +90,22 @@ class BotMovementIT {
 			world = spawn.getWorld();
 			cx = spawn.getBlockX();
 			cz = spawn.getBlockZ();
+		}
+
+		/** Runs {@code action} on each chunk the structure may reach. */
+		private void forEachChunk(ChunkAction action) {
+			for (int x = (cx - RADIUS - 1) >> 4; x <= (cx + RADIUS + 1) >> 4; x++) {
+				for (int z = (cz - RADIUS - 1) >> 4; z <= (cz + RADIUS + 1) >> 4; z++) {
+					action.run(x, z);
+				}
+			}
+		}
+
+		private boolean entityTicking() {
+			var ticking = new boolean[]{true};
+			forEachChunk((x, z) -> ticking[0] &= world.isChunkLoaded(x, z)
+					&& world.getChunkAt(x, z).getLoadLevel() == Chunk.LoadLevel.ENTITY_TICKING);
+			return ticking[0];
 		}
 
 		/** Fills a box of stone, bounds inclusive, relative to the centre column. */
@@ -109,7 +135,13 @@ class BotMovementIT {
 			for (var block : placed) {
 				block.setType(Material.AIR, false);
 			}
+			forEachChunk((x, z) -> world.removePluginChunkTicket(x, z, PaperServer.plugin()));
 		}
+	}
+
+	@FunctionalInterface
+	private interface ChunkAction {
+		void run(int x, int z);
 	}
 
 	/** Bukkit events of one player; refuses its failed moves if asked. */
@@ -224,8 +256,18 @@ class BotMovementIT {
 		}
 	}
 
+	/**
+	 * @return a structure at the spawn whose chunks entity tick, however long
+	 *         loading them takes
+	 */
 	static Structure structure() throws Exception {
-		return new Structure(spawnLocation());
+		var structure = new Structure(spawnLocation());
+		PaperServer.onMain(() -> {
+			structure.forEachChunk((x, z) -> structure.world.addPluginChunkTicket(x, z, PaperServer.plugin()));
+			return null;
+		});
+		PaperServer.awaitUntil(structure::entityTicking, CHUNK_LOAD_TICKS);
+		return structure;
 	}
 
 	static void build(Structure structure) throws Exception {

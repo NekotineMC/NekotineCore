@@ -32,11 +32,17 @@ tasks.jar {
 }
 
 // Integration suite (never part of build/check): an in-process Paper server
-// staged from test-bundle/ (see test-bundle/README.md).
+// staged from test-bundle/ (see test-bundle/README.md). It ticks as fast as it
+// can (1000 TPS); -Pnekotine.itTickRate=20 restores the vanilla pace.
 paperJunitServer {
     targetPlugin = "BotsTestHost"
     pluginJar = tasks.shadowJar.flatMap { it.archiveFile }
     bundle = layout.projectDirectory.dir("test-bundle")
+    tickRate =
+        providers
+            .gradleProperty("nekotine.itTickRate")
+            .map(String::toFloat)
+            .orElse(1000f)
 }
 
 // Guards the shading layout: descriptor, Core and bots unrelocated, CommandAPI
