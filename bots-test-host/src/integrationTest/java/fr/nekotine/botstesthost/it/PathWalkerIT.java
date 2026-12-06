@@ -33,6 +33,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
@@ -44,7 +46,8 @@ import org.junit.jupiter.api.Test;
  * Story 5.3: the walker drives a real bot along A* and vanilla paths over
  * steps, a drop and a door, reports stuck and arrival, follows a moving goal,
  * and walks the same course the same way every time. Story 7.2: it follows
- * diagonal steps up and drops.
+ * diagonal steps up and drops. Story 7.3: at the fastest pace it sprint-jumps
+ * where it pays and lands before turns, drops and steps.
  */
 class PathWalkerIT {
 
@@ -112,6 +115,11 @@ class PathWalkerIT {
 		 * Per tick, before the walker ran: whether the server had the bot sprinting.
 		 */
 		final List<Boolean> sprinting = new ArrayList<>();
+		/**
+		 * Per tick, before the walker ran: whether the bot held the jump key, as
+		 * written at the previous tick (from the previous tick's location).
+		 */
+		final List<Boolean> jumpHeld = new ArrayList<>();
 		volatile Consumer<Walk> before = w -> {
 		};
 
@@ -130,6 +138,7 @@ class PathWalkerIT {
 			locations.add(location);
 			forwardHeld.add(bot.isForward());
 			sprinting.add(bot.player().isSprinting());
+			jumpHeld.add(bot.isJump());
 			var point = Point.of(location);
 			if (feet.isEmpty() || !feet.getLast().equals(point)) {
 				feet.add(point);
@@ -493,22 +502,97 @@ class PathWalkerIT {
 
 	private static final int RUNWAY_TO = 16;
 
-	private record PacedRun(int ticks, List<Boolean> sprinting, List<WalkStatus> phases, boolean sprintAfter) {
+	/**
+	 * @param highestFeet
+	 *            the highest the bot's feet went above the runway's feet level, in
+	 *            blocks
+	 * @param jumps
+	 *            each jump's take-off and landing, as distances along the runway to
+	 *            its end's block centre
+	 * @param jumpedFrom
+	 *            the locations from which the walker held the jump key
+	 */
+	private record PacedRun(int ticks, List<Boolean> sprinting, List<WalkStatus> phases, boolean sprintAfter,
+			double highestFeet, List<double[]> jumps, List<Location> jumpedFrom) {
+
+		/** @return the distance left to the runway's end after the last landing */
+		double lastLandingToEnd() {
+			return jumps.isEmpty() ? Double.POSITIVE_INFINITY : jumps.getLast()[1];
+		}
+
+		String describeJumps() {
+			return jumps.stream().map(j -> String.format("%.2f->%.2f", j[0], j[1])).toList().toString();
+		}
+	}
+
+	/** @return the locations from which the walker held the jump key */
+	private static List<Location> jumpedFrom(Walk walk) {
+		var from = new ArrayList<Location>();
+		for (int i = 1; i < walk.jumpHeld.size(); i++) {
+			if (walk.jumpHeld.get(i)) {
+				from.add(walk.locations.get(i - 1));
+			}
+		}
+		return from;
+	}
+
+	/** Covers the runway with stone at feet + 2. */
+	private static void ceiling(Structure structure) {
+		structure.fill(-2, FEET_Y + 2, RUNWAY_FROM - 2, 2, FEET_Y + 2, RUNWAY_TO + 2);
+	}
+
+	/**
+	 * @return each jump of {@code locations} (feet above {@code feetY} by more than
+	 *         {@link #JUMPED}) as its take-off and landing distances to
+	 *         {@code endZ}
+	 */
+	private static List<double[]> jumps(List<Location> locations, int feetY, double endZ) {
+		var jumps = new ArrayList<double[]>();
+		double takeOff = Double.NaN;
+		for (int i = 1; i < locations.size(); i++) {
+			boolean up = locations.get(i).getY() - feetY > JUMPED;
+			boolean wasUp = locations.get(i - 1).getY() - feetY > JUMPED;
+			if (up && !wasUp) {
+				takeOff = endZ - locations.get(i - 1).getZ();
+			} else if (!up && wasUp && !Double.isNaN(takeOff)) {
+				jumps.add(new double[]{takeOff, endZ - locations.get(i).getZ()});
+			}
+		}
+		return jumps;
+	}
+
+	private static PacedRun runway(Pace pace, Consumer<Walk> before) throws Exception {
+		return runway(pace, before, s -> {
+		}, false);
 	}
 
 	/**
 	 * Spawns a bot at the runway's start and follows a straight flat path of
 	 * {@code RUNWAY_TO - RUNWAY_FROM} blocks to its end, starting at {@code pace};
-	 * {@code before} runs at each tick before the walker.
+	 * {@code before} runs at each tick before the walker. {@code build} adds to the
+	 * runway (a ceiling, a door); {@code hungry} empties the bot's food before it
+	 * starts.
 	 */
-	private static PacedRun runway(Pace pace, Consumer<Walk> before) throws Exception {
+	private static PacedRun runway(Pace pace, Consumer<Walk> before, Consumer<Structure> build, boolean hungry)
+			throws Exception {
 		var roster = roster();
 		var structure = structure();
 		var events = new MoveEvents(NAME);
 		Walk walk = null;
 		try {
-			PaperServer.onMain(() -> structure.fill(-2, FLOOR_Y, RUNWAY_FROM - 2, 2, FLOOR_Y, RUNWAY_TO + 2));
+			PaperServer.onMain(() -> {
+				structure.fill(-2, FLOOR_Y, RUNWAY_FROM - 2, 2, FLOOR_Y, RUNWAY_TO + 2);
+				build.accept(structure);
+				return null;
+			});
 			var bot = spawn(roster, structure, 0, RUNWAY_FROM);
+			if (hungry) {
+				PaperServer.onMain(() -> {
+					bot.player().setFoodLevel(0);
+					bot.player().setSaturation(0);
+					return null;
+				});
+			}
 			register(events);
 			var points = new ArrayList<Location>();
 			for (int dz = RUNWAY_FROM; dz <= RUNWAY_TO; dz++) {
@@ -523,7 +607,9 @@ class PathWalkerIT {
 			PaperServer.awaitTicks(5);
 			var w = walk;
 			var run = PaperServer.onMain(() -> new PacedRun(w.statuses.size(), List.copyOf(w.sprinting), w.phases(),
-					bot.isSprint() || bot.player().isSprinting()));
+					bot.isSprint() || bot.player().isSprinting(),
+					w.locations.stream().mapToDouble(l -> l.getY() - FEET_Y).max().orElse(0),
+					jumps(w.locations, FEET_Y, structure.cz + RUNWAY_TO + 0.5), jumpedFrom(w)));
 			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
 			var end = PaperServer.onMain(() -> bot.player().getLocation());
 			assertTrue(horizontalDistance(end, at(structure, 0, FEET_Y, RUNWAY_TO)) <= 1,
@@ -563,6 +649,141 @@ class PathWalkerIT {
 		assertFalse(run.sprinting().subList(0, switchAt + 1).contains(true), "sprinted before the switch");
 		assertTrue(run.sprinting().subList(switchAt + 1, run.ticks()).contains(true),
 				"the server never had the bot sprinting after the switch: " + run.sprinting());
+	}
+
+	// Story 7.3: the fastest pace.
+
+	/** Feet height above the floor that counts as a jump, in blocks. */
+	private static final double JUMPED = 0.2;
+
+	@Test
+	void theFastestPaceSprintJumpsAnOpenRunwayFasterThanSprinting() throws Exception {
+		var sprinting = runway(Pace.SPRINT, w -> {
+		});
+		var fastest = runway(Pace.FASTEST, w -> {
+		});
+		assertTrue(fastest.ticks() < sprinting.ticks(),
+				"the fastest pace took " + fastest.ticks() + " ticks, sprinting " + sprinting.ticks());
+		assertTrue(fastest.highestFeet() > 1, "the fastest pace never jumped: " + fastest.highestFeet());
+		// The last jump lands a stride before the end, and none starts within reach.
+		assertTrue(fastest.lastLandingToEnd() >= 1, "landed within a stride of the end: " + fastest.describeJumps());
+		for (var jump : fastest.jumps()) {
+			assertTrue(jump[0] >= PathWalker.SPRINT_JUMP_REACH - 0.5,
+					"jumped within reach of the end: " + fastest.describeJumps());
+		}
+		assertTrue(fastest.sprinting().contains(true), "the server never had the bot sprinting");
+	}
+
+	@Test
+	void theFastestPaceNeverJumpsUnderACeilingAtFeetPlusTwo() throws Exception {
+		var sprinting = runway(Pace.SPRINT, w -> {
+		}, PathWalkerIT::ceiling, false);
+		var fastest = runway(Pace.FASTEST, w -> {
+		}, PathWalkerIT::ceiling, false);
+		assertEquals(List.of(), fastest.jumpedFrom(), "held jump under the ceiling");
+		assertEquals(List.of(), sprinting.jumpedFrom(), "the sprint pace held jump");
+		assertTrue(fastest.highestFeet() < JUMPED, "jumped under the ceiling: " + fastest.highestFeet());
+		assertTrue(sprinting.highestFeet() < JUMPED, "the sprint pace jumped: " + sprinting.highestFeet());
+		assertTrue(fastest.sprinting().contains(true), "the server never had the bot sprinting");
+	}
+
+	@Test
+	void aHungryBotAtTheFastestPaceWalksWithoutJumping() throws Exception {
+		var run = runway(Pace.FASTEST, w -> {
+		}, s -> {
+		}, true);
+		assertFalse(run.sprinting().contains(true), "a hungry bot sprinted");
+		assertTrue(run.highestFeet() < JUMPED, "a hungry bot jumped on the flat: " + run.highestFeet());
+	}
+
+	/** Where the door of the door runway stands, along it. */
+	private static final int DOOR_AT = RUNWAY_TO - 4;
+
+	@Test
+	void theFastestPaceStopsJumpingBeforeAnOpenDoor() throws Exception {
+		var run = runway(Pace.FASTEST, w -> {
+		}, structure -> {
+			var lower = structure.world.getBlockAt(structure.cx, FEET_Y, structure.cz + DOOR_AT);
+			var upper = lower.getRelative(0, 1, 0);
+			var door = (Door) Material.OAK_DOOR.createBlockData();
+			door.setOpen(true);
+			door.setHalf(Bisected.Half.BOTTOM);
+			lower.setBlockData(door, false);
+			door.setHalf(Bisected.Half.TOP);
+			upper.setBlockData(door, false);
+			structure.placed.add(lower);
+			structure.placed.add(upper);
+		}, false);
+		assertFalse(run.jumpedFrom().isEmpty(), "never sprint-jumped before the door");
+		var structure = structure();
+		double doorZ = structure.cz + DOOR_AT + 0.5;
+		for (var from : run.jumpedFrom()) {
+			assertTrue(doorZ - from.getZ() >= PathWalker.SPRINT_JUMP_REACH,
+					"held jump " + (doorZ - from.getZ()) + " blocks from the door: " + from);
+		}
+	}
+
+	/**
+	 * Walks, at the fastest pace, a hand-built path: 12 blocks along +Z on a raised
+	 * strip, a turn to +X, a 1-block drop to the platform, then a step up.
+	 */
+	private static Run walkTurnDropStep() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			int high = FEET_Y + 1;
+			PaperServer.onMain(
+					() -> structure.platform().fill(-1, FEET_Y, -10, 1, FEET_Y, 4).fill(6, FEET_Y, 1, 9, FEET_Y, 5));
+			var bot = PaperServer.onMain(() -> roster.spawn(NAME, at(structure, 0, high, -9)));
+			PaperServer.awaitTicks(10);
+			register(events);
+			var points = new ArrayList<Location>();
+			for (int dz = -9; dz <= 3; dz++) {
+				points.add(new Location(structure.world, structure.cx, high, structure.cz + dz));
+			}
+			points.add(new Location(structure.world, structure.cx + 1, high, structure.cz + 3));
+			for (int dx = 2; dx <= 5; dx++) {
+				points.add(new Location(structure.world, structure.cx + dx, FEET_Y, structure.cz + 3));
+			}
+			for (int dx = 6; dx <= 8; dx++) {
+				points.add(new Location(structure.world, structure.cx + dx, high, structure.cz + 3));
+			}
+			var path = new Plain(points, true);
+			walk = start(bot, w -> {
+				w.setPace(Pace.FASTEST);
+				w.follow(path);
+			});
+			awaitDone(walk);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+			var goal = at(structure, 8, high, 3);
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					"arrived away from the goal");
+			double highest = PaperServer
+					.onMain(() -> w.locations.stream().mapToDouble(l -> l.getY() - high).max().orElse(0));
+			assertTrue(highest > 1, "never sprint-jumped along the straight: " + highest);
+			// No overshoot at the turn: at the high level, never into the strip's far end.
+			var overshoot = PaperServer.onMain(() -> w.locations.stream()
+					.filter(l -> l.getY() >= high - 0.01 && l.getZ() >= structure.cz + 4).toList());
+			assertEquals(List.of(), overshoot, "overshot the turn on the raised strip");
+			assertTrue(run.feet().contains(new Point(structure.cx + 3, FEET_Y, structure.cz + 3)),
+					"not down the drop: " + run.feet());
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			return run;
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theFastestPaceLandsBeforeATurnADropAndAStep() throws Exception {
+		var first = walkTurnDropStep();
+		assertEquals(first, walkTurnDropStep(), "the second walk differs");
+		assertEquals(first, walkTurnDropStep(), "the third walk differs");
 	}
 
 	@Test

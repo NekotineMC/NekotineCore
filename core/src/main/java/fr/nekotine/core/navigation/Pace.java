@@ -12,8 +12,17 @@ public enum Pace {
 
 	/**
 	 * Sprints: forward and sprint held on each tick the walker drives forward. The
-	 * walker only holds the key: a bot sends START_SPRINTING on each press,
-	 * whatever its food, and no fallback for a hungry body is modelled.
+	 * walker only holds the key, whatever the body's food: a bot starts sprinting
+	 * only when a vanilla client could (enough food, or flight allowed), and walks
+	 * with the key held otherwise.
 	 */
-	SPRINT
+	SPRINT,
+
+	/**
+	 * As fast as the body can: the walker picks, on each tick, the fastest movement
+	 * it knows for where the body is (sprint-jumping along straight flat stretches
+	 * with headroom, sprinting elsewhere, walking when the body cannot sprint). The
+	 * movements it knows may grow; callers need not change.
+	 */
+	FASTEST
 }

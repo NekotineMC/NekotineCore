@@ -97,6 +97,12 @@ final class BotControlPort implements Body {
 	}
 
 	@Override
+	public boolean canSprint() {
+		BotBody.requireMainThread();
+		return bot.hasEnoughFoodToSprint();
+	}
+
+	@Override
 	public BodyControls controls(ControlPriority priority) {
 		return arbiter.writer(priority);
 	}

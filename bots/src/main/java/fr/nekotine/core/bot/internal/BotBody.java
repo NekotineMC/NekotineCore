@@ -555,13 +555,17 @@ public final class BotBody implements Bot {
 
 	/**
 	 * Sends the controls as a client would: the input if it changed (and the sprint
-	 * command if sprint changed), START_SPRINTING again if sprint did not change
-	 * but the server cleared the sprinting of a bot that holds sprint and could
-	 * sprint (see {@link #shouldResyncSprint}), then one client physics step along
-	 * the heading, from the velocity the server last gave the bot if any, and the
-	 * resulting position with the look, then the slot if it changed, then the
-	 * queued one-shots in call order. Stops writing as soon as the connection
-	 * closes; what is left is dropped.
+	 * command if sprint changed: STOP_SPRINTING on a release only while the server
+	 * sprints the bot, START_SPRINTING on a press only if a client could start
+	 * sprinting, see {@link #couldStartSprinting}), STOP_SPRINTING if the key is
+	 * held while the server sprints a bot that no longer has the food to sprint,
+	 * START_SPRINTING again if sprint did not change but the server cleared the
+	 * sprinting of a bot that holds sprint and could sprint (see
+	 * {@link #shouldResyncSprint}), then one client physics step along the heading,
+	 * from the velocity the server last gave the bot if any, and the resulting
+	 * position with the look, then the slot if it changed, then the queued
+	 * one-shots in call order. Stops writing as soon as the connection closes; what
+	 * is left is dropped.
 	 */
 	private void apply() {
 		applySteps++;
@@ -570,7 +574,10 @@ public final class BotBody implements Bot {
 		if (!input.equals(sentInput)) {
 			sentInput = input;
 			writeInbound(new ServerboundPlayerInputPacket(input));
-			if (sprintChanged && connection.isConnected()) {
+			// A press starts sprinting only if a client could; a release stops only a
+			// sprinting bot.
+			if (sprintChanged && connection.isConnected()
+					&& (input.sprint() ? couldStartSprinting(input) : handle.isSprinting())) {
 				lastSprintCommand = applySteps;
 				writeInbound(new ServerboundPlayerCommandPacket(handle,
 						input.sprint()
@@ -584,6 +591,13 @@ public final class BotBody implements Bot {
 			lastSprintCommand = applySteps;
 			writeInbound(
 					new ServerboundPlayerCommandPacket(handle, ServerboundPlayerCommandPacket.Action.START_SPRINTING));
+		} else if (!sprintChanged && connection.isConnected() && input.sprint() && handle.isSprinting()
+				&& !hasEnoughFoodToSprint() && applySteps - lastSprintCommand >= SPRINT_RESYNC_TICKS) {
+			// Out of food while sprinting: a client stops, key still held. Throttled
+			// like the resync, so a plugin refusing the stop sees no flood.
+			lastSprintCommand = applySteps;
+			writeInbound(
+					new ServerboundPlayerCommandPacket(handle, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
 		}
 		if (!connection.isConnected()) {
 			return;
@@ -624,11 +638,21 @@ public final class BotBody implements Bot {
 	}
 
 	/**
+	 * Whether a client pressing sprint with {@code input} starts sprinting: forward
+	 * held, sneak released, and enough food (or flight allowed). When it cannot,
+	 * the key stays held and {@link #shouldResyncSprint} starts sprinting once it
+	 * can.
+	 */
+	private boolean couldStartSprinting(Input input) {
+		return input.forward() && !input.shift() && hasEnoughFoodToSprint();
+	}
+
+	/**
 	 * The client's food rule for sprinting: more than {@value #SPRINT_FOOD_LEVEL}
 	 * food, or flight allowed. The server's own {@code canSprint()} is always true
-	 * for a player, so it cannot tell.
+	 * for a player, so it cannot tell. Read by the body's {@code canSprint()}.
 	 */
-	private boolean hasEnoughFoodToSprint() {
+	boolean hasEnoughFoodToSprint() {
 		return handle.getFoodData().getFoodLevel() > SPRINT_FOOD_LEVEL || handle.getAbilities().mayfly;
 	}
 

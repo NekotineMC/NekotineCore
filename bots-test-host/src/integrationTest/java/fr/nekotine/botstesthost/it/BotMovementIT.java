@@ -55,7 +55,8 @@ import org.junit.jupiter.api.Test;
  * Story 1.6: bots walk, look, jump, sneak and sprint through real packets, on a
  * stone platform built high above spawn. Story 7.1: a bot holding sprint
  * resends the sprint start after the server cleared its sprinting, while it
- * could sprint.
+ * could sprint. Story 7.3: a press sends the sprint start only if the bot could
+ * sprint.
  */
 class BotMovementIT {
 
@@ -700,9 +701,16 @@ class BotMovementIT {
 			control(() -> bot.setSneak(false));
 			PaperServer.awaitTicks(5);
 			assertFalse(PaperServer.onMain(() -> bot.player().isSneaking()), "bot is still sneaking");
-			control(() -> bot.setSprint(true));
+			// Forward with it: a press without forward sends no sprint start.
+			control(() -> {
+				bot.setForward(true);
+				bot.setSprint(true);
+			});
 			PaperServer.awaitTicks(5);
-			control(() -> bot.setSprint(false));
+			control(() -> {
+				bot.setForward(false);
+				bot.setSprint(false);
+			});
 			PaperServer.awaitTicks(5);
 			assertEquals(4, packets.of(PacketType.Play.Client.STEER_VEHICLE).size(),
 					"not one input packet per change: " + packets.seen);
@@ -1110,6 +1118,106 @@ class BotMovementIT {
 			assertEquals(2, commands.size(), "not one resent sprint command while allowed to fly: " + commands);
 			assertStart(commands.getLast());
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint again");
+		} finally {
+			cleanUp(roster, events, packets);
+			clear(structure);
+		}
+	}
+
+	// Story 7.3: the press follows the client's sprint rule.
+
+	@Test
+	void aHungryBotPressingSprintSendsNoSprintStartAndSprintsOnceFed() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		var packets = new Packets(NAME);
+		try (var logs = new LogCapture()) {
+			PaperServer.onMain(() -> structure.platform().fill(-2, FLOOR_Y, RADIUS, 2, FLOOR_Y, RADIUS + 80));
+			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
+			PaperServer.awaitTicks(10);
+			control(() -> {
+				bot.player().setFoodLevel(0);
+				bot.player().setSaturation(0);
+			});
+			register(events);
+			register(packets);
+			control(() -> {
+				bot.setHeading(0f);
+				bot.setForward(true);
+				bot.setSprint(true);
+			});
+			PaperServer.awaitTicks(20);
+			assertEquals(List.of(), sprintSeen(packets), "a hungry bot sent a sprint command");
+			assertEquals(List.of(), List.copyOf(events.sprints), "a hungry bot toggled sprinting");
+			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the server sprints a hungry bot");
+			assertTrue(PaperServer.onMain(bot::isSprint), "the sprint key was released");
+			// Fed: the held key starts sprinting through the resync.
+			control(() -> bot.player().setFoodLevel(20));
+			PaperServer.awaitTicks(5);
+			var commands = sprintSeen(packets);
+			assertEquals(1, commands.size(), "not one sprint start once fed: " + commands);
+			assertStart(commands.getFirst());
+			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the fed bot does not sprint");
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			assertNoServerMoveWarnings(logs);
+		} finally {
+			cleanUp(roster, events, packets);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aSprintPressWithoutForwardOrWhileSneakingSendsNoSprintStart() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var packets = new Packets(NAME);
+		try {
+			build(structure);
+			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
+			PaperServer.awaitTicks(10);
+			register(packets);
+			control(() -> bot.setSprint(true));
+			PaperServer.awaitTicks(5);
+			assertEquals(List.of(), sprintSeen(packets), "a sprint press without forward sent a command");
+			control(() -> bot.setSprint(false));
+			PaperServer.awaitTicks(5);
+			assertEquals(List.of(), sprintSeen(packets), "a release of a bot not sprinting sent a command");
+			control(() -> {
+				bot.setSneak(true);
+				bot.setForward(true);
+				bot.setSprint(true);
+			});
+			PaperServer.awaitTicks(5);
+			assertEquals(List.of(), sprintSeen(packets), "a sneaking sprint press sent a command");
+			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the server sprints a sneaking bot");
+			control(() -> bot.setSprint(false));
+			PaperServer.awaitTicks(5);
+			assertEquals(List.of(), sprintSeen(packets), "a release while sneaking sent a command");
+		} finally {
+			cleanUp(roster, packets);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aSprintingBotOutOfFoodSendsOneSprintStop() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		var packets = new Packets(NAME);
+		try {
+			var bot = sprintingBot(roster, structure, packets, events);
+			control(() -> {
+				bot.player().setFoodLevel(0);
+				bot.player().setSaturation(0);
+			});
+			PaperServer.awaitTicks(20);
+			var commands = sprintSeen(packets);
+			assertEquals(2, commands.size(), "not one sprint stop once out of food: " + commands);
+			assertEquals(Action.STOP_SPRINTING, commands.getLast().action(), "not a sprint stop: " + commands);
+			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the server still sprints the bot");
+			assertTrue(PaperServer.onMain(bot::isSprint), "the sprint key was released");
 		} finally {
 			cleanUp(roster, events, packets);
 			clear(structure);

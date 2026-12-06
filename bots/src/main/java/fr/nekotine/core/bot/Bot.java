@@ -145,18 +145,23 @@ public interface Bot {
 	boolean isSneak();
 
 	/**
-	 * Holds or releases the sprint key. The bot sends the matching sprint command
-	 * (START_SPRINTING or STOP_SPRINTING) once on each change. While the key stays
-	 * held and the server is not sprinting the bot (it cleared sprinting after a
-	 * sprint hit, or a plugin cancelled the {@code PlayerToggleSprintEvent}), the
-	 * bot resends START_SPRINTING on a later tick, as a client does, but only while
-	 * a vanilla client could sprint: alive, forward held, sneak released, and
-	 * enough food (or flight allowed). Forward gates the resend but never releases
-	 * the key. It sends at most one sprint command every 10 ticks this way, so a
-	 * plugin that refuses every toggle sees one retry every 10 ticks. Not modelled:
-	 * the client's other sprint rules (walls, using an item, Blindness, riding,
-	 * elytra gliding), and the first press's food, sneak and forward check: the key
-	 * stays held until the caller releases it.
+	 * Holds or releases the sprint key. A release sends STOP_SPRINTING once, only
+	 * while the server sprints the bot. A press sends START_SPRINTING once, only if
+	 * a vanilla client could start sprinting on that tick: forward held, sneak
+	 * released, and more than 6 food (or flight allowed); otherwise it sends
+	 * nothing and the bot walks. While the key is held and the server sprints the
+	 * bot, the bot sends STOP_SPRINTING once its food drops to 6 or below (unless
+	 * flight is allowed), as a client does, and keeps the key held. While the key
+	 * stays held and the server is not sprinting the bot (a press that could not
+	 * sprint, sprinting cleared after a sprint hit, or a plugin cancelled the
+	 * {@code PlayerToggleSprintEvent}), the bot sends START_SPRINTING on a later
+	 * tick, as a client does, but only while a vanilla client could sprint: alive,
+	 * forward held, sneak released, and enough food (or flight allowed). Neither
+	 * rule ever releases the key. It sends at most one sprint command every 10
+	 * ticks this way, so a plugin that refuses every toggle sees one retry every 10
+	 * ticks. Not modelled: the client's other sprint rules (walls, using an item,
+	 * Blindness, riding, elytra gliding); the key stays held until the caller
+	 * releases it.
 	 */
 	void setSprint(boolean sprint);
 
