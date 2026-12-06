@@ -15,6 +15,7 @@ import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.HintedPathResult;
+import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
@@ -44,7 +45,9 @@ import org.junit.jupiter.api.Test;
  * Story 5.2: the A* pathfinder on a real stone structure built high above spawn
  * (walls, a 1-block step, a drop and a door), completing on the main thread,
  * isolated from edits by its snapshot, rejecting bad calls. Story 7.2: diagonal
- * steps up and drops on a diagonal staircase of isolated pillars.
+ * steps up and drops on a diagonal staircase of isolated pillars. Story 7.4:
+ * gap jumps across lanes with 1- to 4-block gaps, flat and one level up, none
+ * under a low ceiling, and the pace choosing between a jump and a detour.
  */
 class PathFinderIT {
 
@@ -373,6 +376,7 @@ class PathFinderIT {
 			assertThrows(IllegalArgumentException.class, () -> finder.find(null, to, PathRule.ANY));
 			assertThrows(IllegalArgumentException.class, () -> finder.find(from, null, PathRule.ANY));
 			assertThrows(IllegalArgumentException.class, () -> finder.find(from, to, null));
+			assertThrows(IllegalArgumentException.class, () -> finder.find(from, to, PathRule.ANY, null));
 			var noWorld = new Location(null, 0, FEET_Y, 0);
 			assertThrows(IllegalArgumentException.class, () -> finder.find(noWorld, to, PathRule.ANY));
 			var other = Bukkit.getWorlds().stream().filter(w -> !w.equals(structure.world)).findFirst();
@@ -472,6 +476,129 @@ class PathFinderIT {
 			assertFalse(path.canReachFinalPoint(), "a goal in an unloaded chunk was reached");
 			assertFalse(PaperServer.onMain(() -> structure.world.isChunkLoaded(chunkX, chunkZ)),
 					"the search loaded the far chunk");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	// Story 7.4: gap jumps.
+
+	/**
+	 * A lane 3 blocks wide (dx -1 to 1) along +Z: floor from dz -10 to the take-off
+	 * row at dz -1, a gap of {@code gap} blocks with no floor from dz 0, then the
+	 * landing floor from dz {@code gap} to 10, one level up if {@code up} (a block
+	 * at the feet level).
+	 */
+	static void gapLane(Structure structure, int gap, boolean up) {
+		int landing = up ? FEET_Y : FLOOR_Y;
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, -1).fill(-1, landing, gap, 1, landing, 10);
+	}
+
+	/**
+	 * The platform split by a 2-block trench (no floor) across it at dz 0 and 1,
+	 * bridged at dx 6 to 8.
+	 */
+	static void trench(Structure structure) {
+		structure.fill(-10, FLOOR_Y, -10, 10, FLOOR_Y, -1).fill(-10, FLOOR_Y, 2, 10, FLOOR_Y, 10).fill(6, FLOOR_Y, 0, 8,
+				FLOOR_Y, 1);
+	}
+
+	/** Finds a path at a pace on {@code build} alone (no platform). */
+	private static PathResult findAt(Structure structure, Consumer<Structure> build, int fx, int fz, int tx, int ty,
+			int tz, Pace pace) throws Exception {
+		return PaperServer.onMain(() -> {
+			build.accept(structure);
+			return finder().find(at(structure, fx, FEET_Y, fz), at(structure, tx, ty, tz), PathRule.ANY, pace);
+		}).get(10, TimeUnit.SECONDS);
+	}
+
+	private static List<PathMove> moves(PathResult path) {
+		var hinted = assertInstanceOf(HintedPathResult.class, path);
+		var moves = new ArrayList<PathMove>();
+		for (int i = 0; i < path.getPoints().size(); i++) {
+			moves.add(hinted.getMove(i));
+		}
+		return moves;
+	}
+
+	@Test
+	void gapsAreJumpedAndHintedUpToTheirWidestAtTheFastestPace() throws Exception {
+		for (int gap = 1; gap <= 4; gap++) {
+			for (boolean up : new boolean[]{false, true}) {
+				var structure = structure();
+				try {
+					int width = gap;
+					int ly = up ? FEET_Y + 1 : FEET_Y;
+					var path = findAt(structure, s -> gapLane(s, width, up), 0, -8, 0, ly, 8, Pace.FASTEST);
+					var where = gap + "-block gap" + (up ? " up" : "") + ": " + points(path);
+					if (gap <= (up ? 2 : 3)) {
+						assertTrue(path.canReachFinalPoint(), "not jumped, " + where);
+						var moves = moves(path);
+						assertEquals(1, moves.stream().filter(m -> m == PathMove.GAP_JUMP).count(), where);
+						int jump = moves.indexOf(PathMove.GAP_JUMP);
+						var landing = points(path).get(jump);
+						var takeOff = points(path).get(jump - 1);
+						assertEquals(structure.cz - 1, takeOff.z(), "not from the edge, " + where);
+						assertEquals(FEET_Y, takeOff.y(), where);
+						assertEquals(new Point(takeOff.x(), ly, structure.cz + gap), landing, where);
+					} else {
+						assertFalse(path.canReachFinalPoint(), "jumped, " + where);
+						assertFalse(moves(path).contains(PathMove.GAP_JUMP), where);
+					}
+				} finally {
+					clear(structure);
+				}
+			}
+		}
+	}
+
+	@Test
+	void atWalkingPaceOnlyAOneBlockGapIsJumped() throws Exception {
+		for (int gap = 1; gap <= 2; gap++) {
+			var structure = structure();
+			try {
+				int width = gap;
+				var path = findAt(structure, s -> gapLane(s, width, false), 0, -8, 0, FEET_Y, 8, Pace.WALK);
+				assertEquals(gap == 1, path.canReachFinalPoint(), gap + "-block gap: " + points(path));
+				assertEquals(gap == 1, moves(path).contains(PathMove.GAP_JUMP), gap + "-block gap: " + points(path));
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
+	void noPathJumpsAGapUnderACeilingAtFeetPlusTwo() throws Exception {
+		var structure = structure();
+		try {
+			Consumer<Structure> build = s -> {
+				gapLane(s, 2, false);
+				s.fill(-1, FEET_Y + 2, 0, 1, FEET_Y + 2, 1);
+			};
+			var path = findAt(structure, build, 0, -8, 0, FEET_Y, 8, Pace.FASTEST);
+			assertFalse(path.canReachFinalPoint(), "the gap under the ceiling is jumped: " + points(path));
+			assertFalse(moves(path).contains(PathMove.GAP_JUMP), "a gap jump under the ceiling: " + points(path));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theFastestPaceJumpsATrenchTheWalkingPaceGoesRound() throws Exception {
+		var structure = structure();
+		try {
+			var walking = findAt(structure, PathFinderIT::trench, 0, -5, 0, FEET_Y, 5, Pace.WALK);
+			assertTrue(walking.canReachFinalPoint(), "no detour at walking pace: " + points(walking));
+			assertAdjacent(walking);
+			assertFalse(moves(walking).contains(PathMove.GAP_JUMP), "jumped at walking pace: " + points(walking));
+			assertTrue(points(walking).stream().anyMatch(p -> p.x() >= structure.cx + 6 && p.z() == structure.cz),
+					"not over the bridge: " + points(walking));
+			var fastest = findAt(structure, s -> {
+			}, 0, -5, 0, FEET_Y, 5, Pace.FASTEST);
+			assertTrue(fastest.canReachFinalPoint(), "goal not reached: " + points(fastest));
+			assertEquals(List.of(point(structure, 0, FEET_Y, -1), point(structure, 0, FEET_Y, 2)),
+					points(fastest).subList(4, 6), "not straight over the trench: " + points(fastest));
+			assertEquals(PathMove.GAP_JUMP, moves(fastest).get(5));
 		} finally {
 			clear(structure);
 		}

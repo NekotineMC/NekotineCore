@@ -8,6 +8,7 @@ import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,6 +23,7 @@ import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
+import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
@@ -47,7 +49,10 @@ import org.junit.jupiter.api.Test;
  * steps, a drop and a door, reports stuck and arrival, follows a moving goal,
  * and walks the same course the same way every time. Story 7.2: it follows
  * diagonal steps up and drops. Story 7.3: at the fastest pace it sprint-jumps
- * where it pays and lands before turns, drops and steps.
+ * where it pays and lands before turns, drops and steps. Story 7.4: it clears
+ * 1- to 3-block gaps and a 2-block gap up without falling, jumps a trench at
+ * the fastest pace rather than going round, and stops on the take-off of a gap
+ * it cannot sprint for.
  */
 class PathWalkerIT {
 
@@ -814,6 +819,128 @@ class PathWalkerIT {
 		} finally {
 			cleanUp(roster);
 			clear(structure);
+		}
+	}
+
+	// Story 7.4: gap jumps.
+
+	private static PathResult find(Bot bot, Location to, Pace pace) throws Exception {
+		return PaperServer.onMain(() -> finder().find(bot.body().getLocation(), to, PathRule.ANY, pace)).get(10,
+				TimeUnit.SECONDS);
+	}
+
+	/**
+	 * @param lowestFeet
+	 *            the lowest the bot's feet went during the walk and a few ticks
+	 *            after it, relative to the take-off feet level
+	 * @param end
+	 *            where the bot stood a few ticks after the walk
+	 * @param endDz
+	 *            the block z where the bot stood then, relative to the centre
+	 *            column
+	 * @param toGoal
+	 *            the horizontal distance from there to the goal
+	 */
+	private record GapRun(List<WalkStatus> phases, double lowestFeet, Location end, int endDz, double toGoal,
+			List<PathMove> moves) {
+	}
+
+	/**
+	 * Builds {@code build} (no platform), spawns the bot at (0, FEET_Y,
+	 * {@code startDz}), finds a path to (0, goalY, goalDz) at {@code searchPace}
+	 * and follows it at {@code walkPace}; {@code hungry} empties the bot's food
+	 * first. Asserts no {@code PlayerFailMoveEvent}.
+	 */
+	private static GapRun gapWalk(Consumer<Structure> build, int startDz, int goalY, int goalDz, Pace searchPace,
+			Pace walkPace, boolean hungry) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				build.accept(structure);
+				return null;
+			});
+			var bot = spawn(roster, structure, 0, startDz);
+			if (hungry) {
+				PaperServer.onMain(() -> {
+					bot.player().setFoodLevel(0);
+					bot.player().setSaturation(0);
+					return null;
+				});
+			}
+			register(events);
+			var goal = at(structure, 0, goalY, goalDz);
+			var path = find(bot, goal, searchPace);
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < path.getPoints().size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			walk = start(bot, w -> {
+				w.setPace(walkPace);
+				w.follow(path);
+			});
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> {
+				var end = bot.player().getLocation();
+				double lowest = Math.min(end.getY(), w.locations.stream().mapToDouble(Location::getY).min().orElse(0));
+				return new GapRun(w.phases(), lowest - FEET_Y, end, end.getBlockZ() - structure.cz,
+						horizontalDistance(end, goal), moves);
+			});
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			return run;
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotClearsFlatGapsOfOneToThreeBlocksAndATwoBlockGapUp() throws Exception {
+		for (int gap = 1; gap <= 3; gap++) {
+			int width = gap;
+			var run = gapWalk(s -> PathFinderIT.gapLane(s, width, false), -8, FEET_Y, 8, Pace.FASTEST, Pace.FASTEST,
+					false);
+			assertGapCleared(run, gap + "-block gap", FEET_Y);
+		}
+		var up = gapWalk(s -> PathFinderIT.gapLane(s, 2, true), -8, FEET_Y + 1, 8, Pace.FASTEST, Pace.FASTEST, false);
+		assertGapCleared(up, "2-block gap up", FEET_Y + 1);
+		var walked = gapWalk(s -> PathFinderIT.gapLane(s, 1, false), -8, FEET_Y, 8, Pace.WALK, Pace.WALK, false);
+		assertGapCleared(walked, "1-block gap at walking pace", FEET_Y);
+	}
+
+	private static void assertGapCleared(GapRun run, String what, int goalY) {
+		assertTrue(run.moves().contains(PathMove.GAP_JUMP), what + ": the path does not jump: " + run.moves());
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
+		assertTrue(run.lowestFeet() >= -0.01, what + ": fell " + run.lowestFeet() + " below the take-off level");
+		assertTrue(run.toGoal() <= 1, what + ": ended at " + run.end());
+		assertEquals(goalY, run.end().getBlockY(), what + ": ended at " + run.end());
+	}
+
+	@Test
+	void theFastestPaceJumpsATrenchRatherThanGoRound() throws Exception {
+		var run = gapWalk(PathFinderIT::trench, -5, FEET_Y, 5, Pace.FASTEST, Pace.FASTEST, false);
+		assertEquals(PathMove.GAP_JUMP, run.moves().get(5), "the path does not jump the trench: " + run.moves());
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertTrue(run.lowestFeet() >= -0.01, "fell " + run.lowestFeet() + " into the trench");
+	}
+
+	@Test
+	void aBotThatCannotSprintForAGapStopsOnTheTakeOff() throws Exception {
+		// Hungry at the fastest pace, then fed at walking pace on a path searched
+		// at the fastest pace.
+		var hungry = gapWalk(s -> PathFinderIT.gapLane(s, 2, false), -8, FEET_Y, 8, Pace.FASTEST, Pace.FASTEST, true);
+		var walking = gapWalk(s -> PathFinderIT.gapLane(s, 2, false), -8, FEET_Y, 8, Pace.FASTEST, Pace.WALK, false);
+		for (var run : List.of(hungry, walking)) {
+			assertTrue(run.moves().contains(PathMove.GAP_JUMP), "the path does not jump: " + run.moves());
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), run.phases(), "not stuck: " + run);
+			assertTrue(run.lowestFeet() >= -0.01, "fell " + run.lowestFeet() + " below the take-off level");
+			assertEquals(FEET_Y, run.end().getBlockY(), "not on the take-off: " + run.end());
+			assertEquals(-1, run.endDz(), "not stopped on the take-off: " + run.end());
 		}
 	}
 }

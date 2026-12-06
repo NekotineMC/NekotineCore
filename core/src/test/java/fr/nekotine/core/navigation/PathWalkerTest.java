@@ -23,7 +23,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Story 5.3: the walker against a fake body whose writes go through a real
- * {@link ControlArbiter}, on hand-built paths, with no server.
+ * {@link ControlArbiter}, on hand-built paths, with no server. Story 7.4: gap
+ * jumps and the pace passed to searches.
  */
 class PathWalkerTest {
 
@@ -236,6 +237,7 @@ class PathWalkerTest {
 	private static final class ManualFinder implements PathFinder {
 		final List<CompletableFuture<PathResult>> searches = new ArrayList<>();
 		final List<Location> goals = new ArrayList<>();
+		final List<Pace> paces = new ArrayList<>();
 
 		@Override
 		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
@@ -243,6 +245,12 @@ class PathWalkerTest {
 			searches.add(future);
 			goals.add(to);
 			return future;
+		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace) {
+			paces.add(pace);
+			return find(from, to, rule);
 		}
 	}
 
@@ -491,7 +499,7 @@ class PathWalkerTest {
 	@Test
 	void aBodyInAnotherWorldIsStuck() {
 		var walker = walker();
-		walker.follow(path(0, 0, 0, 0, 0, 3));
+		walker.follow(straight(3));
 		assertEquals(WalkStatus.WALKING, walker.tick());
 		body.applied();
 		body.world = world("other");
@@ -516,7 +524,7 @@ class PathWalkerTest {
 	@Test
 	void progressResetsTheStuckDelay() {
 		var walker = walker(5);
-		walker.follow(path(0, 0, 0, 0, 0, 5));
+		walker.follow(straight(5));
 		// 0.11 closer every 3 ticks: never 5 ticks without a 0.1 gain.
 		for (int i = 0; i < 30; i++) {
 			if (i % 3 == 2) {
@@ -556,7 +564,7 @@ class PathWalkerTest {
 	@Test
 	void stopWritesNeutralOnceAndIdles() {
 		var walker = walker();
-		walker.follow(path(0, 0, 0, 0, 0, 3));
+		walker.follow(straight(3));
 		walker.tick();
 		body.applied();
 		walker.stop();
@@ -611,7 +619,7 @@ class PathWalkerTest {
 	@Test
 	void aBrainAimWinsWhileTheWalkerMovementStillApplies() {
 		var walker = walker();
-		walker.follow(path(0, 0, 0, 0, 0, 3));
+		walker.follow(straight(3));
 		body.controls(ControlPriority.BRAIN).setLook(90f, 10f);
 		walker.tick();
 		var applied = body.applied();
@@ -1018,5 +1026,265 @@ class PathWalkerTest {
 		var movement = movement(body.applied());
 		float yaw = Float.parseFloat(movement.getFirst().substring("heading ".length()));
 		assertEquals(180f, Math.abs(yaw), "skipped the drop point in the air: " + movement);
+	}
+
+	// Story 7.4: gap jumps.
+
+	/**
+	 * A flat path along +Z at x 0, y 0, from z 0 to the take-off at z 2, then over
+	 * a gap of {@code gap} blocks to the landing and one point further.
+	 */
+	private Path gapPath(int gap) {
+		int landing = 3 + gap;
+		return path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, landing, 0, 0, landing + 1);
+	}
+
+	private PathWalker paced(Pace pace, Path path) {
+		var walker = walker();
+		walker.setPace(pace);
+		walker.follow(path);
+		return walker;
+	}
+
+	@Test
+	void aGapIsJumpedOnlyFromTheTakeOffEdgeWithSprintHeldOnTheRunUpAndInTheAir() {
+		var walker = paced(Pace.FASTEST, gapPath(2));
+		// The run-up, toward the take-off.
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, true), movement(body.applied()), "no sprint on the run-up");
+		// On the take-off, before the edge: no jump yet.
+		body.at(0.5, 0, 2.5 + PathWalker.GAP_TAKEOFF - 0.05);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped before the take-off edge");
+		// Past the edge, on the ground: jump.
+		body.at(0.5, 0, 2.5 + PathWalker.GAP_TAKEOFF + 0.05);
+		walker.tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()), "no jump at the take-off edge");
+		// In the air over the gap: forward and sprint held, jump released.
+		body.onGround = false;
+		body.at(0.5, 1.1, 3.6);
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "forward or sprint not held in the air");
+		// Over the landing, still in the air: not reached yet, still heading for it.
+		body.at(0.5, 0.2, 5.2);
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "the landing was reached in the air");
+		// Landed: on to the next point.
+		body.onGround = true;
+		body.at(0.5, 0, 5.4);
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		body.at(0.5, 0, 6.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+	}
+
+	@Test
+	void aGapIsJumpedOnlyOnTheGroundAtTheTakeOffLevel() {
+		var walker = paced(Pace.SPRINT, gapPath(2));
+		body.at(0.5, 0, 2.5);
+		walker.tick();
+		body.applied();
+		// Past the edge but in the air (still rising from a jump): no jump pressed.
+		body.onGround = false;
+		body.at(0.5, 0.3, 2.9);
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jump pressed in the air");
+	}
+
+	@Test
+	void aGapAlongMinusXIsJumpedPastItsOwnEdge() {
+		body.at(-0.5, 0, 0.5);
+		var walker = paced(Pace.FASTEST, path(-1, 0, 0, -2, 0, 0, -5, 0, 0, -6, 0, 0));
+		body.at(-1.5 + 0.2, 0, 0.5);
+		walker.tick();
+		assertEquals(walking(90f, false, true), movement(body.applied()), "jumped behind the take-off centre");
+		body.at(-1.5 - PathWalker.GAP_TAKEOFF - 0.05, 0, 0.5);
+		walker.tick();
+		assertEquals(walking(90f, true, true), movement(body.applied()), "no jump past the -X edge");
+	}
+
+	@Test
+	void aOneBlockGapIsJumpedWithoutSprintAtWalkingPace() {
+		var walker = paced(Pace.WALK, gapPath(1));
+		body.at(0.5, 0, 1.5);
+		walker.tick();
+		assertEquals(walking(0f, false, false), movement(body.applied()));
+		body.at(0.5, 0, 2.9);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true, false), movement(body.applied()), "a 1-block gap not jumped, or sprinted");
+		body.onGround = false;
+		body.at(0.5, 0.8, 3.5);
+		walker.tick();
+		assertEquals(walking(0f, false, false), movement(body.applied()));
+	}
+
+	@Test
+	void aGapThatNeedsSprintIsStuckOnTheTakeOffAtWalkingPace() {
+		var walker = paced(Pace.WALK, gapPath(2));
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, false), movement(body.applied()), "sprinted on the run-up at walking pace");
+		body.at(0.5, 0, 2.3);
+		assertEquals(WalkStatus.STUCK, walker.tick(), "a 2-block gap tried at walking pace");
+		assertEquals(NEUTRAL, body.applied());
+	}
+
+	@Test
+	void aBodyThatCannotSprintIsStuckOnTheTakeOffOfAGapThatNeedsIt() {
+		for (var pace : List.of(Pace.FASTEST, Pace.SPRINT)) {
+			body.canSprint = false;
+			body.onGround = true;
+			body.at(0.5, 0, 0.5);
+			var walker = paced(pace, gapPath(3));
+			body.at(0.5, 0, 1.5);
+			assertEquals(WalkStatus.WALKING, walker.tick());
+			body.applied();
+			body.at(0.5, 0, 2.2);
+			assertEquals(WalkStatus.STUCK, walker.tick(), "a hungry body tried a 3-block gap at " + pace);
+			assertEquals(NEUTRAL, body.applied());
+		}
+		// A 1-block gap needs no sprint: walked and jumped.
+		body.at(0.5, 0, 0.5);
+		var walker = paced(Pace.FASTEST, gapPath(1));
+		body.at(0.5, 0, 2.9);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true, false), movement(body.applied()), "a hungry body did not jump a 1-block gap");
+	}
+
+	@Test
+	void aLowerGapLandingIsReachedOnlyOnceLandedAndTheFinalOneArrivedAtOnTheGround() {
+		body.at(0.5, 2, 0.5);
+		var walker = paced(Pace.FASTEST, path(0, 2, 0, 0, 2, 1, 0, 2, 2, 0, 0, 5));
+		body.at(0.5, 2, 2.9);
+		walker.tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()), "no jump toward a lower landing");
+		body.onGround = false;
+		body.at(0.5, 0.4, 5.5);
+		assertEquals(WalkStatus.WALKING, walker.tick(), "arrived in the air");
+		body.onGround = true;
+		body.at(0.5, 0, 5.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+		// A same-level final landing too.
+		body.at(0.5, 0, 0.5);
+		var flat = paced(Pace.FASTEST, path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 4));
+		body.at(0.5, 0, 2.9);
+		assertEquals(WalkStatus.WALKING, flat.tick());
+		body.onGround = false;
+		body.at(0.5, 0.2, 4.5);
+		assertEquals(WalkStatus.WALKING, flat.tick(), "arrived at a gap landing in the air");
+		body.onGround = true;
+		body.at(0.5, 0, 4.5);
+		assertEquals(WalkStatus.ARRIVED, flat.tick());
+	}
+
+	@Test
+	void theWalkerSearchesAtItsPace() {
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(List.of(Pace.WALK), finder.paces);
+		walker.setPace(Pace.FASTEST);
+		finder.searches.getLast().complete(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0, 5, 0, 0, 6));
+		walker.tick();
+		walker.walkTo(new Location(world, 4.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(List.of(Pace.WALK, Pace.FASTEST), finder.paces);
+		// A finder that ignores the pace still works: the default forwards to find.
+		var plain = new PathFinder() {
+			int calls;
+
+			@Override
+			public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
+				calls++;
+				return new CompletableFuture<>();
+			}
+		};
+		var other = walker();
+		other.setPace(Pace.SPRINT);
+		other.walkTo(new Location(world, 0.5, 0, 6.5), plain, PathRule.ANY);
+		assertEquals(1, plain.calls);
+		assertThrows(IllegalArgumentException.class,
+				() -> plain.find(body.getLocation(), body.getLocation(), PathRule.ANY, null));
+	}
+
+	private static float yaw(List<String> movement) {
+		return Float.parseFloat(movement.getFirst().substring("heading ".length()));
+	}
+
+	@Test
+	void aGapLandingIsNotPassedInTheAirBeforeATurn() {
+		var walker = paced(Pace.FASTEST, path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 5, 1, 0, 5));
+		body.at(0.5, 0, 2.9);
+		walker.tick();
+		body.applied();
+		// In the air one level above the landing: still heading for it.
+		body.onGround = false;
+		body.at(0.5, 1.1, 5.4);
+		walker.tick();
+		var airborne = movement(body.applied());
+		assertEquals(0f, yaw(airborne), 1f, "the landing was passed in the air: " + airborne);
+		// In the air one level above the point after it: still heading for the landing.
+		body.at(1.3, 1.1, 5.4);
+		walker.tick();
+		var past = movement(body.applied());
+		assertTrue(yaw(past) > 0, "the point after the landing was passed in the air: " + past);
+		// On the ground in the landing: turns toward (1, 0, 5).
+		body.onGround = true;
+		body.at(0.5, 0, 5.4);
+		walker.tick();
+		var landed = movement(body.applied());
+		assertTrue(yaw(landed) < -45, "not turning after the landing: " + landed);
+	}
+
+	@Test
+	void aBodyThatCannotSprintSearchesAtWalkingPace() {
+		body.canSprint = false;
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(List.of(Pace.WALK), finder.paces);
+	}
+
+	@Test
+	void aPaceChangedWhileWalkingToAGoalSearchesAgainKeepingTheOldPath() {
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		var first = straight(6);
+		finder.searches.getLast().complete(first);
+		walker.tick();
+		walker.setPace(Pace.WALK);
+		walker.tick();
+		assertEquals(1, finder.searches.size(), "searched again for the same pace");
+		walker.setPace(Pace.FASTEST);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(List.of(Pace.WALK, Pace.FASTEST), finder.paces, "no new search at the new pace");
+		assertSame(first, walker.getPath(), "the old path was dropped before the new one landed");
+		var second = straight(6);
+		finder.searches.getLast().complete(second);
+		walker.tick();
+		assertSame(second, walker.getPath());
+	}
+
+	@Test
+	void noSearchStartsInTheAirOverAGap() {
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(gapPath(2));
+		body.at(0.5, 0, 2.9);
+		walker.tick();
+		body.onGround = false;
+		body.at(0.5, 1.1, 3.6);
+		walker.walkTo(new Location(world, 4.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(1, finder.searches.size(), "searched in the air over the gap");
+		walker.tick();
+		assertEquals(1, finder.searches.size(), "searched in the air over the gap");
+		body.onGround = true;
+		body.at(0.5, 0, 5.4);
+		walker.tick();
+		assertEquals(2, finder.searches.size(), "no search once landed");
 	}
 }
