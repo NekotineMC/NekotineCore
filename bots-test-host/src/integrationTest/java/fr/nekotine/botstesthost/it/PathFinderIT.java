@@ -376,6 +376,7 @@ class PathFinderIT {
 			assertThrows(IllegalArgumentException.class, () -> finder.find(null, to, PathRule.ANY));
 			assertThrows(IllegalArgumentException.class, () -> finder.find(from, null, PathRule.ANY));
 			assertThrows(IllegalArgumentException.class, () -> finder.find(from, to, null));
+			assertThrows(IllegalArgumentException.class, () -> finder.find(from, to, PathRule.ANY, null));
 			var noWorld = new Location(null, 0, FEET_Y, 0);
 			assertThrows(IllegalArgumentException.class, () -> finder.find(noWorld, to, PathRule.ANY));
 			var other = Bukkit.getWorlds().stream().filter(w -> !w.equals(structure.world)).findFirst();

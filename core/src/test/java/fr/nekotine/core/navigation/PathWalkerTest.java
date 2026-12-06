@@ -1206,4 +1206,85 @@ class PathWalkerTest {
 		assertThrows(IllegalArgumentException.class,
 				() -> plain.find(body.getLocation(), body.getLocation(), PathRule.ANY, null));
 	}
+
+	private static float yaw(List<String> movement) {
+		return Float.parseFloat(movement.getFirst().substring("heading ".length()));
+	}
+
+	@Test
+	void aGapLandingIsNotPassedInTheAirBeforeATurn() {
+		var walker = paced(Pace.FASTEST, path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 5, 1, 0, 5));
+		body.at(0.5, 0, 2.9);
+		walker.tick();
+		body.applied();
+		// In the air one level above the landing: still heading for it.
+		body.onGround = false;
+		body.at(0.5, 1.1, 5.4);
+		walker.tick();
+		var airborne = movement(body.applied());
+		assertEquals(0f, yaw(airborne), 1f, "the landing was passed in the air: " + airborne);
+		// In the air one level above the point after it: still heading for the landing.
+		body.at(1.3, 1.1, 5.4);
+		walker.tick();
+		var past = movement(body.applied());
+		assertTrue(yaw(past) > 0, "the point after the landing was passed in the air: " + past);
+		// On the ground in the landing: turns toward (1, 0, 5).
+		body.onGround = true;
+		body.at(0.5, 0, 5.4);
+		walker.tick();
+		var landed = movement(body.applied());
+		assertTrue(yaw(landed) < -45, "not turning after the landing: " + landed);
+	}
+
+	@Test
+	void aBodyThatCannotSprintSearchesAtWalkingPace() {
+		body.canSprint = false;
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(List.of(Pace.WALK), finder.paces);
+	}
+
+	@Test
+	void aPaceChangedWhileWalkingToAGoalSearchesAgainKeepingTheOldPath() {
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		var first = straight(6);
+		finder.searches.getLast().complete(first);
+		walker.tick();
+		walker.setPace(Pace.WALK);
+		walker.tick();
+		assertEquals(1, finder.searches.size(), "searched again for the same pace");
+		walker.setPace(Pace.FASTEST);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(List.of(Pace.WALK, Pace.FASTEST), finder.paces, "no new search at the new pace");
+		assertSame(first, walker.getPath(), "the old path was dropped before the new one landed");
+		var second = straight(6);
+		finder.searches.getLast().complete(second);
+		walker.tick();
+		assertSame(second, walker.getPath());
+	}
+
+	@Test
+	void noSearchStartsInTheAirOverAGap() {
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(gapPath(2));
+		body.at(0.5, 0, 2.9);
+		walker.tick();
+		body.onGround = false;
+		body.at(0.5, 1.1, 3.6);
+		walker.walkTo(new Location(world, 4.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(1, finder.searches.size(), "searched in the air over the gap");
+		walker.tick();
+		assertEquals(1, finder.searches.size(), "searched in the air over the gap");
+		body.onGround = true;
+		body.at(0.5, 0, 5.4);
+		walker.tick();
+		assertEquals(2, finder.searches.size(), "no search once landed");
+	}
 }

@@ -70,8 +70,13 @@ import org.bukkit.inventory.EquipmentSlot;
  * speed before the stretch ends.</li>
  * </ul>
  * A {@link PathFinder} search started by {@link #walkTo} is for the pace at
- * that time ({@link PathFinder#find(Location, Location, PathRule, Pace)}), so
- * at {@link Pace#WALK} it offers no gap that needs sprint.
+ * that time ({@link PathFinder#find(Location, Location, PathRule, Pace)}), or
+ * for {@link Pace#WALK} when {@link Body#canSprint()} is false then, so it
+ * offers no gap that needs sprint to a body that cannot sprint for it. A pace
+ * changed while walking to a goal starts a new search at the next tick; the old
+ * path is followed until the new one lands, as for a moved goal. No search
+ * starts while the body is in the air over a gap: it starts on its first tick
+ * on the ground.
  *
  * <h2>Paths</h2>
  *
@@ -522,6 +527,10 @@ public final class PathWalker {
 		if (pace == null) {
 			throw new IllegalArgumentException("pace is null");
 		}
+		if (pace != this.pace && goal != null) {
+			// The path was found for the old pace: search again at the next tick.
+			searchedGoal = null;
+		}
 		this.pace = pace;
 	}
 
@@ -634,7 +643,7 @@ public final class PathWalker {
 		searching = true;
 		CompletableFuture<PathResult> future;
 		try {
-			future = finder.find(body.getLocation(), target.clone(), rule, pace);
+			future = finder.find(body.getLocation(), target.clone(), rule, body.canSprint() ? pace : Pace.WALK);
 		} catch (RuntimeException e) {
 			searching = false;
 			throw e;
@@ -650,6 +659,10 @@ public final class PathWalker {
 
 	private void searchIfMoved() {
 		if (goal == null || searching || status != WalkStatus.WALKING) {
+			return;
+		}
+		if (track != null && track.isGap(cursor) && !body.isOnGround()) {
+			// A search from mid-air would start in the pit: wait for the landing.
 			return;
 		}
 		if (searchedGoal == null || distance(goal, searchedGoal) >= RESEARCH_DISTANCE) {
