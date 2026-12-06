@@ -47,7 +47,9 @@ import org.junit.jupiter.api.Test;
  * isolated from edits by its snapshot, rejecting bad calls. Story 7.2: diagonal
  * steps up and drops on a diagonal staircase of isolated pillars. Story 7.4:
  * gap jumps across lanes with 1- to 4-block gaps, flat and one level up, none
- * under a low ceiling, and the pace choosing between a jump and a detour.
+ * under a low ceiling, and the pace choosing between a jump and a detour. Story
+ * 7.12: gap jumps onto landings 1 to 3 levels down, and onto a gap reached by a
+ * 90° turn.
  */
 class PathFinderIT {
 
@@ -490,8 +492,28 @@ class PathFinderIT {
 	 * at the feet level).
 	 */
 	static void gapLane(Structure structure, int gap, boolean up) {
-		int landing = up ? FEET_Y : FLOOR_Y;
+		gapLane(structure, gap, up ? 1 : 0);
+	}
+
+	/**
+	 * The {@link #gapLane(Structure, int, boolean) gap lane} with its landing floor
+	 * {@code rise} levels above the take-off's (-3 to 1; below it if negative), and
+	 * nothing under the gap.
+	 */
+	static void gapLane(Structure structure, int gap, int rise) {
+		int landing = FLOOR_Y + rise;
 		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, -1).fill(-1, landing, gap, 1, landing, 10);
+	}
+
+	/**
+	 * A gap reached by a turn: a 1-wide approach row at dz -1 from dx -8 to 0 along
+	 * +X, a gap of {@code gap} blocks with no floor from dz 0 along +Z, then the
+	 * landing floor dx -1 to 1 from dz {@code gap} to 10, one level up if
+	 * {@code up}.
+	 */
+	static void turnLane(Structure structure, int gap, boolean up) {
+		int landing = up ? FEET_Y : FLOOR_Y;
+		structure.fill(-8, FLOOR_Y, -1, 0, FLOOR_Y, -1).fill(-1, landing, gap, 1, landing, 10);
 	}
 
 	/**
@@ -548,6 +570,76 @@ class PathFinderIT {
 				} finally {
 					clear(structure);
 				}
+			}
+		}
+	}
+
+	// Story 7.12: lower landings and turns onto the take-off.
+
+	/**
+	 * Asserts the path reaches its goal with exactly one gap jump, from (x, FEET_Y,
+	 * cz - 1) onto (x, ly, cz + gap).
+	 *
+	 * @return the index of the gap jump's landing point
+	 */
+	private static int assertOneGapJump(Structure structure, PathResult path, int gap, int ly, String where) {
+		assertTrue(path.canReachFinalPoint(), "not jumped, " + where);
+		var moves = moves(path);
+		assertEquals(1, moves.stream().filter(m -> m == PathMove.GAP_JUMP).count(), where);
+		int jump = moves.indexOf(PathMove.GAP_JUMP);
+		var landing = points(path).get(jump);
+		var takeOff = points(path).get(jump - 1);
+		assertEquals(structure.cz - 1, takeOff.z(), "not from the edge, " + where);
+		assertEquals(FEET_Y, takeOff.y(), where);
+		assertEquals(new Point(takeOff.x(), ly, structure.cz + gap), landing, where);
+		return jump;
+	}
+
+	@Test
+	void gapsOntoALowerLandingAreJumpedAtTheFastestPace() throws Exception {
+		for (int gap = 1; gap <= 3; gap++) {
+			for (int drop = 1; drop <= 3; drop++) {
+				var structure = structure();
+				try {
+					int width = gap;
+					int rise = -drop;
+					int ly = FEET_Y - drop;
+					var path = findAt(structure, s -> gapLane(s, width, rise), 0, -8, 0, ly, 8, Pace.FASTEST);
+					assertOneGapJump(structure, path, gap, ly, gap + "-block gap " + drop + " down: " + points(path));
+				} finally {
+					clear(structure);
+				}
+			}
+		}
+	}
+
+	@Test
+	void aOneBlockGapOntoALowerLandingIsJumpedAtWalkingPace() throws Exception {
+		var structure = structure();
+		try {
+			int ly = FEET_Y - 1;
+			var path = findAt(structure, s -> gapLane(s, 1, -1), 0, -8, 0, ly, 8, Pace.WALK);
+			assertOneGapJump(structure, path, 1, ly, "1-block gap 1 down at walking pace: " + points(path));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aGapReachedByATurnIsJumpedFromTheTurn() throws Exception {
+		for (boolean up : new boolean[]{false, true}) {
+			int gap = up ? 2 : 3;
+			var structure = structure();
+			try {
+				int ly = up ? FEET_Y + 1 : FEET_Y;
+				var path = findAt(structure, s -> turnLane(s, gap, up), -8, -1, 0, ly, 8, Pace.FASTEST);
+				var where = gap + "-block gap" + (up ? " up" : "") + " after a turn: " + points(path);
+				int jump = assertOneGapJump(structure, path, gap, ly, where);
+				var takeOff = points(path).get(jump - 1);
+				var before = points(path).get(jump - 2);
+				assertEquals(new Point(takeOff.x() - 1, FEET_Y, takeOff.z()), before, "not turned onto, " + where);
+			} finally {
+				clear(structure);
 			}
 		}
 	}
