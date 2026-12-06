@@ -21,7 +21,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Story 5.2: the pure A* search over hand-built cell grids, with no server: the
  * walking model, hints, the caller's rule, unreachable goals, the node budget
- * and determinism. Story 5.4: the rule's passage overrides.
+ * and determinism. Story 5.4: the rule's passage overrides. Story 7.2: diagonal
+ * steps up and drops.
  */
 class AStarSearchTest {
 
@@ -487,5 +488,261 @@ class AStarSearchTest {
 		};
 		assertThrows(IllegalStateException.class,
 				() -> search(new Grid(3, 3), covering(3, 3), rule, new Point(0, 1, 0), new Point(3, 1, 3)));
+	}
+
+	// Story 7.2: diagonal steps up and drops
+
+	/** Whether the path goes straight from one point to the other. */
+	private static boolean hops(AStarSearch.Result result, Point from, Point to) {
+		var points = points(result);
+		for (int i = 1; i < points.size(); i++) {
+			if (points.get(i - 1).equals(from) && points.get(i).equals(to)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Asserts the path does not hop straight from one point to the other, yet
+	 * reaches the goal some other way.
+	 */
+	private static void assertDetour(CellGrid grid, PathRule rule, Point from, Point to, String message) {
+		var result = search(grid, rule, from, to);
+		assertFalse(hops(result, from, to), message);
+		assertTrue(result.reached(), "no detour (" + message + "): " + points(result));
+		assertAdjacent(result);
+	}
+
+	/** Asserts the path does not hop straight from one point to the other. */
+	private static void assertNoHop(CellGrid grid, PathRule rule, Point from, Point to, String message) {
+		var result = search(grid, rule, from, to);
+		assertFalse(hops(result, from, to), message);
+		assertAdjacent(result);
+	}
+
+	/**
+	 * Pillars 1, 2 and 3 high at (1,1), (2,2), (3,3): a diagonal staircase of
+	 * isolated blocks. A straight staircase along x 5 to a 3-high block at (4,3)
+	 * reaches the same top, the long way round.
+	 */
+	private static Grid pillarStaircase() {
+		return new Grid(6, 6).solid(1, 1, 1, 1, 1, 1).solid(2, 1, 2, 2, 2, 2).solid(3, 1, 3, 3, 3, 3)
+				.solid(5, 1, 1, 5, 1, 1).solid(5, 1, 2, 5, 2, 2).solid(5, 1, 3, 5, 3, 3).solid(4, 1, 3, 4, 3, 3);
+	}
+
+	@Test
+	void climbsADiagonalPillarStaircase() {
+		var result = search(pillarStaircase(), PathRule.ANY, new Point(0, 1, 0), new Point(3, 4, 3));
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 2, 1), new Point(2, 3, 2), new Point(3, 4, 3)),
+				points(result), "the diagonal staircase is not used");
+		assertEquals(List.of(PathMove.START, PathMove.STEP_UP, PathMove.STEP_UP, PathMove.STEP_UP),
+				List.of(result.moves()));
+		// Without the diagonal staircase, the straight one still gets there.
+		var straight = pillarStaircase().set(Cell.OPEN, 1, 1, 1, 2, 2, 2);
+		var around = search(straight, PathRule.ANY, new Point(0, 1, 0), new Point(3, 4, 3));
+		assertTrue(around.reached(), "goal not reached the long way: " + points(around));
+		assertAdjacent(around);
+	}
+
+	@Test
+	void aDiagonalStepUpCostsLessThanAStraightStepAndAWalk() {
+		// A 1-high platform over x >= 1 and z >= 1: its corner is a diagonal step.
+		var grid = new Grid(3, 3).solid(1, 1, 1, 3, 1, 3);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(1, 2, 1));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 2, 1)), points(result));
+		assertEquals(PathMove.STEP_UP, result.moves()[1]);
+	}
+
+	/** A 1-high pillar at (1,1): the diagonal step up (0,1,0) -> (1,2,1). */
+	private static Grid stepCorner() {
+		return new Grid(2, 2).solid(1, 1, 1, 1, 1, 1);
+	}
+
+	private static final Point STEP_FROM = new Point(0, 1, 0);
+
+	private static final Point STEP_TO = new Point(1, 2, 1);
+
+	@Test
+	void noDiagonalStepUpPastABlockedSideOrADoor() {
+		assertTrue(hops(search(stepCorner(), PathRule.ANY, STEP_FROM, STEP_TO), STEP_FROM, STEP_TO),
+				"the open diagonal step is not used");
+		for (var cell : List.of(Cell.SOLID, Cell.BLOCKED, Cell.DOOR)) {
+			for (int y = 1; y <= 3; y++) {
+				var xSide = stepCorner().set(cell, 1, y, 0, 1, y, 0);
+				assertDetour(xSide, PathRule.ANY, STEP_FROM, STEP_TO,
+						"stepped past a " + cell + " side at (1," + y + ",0)");
+				var zSide = stepCorner().set(cell, 0, y, 1, 0, y, 1);
+				assertDetour(zSide, PathRule.ANY, STEP_FROM, STEP_TO,
+						"stepped past a " + cell + " side at (0," + y + ",1)");
+			}
+			var aboveHead = stepCorner().set(cell, 0, 3, 0, 0, 3, 0);
+			assertDetour(aboveHead, PathRule.ANY, STEP_FROM, STEP_TO, "stepped with a " + cell + " above the head");
+		}
+		// The target head: a door keeps the target standable, so the step is tried.
+		assertDetour(stepCorner().set(Cell.DOOR, 1, 3, 1, 1, 3, 1), PathRule.ANY, STEP_FROM, STEP_TO,
+				"stepped diagonally under a door head");
+		assertNoHop(stepCorner().set(Cell.BLOCKED, 1, 3, 1, 1, 3, 1), PathRule.ANY, STEP_FROM, STEP_TO,
+				"stepped diagonally into a blocked head");
+		// A door at either end.
+		var doorTarget = stepCorner().set(Cell.DOOR, 1, 2, 1, 1, 3, 1);
+		var toDoor = search(doorTarget, PathRule.ANY, STEP_FROM, STEP_TO);
+		assertTrue(toDoor.reached(), "door not reached straight: " + points(toDoor));
+		assertFalse(hops(toDoor, STEP_FROM, STEP_TO), "stepped diagonally into a door");
+		var doorSource = stepCorner().set(Cell.DOOR, 0, 1, 0, 0, 2, 0);
+		var fromDoor = search(doorSource, PathRule.ANY, STEP_FROM, STEP_TO);
+		assertTrue(fromDoor.reached(), "goal not reached straight from the door: " + points(fromDoor));
+		assertFalse(hops(fromDoor, STEP_FROM, STEP_TO), "stepped diagonally out of a door");
+	}
+
+	@Test
+	void noDiagonalStepUpPastASideTheRuleForbids() {
+		PathRule rule = (view, x, y, z) -> !(x == 1 && y == 2 && z == 0);
+		var result = search(stepCorner(), rule, STEP_FROM, STEP_TO);
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertFalse(hops(result, STEP_FROM, STEP_TO), "stepped past a side the rule forbids at y+1");
+		PathRule feet = (view, x, y, z) -> !(x == 0 && y == 1 && z == 1);
+		assertDetour(stepCorner(), feet, STEP_FROM, STEP_TO, "stepped past a side the rule forbids at y");
+	}
+
+	/** A 3-high pillar at (0,0): the diagonal drop (0,4,0) -> (1,1,1). */
+	private static Grid dropCorner() {
+		return new Grid(2, 2).solid(0, 1, 0, 0, 3, 0);
+	}
+
+	private static final Point DROP_FROM = new Point(0, 4, 0);
+
+	private static final Point DROP_TO = new Point(1, 1, 1);
+
+	@Test
+	void dropsDiagonallyOffACorner() {
+		var result = search(dropCorner(), PathRule.ANY, DROP_FROM, DROP_TO);
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertEquals(List.of(DROP_FROM, DROP_TO), points(result));
+		assertEquals(PathMove.DROP, result.moves()[1]);
+		// A 4-block diagonal drop is too high.
+		var tall = new Grid(2, 2).solid(0, 1, 0, 0, 4, 0);
+		var fromTall = new Point(0, 5, 0);
+		var tooHigh = search(tall, PathRule.ANY, fromTall, DROP_TO);
+		assertFalse(tooHigh.reached(), "dropped 4 blocks: " + points(tooHigh));
+		assertEquals(List.of(fromTall), points(tooHigh));
+	}
+
+	@Test
+	void noDiagonalDropPastABlockedSideOrADoor() {
+		for (var cell : List.of(Cell.SOLID, Cell.BLOCKED, Cell.DOOR)) {
+			for (int y = 1; y <= 5; y++) {
+				var xSide = dropCorner().set(cell, 1, y, 0, 1, y, 0);
+				assertDetour(xSide, PathRule.ANY, DROP_FROM, DROP_TO,
+						"dropped past a " + cell + " side at (1," + y + ",0)");
+				var zSide = dropCorner().set(cell, 0, y, 1, 0, y, 1);
+				assertDetour(zSide, PathRule.ANY, DROP_FROM, DROP_TO,
+						"dropped past a " + cell + " side at (0," + y + ",1)");
+			}
+		}
+		// The target column, left non-standable so the drop is tried: its edge
+		// feet (y 4) and its fall levels (y 2, 3).
+		for (var cell : List.of(Cell.BLOCKED, Cell.DOOR)) {
+			for (int y = 2; y <= 4; y++) {
+				var column = dropCorner().set(cell, 1, y, 1, 1, y, 1);
+				var message = "dropped through a " + cell + " at (1," + y + ",1)";
+				if (cell == Cell.BLOCKED && y == 2) {
+					// The goal's own head: no way in at all.
+					assertNoHop(column, PathRule.ANY, DROP_FROM, DROP_TO, message);
+				} else {
+					assertDetour(column, PathRule.ANY, DROP_FROM, DROP_TO, message);
+				}
+			}
+		}
+		// The edge head.
+		for (var cell : List.of(Cell.SOLID, Cell.BLOCKED, Cell.DOOR)) {
+			assertDetour(dropCorner().set(cell, 1, 5, 1, 1, 5, 1), PathRule.ANY, DROP_FROM, DROP_TO,
+					"dropped under a " + cell + " at the edge head (1,5,1)");
+		}
+		// A door at the source.
+		assertDetour(dropCorner().set(Cell.DOOR, 0, 4, 0, 0, 5, 0), PathRule.ANY, DROP_FROM, DROP_TO,
+				"dropped diagonally out of a door");
+		// A door at the landing.
+		var doorLanding = dropCorner().set(Cell.DOOR, 1, 1, 1, 1, 2, 1);
+		var toDoor = search(doorLanding, PathRule.ANY, DROP_FROM, DROP_TO);
+		assertTrue(toDoor.reached(), "door not reached straight: " + points(toDoor));
+		assertFalse(hops(toDoor, DROP_FROM, DROP_TO), "dropped diagonally into a door");
+	}
+
+	@Test
+	void noDiagonalDropPastASideEdgeOrFallTheRuleForbids() {
+		for (var forbidden : List.of(new Point(1, 2, 0), new Point(0, 4, 1), new Point(1, 1, 0), new Point(1, 4, 1),
+				new Point(1, 2, 1))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			assertDetour(dropCorner(), rule, DROP_FROM, DROP_TO,
+					"dropped past " + forbidden + ", which the rule forbids");
+		}
+	}
+
+	/** A rule that allows everything and charges {@code extra} at one position. */
+	private static PathRule costAt(Point at, double extra) {
+		return new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public double cost(BlockView view, int x, int y, int z) {
+				return at.equals(new Point(x, y, z)) ? extra : 0;
+			}
+		};
+	}
+
+	@Test
+	void aDiagonalStepUpCostsSqrtTwoPlusOne() {
+		// 1-high pillars at (1,1) and (2,1): a diagonal step onto (1,1), then a
+		// walk to (2,1), costs sqrt(2) + 1 + 1. The way round (1,1), two walks and a
+		// straight step, costs 4, so the extra cost at (1,1) that flips the path is
+		// 2 - sqrt(2), about 0.586 (1 if a diagonal step cost 2).
+		var grid = new Grid(2, 2).solid(1, 1, 1, 1, 1, 1).solid(2, 1, 1, 2, 1, 1);
+		var from = new Point(0, 1, 0);
+		var to = new Point(2, 2, 1);
+		var pillar = new Point(1, 2, 1);
+		var over = search(grid, costAt(pillar, 0.55), from, to);
+		assertTrue(over.reached());
+		assertEquals(List.of(from, pillar, to), points(over), "the diagonal step is priced too high");
+		assertEquals(PathMove.STEP_UP, over.moves()[1]);
+		var around = search(grid, costAt(pillar, 0.65), from, to);
+		assertTrue(around.reached());
+		assertAdjacent(around);
+		assertFalse(points(around).contains(pillar), "the diagonal step is priced too low: " + points(around));
+	}
+
+	@Test
+	void aDiagonalDropCostsSqrtTwoPlusHalfABlockPerBlock() {
+		// A 2-high pillar at (0,0): a diagonal 2-block drop to (1,1,1), then a
+		// diagonal walk to (2,1,2), costs sqrt(2) + 1 + sqrt(2). Every way round
+		// (1,1,1) costs 2 + sqrt(2) + 1, so the extra cost at (1,1,1) that flips the
+		// path is 2 - sqrt(2), about 0.586 (1 if a diagonal drop cost a straight one).
+		var grid = new Grid(2, 2).solid(0, 1, 0, 0, 2, 0);
+		var from = new Point(0, 3, 0);
+		var to = new Point(2, 1, 2);
+		var landing = new Point(1, 1, 1);
+		var over = search(grid, costAt(landing, 0.55), from, to);
+		assertTrue(over.reached());
+		assertEquals(List.of(from, landing, to), points(over), "the diagonal drop is priced too high");
+		assertEquals(PathMove.DROP, over.moves()[1]);
+		var around = search(grid, costAt(landing, 0.65), from, to);
+		assertTrue(around.reached());
+		assertAdjacent(around);
+		assertFalse(points(around).contains(landing), "the diagonal drop is priced too low: " + points(around));
+	}
+
+	@Test
+	void onlyOutsideCornersAreSteppedOrDroppedDiagonally() {
+		// A step along a whole row: the diagonal has the step itself as a side.
+		var step = new Grid(2, 2).solid(0, 1, 1, 2, 1, 2);
+		assertDetour(step, PathRule.ANY, new Point(1, 1, 0), new Point(2, 2, 1), "stepped diagonally onto a wide step");
+		// A straight 2-high ledge along a whole row: the ledge is a side.
+		var ledge = new Grid(2, 2).solid(0, 1, 0, 2, 2, 0);
+		assertDetour(ledge, PathRule.ANY, new Point(1, 3, 0), new Point(2, 1, 1),
+				"dropped diagonally off a straight ledge");
 	}
 }

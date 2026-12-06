@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
+import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
@@ -42,7 +43,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Story 5.2: the A* pathfinder on a real stone structure built high above spawn
  * (walls, a 1-block step, a drop and a door), completing on the main thread,
- * isolated from edits by its snapshot, rejecting bad calls.
+ * isolated from edits by its snapshot, rejecting bad calls. Story 7.2: diagonal
+ * steps up and drops on a diagonal staircase of isolated pillars.
  */
 class PathFinderIT {
 
@@ -203,6 +205,87 @@ class PathFinderIT {
 			assertEquals(1, moves.stream().filter(m -> m == PathMove.DROP).count(), "moves: " + moves);
 			assertEquals(2, moves.stream().filter(m -> m == PathMove.STEP_UP).count(), "moves: " + moves);
 			assertThrows(IndexOutOfBoundsException.class, () -> hinted.getMove(points.size()));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	/**
+	 * A diagonal staircase of isolated pillars, 1, 2 and 3 high, at (1,1), (2,2)
+	 * and (3,3): from (0,0) to the platform at (5,5) over them, a path steps up
+	 * diagonally three times and drops diagonally off the top to (4,4).
+	 */
+	static void diagonalCourse(Structure structure) {
+		structure.fill(1, FEET_Y, 1, 1, FEET_Y, 1).fill(2, FEET_Y, 2, 2, FEET_Y + 1, 2).fill(3, FEET_Y, 3, 3,
+				FEET_Y + 2, 3);
+	}
+
+	/**
+	 * Makes the platform's own feet level cost 10 per position, so the cheapest
+	 * path goes over the diagonal course rather than around it on the floor.
+	 */
+	static final PathRule OVER_THE_COURSE = new PathRule() {
+		@Override
+		public boolean allows(BlockView view, int x, int y, int z) {
+			return true;
+		}
+
+		@Override
+		public double cost(BlockView view, int x, int y, int z) {
+			return y == FEET_Y ? 10 : 0;
+		}
+	};
+
+	/** @return whether the path goes straight from one point to the other */
+	private static boolean hops(PathResult path, Point from, Point to) {
+		var points = points(path);
+		for (int i = 1; i < points.size(); i++) {
+			if (points.get(i - 1).equals(from) && points.get(i).equals(to)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Test
+	void theDiagonalCourseIsClimbedAndDroppedDiagonally() throws Exception {
+		var structure = structure();
+		try {
+			var path = find(structure, PathFinderIT::diagonalCourse, 0, 0, 5, 5, OVER_THE_COURSE).result();
+			assertTrue(path.canReachFinalPoint(), "goal not reached: " + points(path));
+			assertAdjacent(path);
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var expected = List.of(point(structure, 0, FEET_Y, 0), point(structure, 1, FEET_Y + 1, 1),
+					point(structure, 2, FEET_Y + 2, 2), point(structure, 3, FEET_Y + 3, 3),
+					point(structure, 4, FEET_Y, 4), point(structure, 5, FEET_Y, 5));
+			assertEquals(expected, points(path));
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < expected.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			assertEquals(List.of(PathMove.START, PathMove.STEP_UP, PathMove.STEP_UP, PathMove.STEP_UP, PathMove.DROP,
+					PathMove.WALK), moves);
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theDiagonalCourseDoesNotCutABlockedCorner() throws Exception {
+		var structure = structure();
+		try {
+			// A 2-high pillar at (2,1): a side of the (1,1) -> (2,2) diagonal.
+			Consumer<Structure> blocked = s -> {
+				diagonalCourse(s);
+				s.fill(2, FEET_Y, 1, 2, FEET_Y + 1, 1);
+			};
+			var path = find(structure, blocked, 0, 0, 5, 5, OVER_THE_COURSE).result();
+			assertTrue(path.canReachFinalPoint(), "goal not reached: " + points(path));
+			assertAdjacent(path);
+			assertTrue(points(path).contains(point(structure, 3, FEET_Y + 3, 3)),
+					"the path does not go over the course: " + points(path));
+			assertFalse(hops(path, point(structure, 1, FEET_Y + 1, 1), point(structure, 2, FEET_Y + 2, 2)),
+					"the blocked corner is cut: " + points(path));
 		} finally {
 			clear(structure);
 		}

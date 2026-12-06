@@ -12,10 +12,12 @@ public enum PathMove {
 	/** A walk on the same level, straight or diagonal. */
 	WALK,
 
-	/** A walk one block up: the body jumps. */
+	/** A walk one block up, straight or diagonal: the body jumps. */
 	STEP_UP,
 
-	/** A walk off an edge, landing up to 3 blocks lower. */
+	/**
+	 * A walk off an edge, straight or diagonal, landing up to 3 blocks lower.
+	 */
 	DROP,
 
 	/** A walk into a wooden door, which the body may have to open. */

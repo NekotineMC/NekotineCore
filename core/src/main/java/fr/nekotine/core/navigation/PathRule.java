@@ -11,8 +11,12 @@ package fr.nekotine.core.navigation;
  * <p>
  * A rule is asked about the feet blocks of the path's points, and also about
  * the feet blocks the body passes through between two points (for
- * {@code AStarPathFinder}: a diagonal's two side blocks, a drop's edge block
- * and the blocks it falls through); refusing one of those refuses the move. It
+ * {@code AStarPathFinder}: a diagonal walk's two side blocks at feet level y; a
+ * diagonal step up's side blocks at y and y+1; a diagonal drop's side blocks at
+ * every level from the landing feet up to y; a drop's edge block and the blocks
+ * it falls through, straight or diagonal); refusing one of those refuses the
+ * move. Some of those positions have no floor (the blocks beside or under a
+ * drop), so a rule that refuses positions with no floor refuses every drop. It
  * is never asked about the start.
  *
  * <p>
