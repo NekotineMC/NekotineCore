@@ -52,7 +52,8 @@ import org.junit.jupiter.api.Test;
  * where it pays and lands before turns, drops and steps. Story 7.4: it clears
  * 1- to 3-block gaps and a 2-block gap up without falling, jumps a trench at
  * the fastest pace rather than going round, and stops on the take-off of a gap
- * it cannot sprint for.
+ * it cannot sprint for. Story 7.12: it clears gaps onto landings 1 to 3 levels
+ * down, and the widest gaps from a standing start and right after a turn.
  */
 class PathWalkerIT {
 
@@ -845,14 +846,19 @@ class PathWalkerIT {
 			List<PathMove> moves) {
 	}
 
-	/**
-	 * Builds {@code build} (no platform), spawns the bot at (0, FEET_Y,
-	 * {@code startDz}), finds a path to (0, goalY, goalDz) at {@code searchPace}
-	 * and follows it at {@code walkPace}; {@code hungry} empties the bot's food
-	 * first. Asserts no {@code PlayerFailMoveEvent}.
-	 */
 	private static GapRun gapWalk(Consumer<Structure> build, int startDz, int goalY, int goalDz, Pace searchPace,
 			Pace walkPace, boolean hungry) throws Exception {
+		return gapWalk(build, 0, startDz, goalY, goalDz, searchPace, walkPace, hungry);
+	}
+
+	/**
+	 * Builds {@code build} (no platform), spawns the bot at ({@code startDx},
+	 * FEET_Y, {@code startDz}), finds a path to (0, goalY, goalDz) at
+	 * {@code searchPace} and follows it at {@code walkPace}; {@code hungry} empties
+	 * the bot's food first. Asserts no {@code PlayerFailMoveEvent}.
+	 */
+	private static GapRun gapWalk(Consumer<Structure> build, int startDx, int startDz, int goalY, int goalDz,
+			Pace searchPace, Pace walkPace, boolean hungry) throws Exception {
 		var roster = roster();
 		var structure = structure();
 		var events = new MoveEvents(NAME);
@@ -862,7 +868,7 @@ class PathWalkerIT {
 				build.accept(structure);
 				return null;
 			});
-			var bot = spawn(roster, structure, 0, startDz);
+			var bot = spawn(roster, structure, startDx, startDz);
 			if (hungry) {
 				PaperServer.onMain(() -> {
 					bot.player().setFoodLevel(0);
@@ -913,12 +919,53 @@ class PathWalkerIT {
 		assertGapCleared(walked, "1-block gap at walking pace", FEET_Y);
 	}
 
+	/**
+	 * Asserts the bot jumped, arrived on the goal's level near it, and its feet
+	 * never went below the lower of the take-off's and the goal's levels.
+	 */
 	private static void assertGapCleared(GapRun run, String what, int goalY) {
 		assertTrue(run.moves().contains(PathMove.GAP_JUMP), what + ": the path does not jump: " + run.moves());
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
-		assertTrue(run.lowestFeet() >= -0.01, what + ": fell " + run.lowestFeet() + " below the take-off level");
+		int lowest = Math.min(FEET_Y, goalY) - FEET_Y;
+		assertTrue(run.lowestFeet() >= lowest - 0.01, what + ": fell " + (run.lowestFeet() - lowest)
+				+ " below the lowest allowed level (the lower of the take-off's and the landing's), " + run);
 		assertTrue(run.toGoal() <= 1, what + ": ended at " + run.end());
 		assertEquals(goalY, run.end().getBlockY(), what + ": ended at " + run.end());
+	}
+
+	// Story 7.12: lower landings, standing starts and turns onto the take-off.
+
+	@Test
+	void theBotClearsGapsOntoLowerLandings() throws Exception {
+		for (int gap = 1; gap <= 3; gap++) {
+			for (int drop = 1; drop <= 3; drop++) {
+				int width = gap;
+				int rise = -drop;
+				var run = gapWalk(s -> PathFinderIT.gapLane(s, width, rise), -8, FEET_Y - drop, 8, Pace.FASTEST,
+						Pace.FASTEST, false);
+				assertGapCleared(run, gap + "-block gap " + drop + " down", FEET_Y - drop);
+			}
+		}
+		var walked = gapWalk(s -> PathFinderIT.gapLane(s, 1, -1), -8, FEET_Y - 1, 8, Pace.WALK, Pace.WALK, false);
+		assertGapCleared(walked, "1-block gap 1 down at walking pace", FEET_Y - 1);
+	}
+
+	@Test
+	void theBotClearsTheWidestGapsFromAStandingStartOnTheTakeOff() throws Exception {
+		var flat = gapWalk(s -> PathFinderIT.gapLane(s, 3, false), -1, FEET_Y, 8, Pace.FASTEST, Pace.FASTEST, false);
+		assertGapCleared(flat, "3-block gap from a standing start", FEET_Y);
+		var up = gapWalk(s -> PathFinderIT.gapLane(s, 2, true), -1, FEET_Y + 1, 8, Pace.FASTEST, Pace.FASTEST, false);
+		assertGapCleared(up, "2-block gap up from a standing start", FEET_Y + 1);
+	}
+
+	@Test
+	void theBotClearsTheWidestGapsRightAfterATurnOntoTheTakeOff() throws Exception {
+		var flat = gapWalk(s -> PathFinderIT.turnLane(s, 3, false), -8, -1, FEET_Y, 8, Pace.FASTEST, Pace.FASTEST,
+				false);
+		assertGapCleared(flat, "3-block gap after a turn", FEET_Y);
+		var up = gapWalk(s -> PathFinderIT.turnLane(s, 2, true), -8, -1, FEET_Y + 1, 8, Pace.FASTEST, Pace.FASTEST,
+				false);
+		assertGapCleared(up, "2-block gap up after a turn", FEET_Y + 1);
 	}
 
 	@Test
