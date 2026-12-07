@@ -27,7 +27,9 @@ import io.papermc.paper.event.player.PlayerFailMoveEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -521,13 +523,19 @@ class BotMovementIT {
 		var bot = spawn(roster, structure.at(FLOOR_Y + 1));
 		try {
 			PaperServer.awaitTicks(10);
-			var start = location(bot);
-			control(() -> {
+			// Read the start, press the keys and read the end exactly 15 ticks later,
+			// all on the main thread: test-thread round trips span a wall-clock
+			// dependent number of ticks at a high tick rate.
+			var end = new CompletableFuture<Double>();
+			PaperServer.onMain(() -> {
+				double start = bot.player().getLocation().getZ();
 				bot.setForward(true);
 				extra.accept(bot);
+				Bukkit.getScheduler().runTaskLater(PaperServer.plugin(),
+						() -> end.complete(bot.player().getLocation().getZ() - start), 15);
+				return null;
 			});
-			PaperServer.awaitTicks(15);
-			return location(bot).getZ() - start.getZ();
+			return end.get(10, TimeUnit.SECONDS);
 		} finally {
 			PaperServer.onMain(() -> {
 				roster.remove(bot);
