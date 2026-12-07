@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
  * walking model, hints, the caller's rule, unreachable goals, the node budget
  * and determinism. Story 5.4: the rule's passage overrides. Story 7.2: diagonal
  * steps up and drops. Story 7.4: gap jumps and costs at the search's pace.
+ * Story 7.13: the expanded-node count and path cost a search reports.
  */
 class AStarSearchTest {
 
@@ -979,5 +980,92 @@ class AStarSearchTest {
 	void aNullPaceIsRejected() {
 		assertThrows(IllegalArgumentException.class,
 				() -> search(new Grid(3, 3), PathRule.ANY, null, GAP_FROM, TAKE_OFF));
+	}
+
+	// Story 7.13: the search's own numbers
+
+	@Test
+	void expandedIsTheSmallestBudgetThatReaches() {
+		var grid = new Grid(20, 20);
+		for (int i = 2; i < 20; i += 4) {
+			grid.solid(i, 1, i - 1, i, 2, i - 1);
+		}
+		var from = new Point(0, 1, 3);
+		var to = new Point(19, 1, 15);
+		var full = search(grid, PathRule.ANY, from, to);
+		assertTrue(full.reached());
+		int expanded = full.expanded();
+		assertTrue(expanded > 1, "expanded " + expanded);
+		var exact = search(grid, PathRule.ANY, from, to, expanded);
+		assertTrue(exact.reached(), "not reached at a budget of " + expanded);
+		assertEquals(expanded, exact.expanded());
+		assertArrayEquals(full.xs(), exact.xs());
+		assertArrayEquals(full.ys(), exact.ys());
+		assertArrayEquals(full.zs(), exact.zs());
+		assertArrayEquals(full.moves(), exact.moves());
+		assertEquals(full.cost(), exact.cost());
+		assertFalse(search(grid, PathRule.ANY, from, to, expanded - 1).reached(),
+				"reached at a budget of " + (expanded - 1));
+	}
+
+	@Test
+	void expandedEqualsTheBudgetWhenItRunsOut() {
+		var grid = new Grid(30, 30);
+		for (int budget : new int[]{1, 5, 20}) {
+			var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(30, 1, 30), budget);
+			assertFalse(result.reached());
+			assertEquals(budget, result.expanded());
+		}
+		// Walls 3 high around (5, 1, 8): unreachable, and the budget runs out first.
+		var enclosed = new Grid(10, 10).solid(4, 1, 7, 6, 3, 9).set(Cell.OPEN, 5, 1, 8, 5, 3, 8);
+		var result = search(enclosed, PathRule.ANY, new Point(5, 1, 0), new Point(5, 1, 8), 20);
+		assertFalse(result.reached());
+		assertEquals(20, result.expanded());
+	}
+
+	@Test
+	void expandedIsTheReachableAreaWhenTheGoalIsUnreachable() {
+		// The start (2, 1, 2) is shut in a 3 x 3 room by walls 3 high: its 9 cells
+		// are all the search can reach.
+		var grid = new Grid(10, 10).solid(0, 1, 0, 4, 3, 4).set(Cell.OPEN, 1, 1, 1, 3, 3, 3);
+		var result = search(grid, PathRule.ANY, new Point(2, 1, 2), new Point(9, 1, 9));
+		assertFalse(result.reached());
+		assertEquals(9, result.expanded());
+		assertTrue(result.expanded() < BUDGET);
+	}
+
+	@Test
+	void costIsTheStraightWalkLengthAtThePace() {
+		var line = new Grid(10, 0);
+		var from = new Point(0, 1, 0);
+		var to = new Point(10, 1, 0);
+		var walk = search(line, PathRule.ANY, Pace.WALK, from, to);
+		assertTrue(walk.reached());
+		assertEquals(11, walk.size());
+		assertEquals(10, walk.cost(), 1e-9);
+		double sprintFactor = AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var fast = search(line, PathRule.ANY, pace, from, to);
+			assertTrue(fast.reached());
+			assertEquals(11, fast.size());
+			assertEquals(10 * sprintFactor, fast.cost(), 1e-9, "at " + pace);
+		}
+	}
+
+	@Test
+	void startOnTheGoalCostsNothing() {
+		var same = search(new Grid(3, 3), PathRule.ANY, new Point(1, 1, 1), new Point(1, 1, 1));
+		assertTrue(same.reached());
+		assertEquals(0, same.cost());
+		assertEquals(1, same.expanded());
+	}
+
+	@Test
+	void anUnreachedPathCostsTheWayToItsLastPoint() {
+		var line = new Grid(10, 0);
+		var result = search(line, PathRule.ANY, new Point(0, 1, 0), new Point(10, 1, 0), 4);
+		assertFalse(result.reached());
+		assertEquals(4, result.expanded());
+		assertEquals(result.size() - 1, result.cost(), 1e-9);
 	}
 }

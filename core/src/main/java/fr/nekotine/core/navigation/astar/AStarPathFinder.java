@@ -46,8 +46,9 @@ import org.bukkit.plugin.Plugin;
  * counts from the block above; one in the air, from the first floor up to 3
  * blocks below. The rule's {@link PathRule#passage} overrides are honoured
  * inside the snapshot (outside it, blocks stay impassable and the rule is not
- * asked). Results are {@link HintedPathResult}s. Each search is for a
- * {@link Pace} ({@link Pace#WALK} for
+ * asked). Results are {@link HintedPathResult}s and {@link SearchStats} (the
+ * nodes the search expanded and the cost of the returned path). Each search is
+ * for a {@link Pace} ({@link Pace#WALK} for
  * {@link #find(Location, Location, PathRule)}): at {@link Pace#WALK} it only
  * jumps 1-block gaps, which need no sprint, and at the other paces every gap;
  * move costs are travel times at that pace (walking one block costs 1), so the
