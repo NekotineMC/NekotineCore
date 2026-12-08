@@ -61,12 +61,13 @@ import org.bukkit.util.BoundingBox;
  * once it arrived or got stuck, the controller restarts it after the goal moved
  * {@value PathWalker#RESEARCH_DISTANCE} block or more from the last goal it
  * gave. A walker {@link WalkStatus#STUCK stuck} for {@value #RETRY_TICKS} ticks
- * in a row while the target is out of reach also restarts, with a new search
- * from where the body stands, even if the goal did not move; the count starts
- * again at each restart, {@link #engage} and {@link #disengage}. Reach is
- * distance only: a body stuck within reach of a target it cannot see does not
- * restart. A goal that stays unreachable is searched again every
- * {@value #RETRY_TICKS} ticks or so, for as long as the fight lasts.
+ * in a row while the body cannot hit the target (out of reach, or within reach
+ * but out of sight, e.g. behind a crate) also restarts, with a new search from
+ * where the body stands, even if the goal did not move; the count starts again
+ * at each restart, {@link #engage} and {@link #disengage}. A body stuck within
+ * reach and in sight of its target does not restart. A goal that stays
+ * unreachable is searched again every {@value #RETRY_TICKS} ticks or so, for as
+ * long as the fight lasts.
  *
  * <p>
  * Main thread only: every method but the getters throws
@@ -82,8 +83,9 @@ public final class MeleeController {
 	public static final double REACH_MARGIN = 0.5;
 
 	/**
-	 * Ticks in a row a walker stays {@link WalkStatus#STUCK}, with the target out
-	 * of reach, before the controller restarts it on the same goal.
+	 * Ticks in a row a walker stays {@link WalkStatus#STUCK}, while the body cannot
+	 * hit the target (out of reach or out of sight), before the controller restarts
+	 * it on the same goal.
 	 */
 	public static final int RETRY_TICKS = 20;
 
@@ -108,7 +110,7 @@ public final class MeleeController {
 	/** The last goal given to the walker, or {@code null} since engaging. */
 	private Location lastGoal;
 
-	/** Ticks in a row the walker was stuck with the target out of reach. */
+	/** Ticks in a row the walker was stuck while the body could not hit. */
 	private int stuckTicks;
 
 	/**
@@ -251,9 +253,9 @@ public final class MeleeController {
 		var eye = body.getEyeLocation();
 		var box = target.getBoundingBox();
 		aim(eye, box);
-		boolean inReach = distance(eye, box) <= body.getEntityReach() - REACH_MARGIN;
-		position(self, inReach);
-		if (body.getAttackCooldown() >= 1 && inReach && body.hasLineOfSight(target)) {
+		boolean canHit = distance(eye, box) <= body.getEntityReach() - REACH_MARGIN && body.hasLineOfSight(target);
+		position(self, canHit);
+		if (body.getAttackCooldown() >= 1 && canHit) {
 			controls.attack(target);
 		}
 	}
@@ -278,13 +280,13 @@ public final class MeleeController {
 
 	/**
 	 * Moves the walker's goal; restarts a walker that stopped once the goal moved,
-	 * or once it stayed stuck {@value #RETRY_TICKS} ticks with the target out of
-	 * reach.
+	 * or once it stayed stuck {@value #RETRY_TICKS} ticks while the body could not
+	 * hit the target.
 	 */
-	private void position(Location self, boolean inReach) {
+	private void position(Location self, boolean canHit) {
 		var goal = positioning.goal(self, target, standoff);
 		var status = walker.getStatus();
-		stuckTicks = status == WalkStatus.STUCK && !inReach ? stuckTicks + 1 : 0;
+		stuckTicks = status == WalkStatus.STUCK && !canHit ? stuckTicks + 1 : 0;
 		if (status == WalkStatus.WALKING || lastGoal == null || stuckTicks >= RETRY_TICKS
 				|| squared(goal, lastGoal) >= PathWalker.RESEARCH_DISTANCE * PathWalker.RESEARCH_DISTANCE) {
 			walker.walkTo(goal, finder, rule);

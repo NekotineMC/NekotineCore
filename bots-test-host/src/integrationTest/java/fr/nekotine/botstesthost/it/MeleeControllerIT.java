@@ -547,7 +547,54 @@ class MeleeControllerIT {
 	}
 
 	@Test
-	void aStuckWalkerDoesNotRestartWhileTheTargetIsInReach() throws Exception {
+	void aStuckWalkerRestartsWhileTheTargetIsBehindAWallInReach() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		Fight fight = null;
+		try {
+			// A 2-high, 1-thick stone wall at dz 1, between the bots at dz 0 and dz 2.
+			PaperServer.onMain(() -> structure.platform().fill(-4, FEET_Y, 1, 4, FEET_Y + 1, 1));
+			var target = spawn(roster, TARGET, at(structure, 0, 2));
+			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			PaperServer.awaitTicks(30);
+			var searches = new AtomicInteger();
+			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			// Straight above the melee bot, never reached: it gets stuck where it stands.
+			var goal = at(structure, 0, 0).add(0, 6, 0);
+			fight = start(() -> new Fight(melee, target, finder, null), f -> {
+				f.controller.setPositioning((self, t, standoff) -> goal.clone());
+				f.controller.engage(f.target.player());
+			});
+			var running = fight;
+			PaperServer.awaitUntil(() -> running.walker.getStatus() == WalkStatus.STUCK, 200);
+			int stuck = searches.get();
+			int stuckAt = running.ticks;
+			assertTrue(stuck >= 1, "the walker never searched");
+			PaperServer.onMain(() -> {
+				double reach = melee.body().getEntityReach() - MeleeController.REACH_MARGIN;
+				double eyeToBox = distance(melee.player().getEyeLocation().toVector(),
+						target.player().getBoundingBox());
+				assertTrue(eyeToBox <= reach, "the target is out of reach: " + eyeToBox);
+				assertFalse(melee.body().hasLineOfSight(target.player()), "the wall does not block the sight");
+				return null;
+			});
+			// Searches land asynchronously: wait for two restarts, however long they take.
+			PaperServer.awaitUntil(() -> searches.get() >= stuck + 2, 250);
+			int restarts = searches.get() - stuck;
+			int elapsed = running.ticks - stuckAt;
+			assertTrue(restarts >= 2, "fewer than 2 restarts: " + restarts);
+			assertTrue(restarts <= elapsed / MeleeController.RETRY_TICKS + 1,
+					restarts + " restarts in " + elapsed + " ticks: more than one per " + MeleeController.RETRY_TICKS);
+			assertEquals(List.of(), running.hits, "hit through the wall");
+			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
+		} finally {
+			cleanUp(roster, fight);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aStuckWalkerDoesNotRestartWhileItCanHitTheTarget() throws Exception {
 		var roster = roster();
 		var structure = structure();
 		Fight fight = null;
@@ -570,7 +617,7 @@ class MeleeControllerIT {
 			int stuck = searches.get();
 			PaperServer.awaitTicks(MeleeController.RETRY_TICKS * 3);
 			assertFalse(running.hits.isEmpty(), "the target was never in reach");
-			assertEquals(stuck, searches.get(), "a stuck walker restarted while the target was in reach");
+			assertEquals(stuck, searches.get(), "a stuck walker restarted while it could hit the target");
 			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
 			cleanUp(roster, fight);
