@@ -314,14 +314,21 @@ public class BotRoster implements IPluginModule, Listener {
 	}
 
 	/**
-	 * The single exit path: flush, close, quit and save, drop from the roster,
-	 * wipe. A re-entrant call (from a {@code PlayerQuitEvent} listener) is a no-op.
+	 * The single exit path: wait for the server's command tree builds (see
+	 * {@link BotBody#awaitCommandTrees()}), flush, close, quit and save, drop from
+	 * the roster, wipe. A re-entrant call (from a {@code PlayerQuitEvent} listener)
+	 * is a no-op.
 	 */
 	private void exit(BotBody body) {
 		if (body.isRemoved()) {
 			return;
 		}
 		try {
+			// FAWE workaround: remove once FAWE PR #3660 ships (see awaitCommandTrees).
+			if (!BotBody.awaitCommandTrees()) {
+				logger.warn(body.name() + " leaves with the server's command tree builds unfinished after "
+						+ BotBody.COMMAND_TREES_TIMEOUT_MS + " ms: one of them may fail");
+			}
 			body.remove();
 		} finally {
 			bots.remove(body);

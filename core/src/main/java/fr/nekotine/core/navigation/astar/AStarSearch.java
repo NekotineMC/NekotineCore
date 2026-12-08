@@ -128,9 +128,10 @@ final class AStarSearch {
 
 	/**
 	 * The outcome of a search: feet block positions, the start first, with the move
-	 * that reaches each one.
+	 * that reaches each one; how many nodes the search expanded and the cost of the
+	 * returned path (see {@link SearchStats}).
 	 */
-	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, boolean reached) {
+	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, boolean reached, int expanded, double cost) {
 
 		int size() {
 			return xs.length;
@@ -297,7 +298,7 @@ final class AStarSearch {
 			}
 			expand(current);
 		}
-		return path(best, reached);
+		return path(best, reached, expanded);
 	}
 
 	private void expand(int current) {
@@ -598,7 +599,7 @@ final class AStarSearch {
 		return (Math.max(dx, dz) + OCTILE * Math.min(dx, dz)) * cheapest;
 	}
 
-	private Result path(int last, boolean reached) {
+	private Result path(int last, boolean reached, int expanded) {
 		int length = 0;
 		for (int id = last; id >= 0; id = parent[id]) {
 			length++;
@@ -615,7 +616,7 @@ final class AStarSearch {
 			pz[i] = zs[id];
 			moves[i] = MOVES[move[id]];
 		}
-		return new Result(px, py, pz, moves, reached);
+		return new Result(px, py, pz, moves, reached, expanded, g[last]);
 	}
 
 	// Nodes

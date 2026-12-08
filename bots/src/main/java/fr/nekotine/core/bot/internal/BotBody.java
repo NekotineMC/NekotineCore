@@ -14,8 +14,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
@@ -160,6 +165,9 @@ public final class BotBody implements Bot {
 		this.sentSlot = slot;
 		this.port = new BotControlPort(this, handle);
 	}
+
+	/** Longest wait of {@link #awaitCommandTrees()}, in milliseconds. */
+	public static final long COMMAND_TREES_TIMEOUT_MS = 1000;
 
 	/** @return the offline-mode UUID a player named {@code name} gets. */
 	public static UUID offlineUuid(String name) {
@@ -710,6 +718,72 @@ public final class BotBody implements Bot {
 		}
 		// Nothing reads what the server sends: drop the encoded buffers.
 		channel.releaseOutbound();
+	}
+
+	/**
+	 * Waits until the server has built every command tree queued so far. Paper
+	 * builds a player's command tree on its own pool
+	 * ({@code Commands.COMMAND_SENDING_POOL}, on join, world change, respawn or
+	 * permission change) and tests each command's permission there, so plugins read
+	 * that player's state off the main thread: FastAsyncWorldEdit reads its player
+	 * metadata, which Bukkit does not lock for readers and which it removes when
+	 * the player quits. A bot that quits while its tree is being built then fails
+	 * the build with a {@code ConcurrentModificationException}. Call it on the main
+	 * thread right before the quit: while it blocks, no build can be queued.
+	 *
+	 * <p>
+	 * Every pool thread is made to wait on a barrier task: the pool takes its tasks
+	 * in order, so once all of them run one, every earlier build is done.
+	 *
+	 * <p>
+	 * <b>Workaround, to remove:</b> FastAsyncWorldEdit's own fix, replacing that
+	 * metadata with a {@code ConcurrentHashMap}, is
+	 * https://github.com/IntellectualSites/FastAsyncWorldEdit/pull/3660 (open, not
+	 * in any release as of 2.16.3). Once a FAWE release has it and the servers run
+	 * it, delete this method, {@link #COMMAND_TREES_TIMEOUT_MS}, its call in
+	 * {@code BotRoster.exit} and {@code BotCommandTreesIT}.
+	 *
+	 * @return whether the builds were done within {@link #COMMAND_TREES_TIMEOUT_MS}
+	 *         (or the pool is shut down); {@code false} if not, or if the pool is
+	 *         not the expected {@link ThreadPoolExecutor} or has no core thread
+	 */
+	public static boolean awaitCommandTrees() {
+		if (!(Commands.COMMAND_SENDING_POOL instanceof ThreadPoolExecutor pool)) {
+			return false;
+		}
+		if (pool.isShutdown()) {
+			return true;
+		}
+		// Its queue is unbounded: it never runs more than its core threads.
+		int threads = pool.getCorePoolSize();
+		if (threads < 1) {
+			return false;
+		}
+		var arrived = new CountDownLatch(threads);
+		var release = new CountDownLatch(1);
+		try {
+			try {
+				for (int i = 0; i < threads; i++) {
+					pool.execute(() -> {
+						arrived.countDown();
+						try {
+							release.await();
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+						}
+					});
+				}
+			} catch (RejectedExecutionException e) {
+				// Shut down meanwhile: it builds nothing more.
+				return true;
+			}
+			return arrived.await(COMMAND_TREES_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return false;
+		} finally {
+			release.countDown();
+		}
 	}
 
 	/**

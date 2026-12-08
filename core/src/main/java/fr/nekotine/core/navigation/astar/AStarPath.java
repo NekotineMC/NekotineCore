@@ -9,15 +9,20 @@ import org.bukkit.World;
 
 /**
  * An immutable path of {@link AStarPathFinder}: every getter returns fresh
- * {@link Location} copies; the next point index is always 0.
+ * {@link Location} copies; the next point index is always 0. Also reports its
+ * search's {@link SearchStats}.
  */
-final class AStarPath implements HintedPathResult {
+final class AStarPath implements HintedPathResult, SearchStats {
 
 	private final List<Location> points;
 
 	private final List<PathMove> moves;
 
 	private final boolean reached;
+
+	private final int expanded;
+
+	private final double cost;
 
 	AStarPath(World world, AStarSearch.Result result) {
 		var points = new ArrayList<Location>(result.size());
@@ -27,6 +32,8 @@ final class AStarPath implements HintedPathResult {
 		this.points = List.copyOf(points);
 		this.moves = List.of(result.moves());
 		this.reached = result.reached();
+		this.expanded = result.expanded();
+		this.cost = result.cost();
 	}
 
 	@Override
@@ -60,7 +67,18 @@ final class AStarPath implements HintedPathResult {
 	}
 
 	@Override
+	public int getExpandedNodes() {
+		return expanded;
+	}
+
+	@Override
+	public double getCost() {
+		return cost;
+	}
+
+	@Override
 	public String toString() {
-		return "AStarPath[reached=" + reached + ", points=" + points.size() + "]";
+		return "AStarPath[reached=" + reached + ", points=" + points.size() + ", expanded=" + expanded + ", cost="
+				+ cost + "]";
 	}
 }
