@@ -42,6 +42,7 @@ import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -53,7 +54,10 @@ import org.junit.jupiter.api.Test;
  * 1- to 3-block gaps and a 2-block gap up without falling, jumps a trench at
  * the fastest pace rather than going round, and stops on the take-off of a gap
  * it cannot sprint for. Story 7.12: it clears gaps onto landings 1 to 3 levels
- * down, and the widest gaps from a standing start and right after a turn.
+ * down, and the widest gaps from a standing start and right after a turn. Story
+ * 7.5: it crosses a room in a straight line at any angle, sprint-jumping along
+ * it at the fastest pace, jumps a rise across the line, walks round a forbidden
+ * box, and gets back to its path after a push.
  */
 class PathWalkerIT {
 
@@ -988,6 +992,192 @@ class PathWalkerIT {
 			assertTrue(run.lowestFeet() >= -0.01, "fell " + run.lowestFeet() + " below the take-off level");
 			assertEquals(FEET_Y, run.end().getBlockY(), "not on the take-off: " + run.end());
 			assertEquals(-1, run.endDz(), "not stopped on the take-off: " + run.end());
+		}
+	}
+
+	// Story 7.5: any-angle lines.
+
+	/** Room corners, relative to the centre column: a 12 x 5 diagonal. */
+	private static final int ROOM_FROM_DX = -6;
+
+	private static final int ROOM_FROM_DZ = -3;
+
+	private static final int ROOM_TO_DX = 6;
+
+	private static final int ROOM_TO_DZ = 2;
+
+	/**
+	 * @param offsets
+	 *            per tick, the bot's horizontal distance to the straight line from
+	 *            the start to the goal
+	 * @param walked
+	 *            the horizontal distance the bot covered
+	 * @param highestFeet
+	 *            the highest the bot's feet went above the start's feet level
+	 */
+	private record RoomRun(List<WalkStatus> phases, List<Point> feet, List<Double> offsets, double walked,
+			double highestFeet, boolean sprinted, Location end, double toGoal) {
+
+		double maxOffset() {
+			return offsets.stream().mapToDouble(Double::doubleValue).max().orElse(0);
+		}
+	}
+
+	/** @return the horizontal distance from {@code p} to the segment from a to b */
+	private static double offset(Location p, Location a, Location b) {
+		double dx = b.getX() - a.getX();
+		double dz = b.getZ() - a.getZ();
+		double t = Math.clamp(((p.getX() - a.getX()) * dx + (p.getZ() - a.getZ()) * dz) / (dx * dx + dz * dz), 0, 1);
+		return Math.hypot(p.getX() - (a.getX() + t * dx), p.getZ() - (a.getZ() + t * dz));
+	}
+
+	/**
+	 * Builds the platform and {@code build}, spawns the bot at the room's first
+	 * corner and walks it to the other, at feet level {@code goalY}, with
+	 * {@code walkTo} under {@code rule} at {@code pace}; {@code before} runs at
+	 * each tick before the walker. Asserts no {@code PlayerFailMoveEvent}.
+	 */
+	private static RoomRun roomWalk(Consumer<Structure> build, int goalY, Pace pace, PathRule rule,
+			Consumer<Walk> before) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				build.accept(structure);
+				return null;
+			});
+			var bot = spawn(roster, structure, ROOM_FROM_DX, ROOM_FROM_DZ);
+			register(events);
+			var start = at(structure, ROOM_FROM_DX, FEET_Y, ROOM_FROM_DZ);
+			var goal = at(structure, ROOM_TO_DX, goalY, ROOM_TO_DZ);
+			var finder = PaperServer.onMain(PathWalkerIT::finder);
+			walk = start(bot, w -> {
+				w.setPace(pace);
+				w.walkTo(goal, finder, rule);
+			}, before);
+			awaitDone(walk);
+			var w = walk;
+			var run = PaperServer.onMain(() -> {
+				var offsets = new ArrayList<Double>();
+				double walked = 0;
+				for (int i = 0; i < w.locations.size(); i++) {
+					var location = w.locations.get(i);
+					offsets.add(offset(location, start, goal));
+					if (i > 0) {
+						walked += horizontalDistance(location, w.locations.get(i - 1));
+					}
+				}
+				var end = bot.player().getLocation();
+				return new RoomRun(w.phases(), List.copyOf(w.feet), offsets, walked,
+						w.locations.stream().mapToDouble(l -> l.getY() - FEET_Y).max().orElse(0),
+						w.sprinting.contains(true), end, horizontalDistance(end, goal));
+			});
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+			return run;
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	private static final double EUCLIDEAN = Math.hypot(ROOM_TO_DX - ROOM_FROM_DX, ROOM_TO_DZ - ROOM_FROM_DZ);
+
+	private static void assertStraight(RoomRun run, String what) {
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
+		assertTrue(run.toGoal() <= 0.5, what + ": arrived away from the goal: " + run.end());
+		assertTrue(run.maxOffset() <= 0.5, what + ": strayed " + run.maxOffset() + " from the line: " + run.feet());
+		assertTrue(run.walked() <= EUCLIDEAN * 1.05,
+				what + ": walked " + run.walked() + " blocks for " + EUCLIDEAN + " straight");
+	}
+
+	@Test
+	void anOpenRoomIsCrossedInAStraightLine() throws Exception {
+		var walked = roomWalk(s -> {
+		}, FEET_Y, Pace.WALK, PathRule.ANY, w -> {
+		});
+		assertStraight(walked, "walking");
+		assertTrue(walked.highestFeet() < JUMPED, "jumped while walking: " + walked.highestFeet());
+		var fastest = roomWalk(s -> {
+		}, FEET_Y, Pace.FASTEST, PathRule.ANY, w -> {
+		});
+		assertStraight(fastest, "fastest");
+		assertTrue(fastest.highestFeet() > 1, "never sprint-jumped along the line: " + fastest.highestFeet());
+		assertTrue(fastest.sprinted(), "the server never had the bot sprinting");
+	}
+
+	@Test
+	void aRiseAcrossTheLineIsJumpedOnTheLine() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			// One level up from dx 1 on.
+			var run = roomWalk(s -> s.fill(1, FEET_Y, -10, 10, FEET_Y, 10), FEET_Y + 1, pace, PathRule.ANY, w -> {
+			});
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), pace + ": not arrived: " + run);
+			assertTrue(run.toGoal() <= 0.5, pace + ": arrived away from the goal: " + run.end());
+			assertEquals(FEET_Y + 1, run.end().getBlockY(), pace + ": not up the rise: " + run.end());
+			assertTrue(run.maxOffset() <= 0.5, pace + ": strayed " + run.maxOffset() + " from the line: " + run.feet());
+		}
+	}
+
+	@Test
+	void aForbiddenBoxBetweenTheCornersIsWalkedRound() throws Exception {
+		var structure = structure();
+		RoomRun run;
+		int minX = structure.cx - 2;
+		int maxX = structure.cx + 2;
+		int minZ = structure.cz - 4;
+		int maxZ = structure.cz + 3;
+		try {
+			PathRule rule = (view, x, y, z) -> x < minX || x > maxX || z < minZ || z > maxZ;
+			run = roomWalk(s -> {
+			}, FEET_Y, Pace.WALK, rule, w -> {
+			});
+		} finally {
+			clear(structure);
+		}
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
+		var inside = run.feet().stream().filter(p -> p.x() >= minX && p.x() <= maxX && p.z() >= minZ && p.z() <= maxZ)
+				.toList();
+		assertEquals(List.of(), inside, "entered the forbidden box: " + run.feet());
+	}
+
+	@Test
+	void aBotKnockedOffItsLineGetsBackToItsPath() throws Exception {
+		// Sideways to the line, 15 ticks into the walk.
+		var push = new Vector(-ROOM_TO_DZ + ROOM_FROM_DZ, 0, ROOM_TO_DX - ROOM_FROM_DX).normalize().multiply(0.8);
+		var walking = new int[1];
+		var run = roomWalk(s -> {
+		}, FEET_Y, Pace.WALK, PathRule.ANY, w -> {
+			if (!w.hadPath.isEmpty() && w.hadPath.getLast() && ++walking[0] == 15) {
+				w.bot.player().setVelocity(push);
+			}
+		});
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
+		assertTrue(walking[0] >= 15, "the push tick was never reached: " + walking[0]);
+		assertTrue(run.maxOffset() > PathWalker.LINE_MARGIN, "the push did not move the bot off its line: " + run);
+	}
+
+	@Test
+	void aHoleBesideTheLineAndAPillarOnItAreWalkedRound() throws Exception {
+		// The straight line runs through block (0, 0) and passes 0.7 block from (-3,
+		// -1).
+		var run = roomWalk(s -> {
+			s.world.getBlockAt(s.cx - 3, FLOOR_Y, s.cz - 1).setType(Material.AIR, false);
+			s.fill(0, FEET_Y, 0, 0, FEET_Y + 2, 0);
+		}, FEET_Y, Pace.WALK, PathRule.ANY, w -> {
+		});
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
+		var structure = structure();
+		try {
+			var hole = run.feet().stream().filter(p -> p.x() == structure.cx - 3 && p.z() == structure.cz - 1).toList();
+			assertEquals(List.of(), hole, "stood over the hole: " + run.feet());
+		} finally {
+			clear(structure);
 		}
 	}
 }

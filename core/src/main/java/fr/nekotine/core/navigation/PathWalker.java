@@ -1,6 +1,8 @@
 package fr.nekotine.core.navigation;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
+import fr.nekotine.core.navigation.astar.BlockModel;
+import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -10,12 +12,14 @@ import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.inventory.EquipmentSlot;
 
 /**
  * Drives a {@link Body} along a path, like a vanilla mob follows its own: over
- * 1-block steps, off drops, across gaps and through wooden doors, reporting a
+ * 1-block steps, off drops, across gaps and through wooden doors, and in
+ * straight lines across open ground, at any angle, reporting a
  * {@link WalkStatus} at each tick.
  *
  * <h2>Tick</h2>
@@ -37,8 +41,8 @@ import org.bukkit.inventory.EquipmentSlot;
  * ({@link WalkStatus#ARRIVED}, {@link WalkStatus#STUCK} or {@link #stop()}), it
  * writes neutral movement (every key released, sprint included, heading
  * {@code null}); once stopped, it then writes nothing until it gets a new path
- * or goal. The walker never sneaks, swims, climbs, closes doors, smooths paths,
- * teleports or sets velocity: the body's own physics move it.
+ * or goal. The walker never sneaks, swims, climbs, closes doors, teleports or
+ * sets velocity: the body's own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -55,9 +59,14 @@ import org.bukkit.inventory.EquipmentSlot;
  * held otherwise.</li>
  * <li>{@link Pace#FASTEST}: the walker picks the movement on each tick. When
  * {@link Body#canSprint()} is false it walks (sprint released, jump only for a
- * step). Otherwise it holds sprint, and also jump (a sprint-jump, which the
- * body's physics boost) when the body stands on the ground on a straight flat
- * stretch, within {@value #LINE_TOLERANCE} block of its line, at least
+ * step or a rise). On a line (see Lines below), it holds sprint, and also jump
+ * when the body stands on the ground at the line's level, within
+ * {@value #LINE_TOLERANCE} block of it, at least {@value #SPRINT_JUMP_REACH}
+ * blocks along it from the next rise or the line's end, with the block above
+ * head height (feet + 2) passable over every column swept until there. Off a
+ * line, it holds sprint, and also jump (a sprint-jump, which the body's physics
+ * boost) when the body stands on the ground on a straight flat stretch, within
+ * {@value #LINE_TOLERANCE} block of its line, at least
  * {@value #SPRINT_JUMP_REACH} blocks horizontally from the stretch's last
  * point, and the block above head height (feet + 2) is passable in every column
  * from the body's segment to that point (both side columns of each diagonal
@@ -101,6 +110,41 @@ import org.bukkit.inventory.EquipmentSlot;
  * block is right-clicked, at most once every {@value #DOOR_RETRY_TICKS} ticks.
  * A {@link HintedPathResult}'s hints name the same moves, so the walker needs
  * none. Points are aimed at their block centre.
+ *
+ * <h2>Lines</h2>
+ *
+ * <p>
+ * The path says where the body may go; the walker picks how it travels it.
+ * Rather than aim at each point in turn (45° zigzags), it heads in a straight
+ * line from the body to the furthest point it can reach, its line's end, and
+ * its cursor jumps to that point. A line goes to a point P at most
+ * {@value #LOOKAHEAD} points past the current one, and replaces only walks and
+ * 1-block steps up: a drop, a gap jump, or a door (open or closed) in a point's
+ * feet or head block ends the lines before that point. It is only taken from
+ * the ground, when shorter than the path stretch it replaces, and when it holds
+ * against the blocks: the body's box, widened by {@value #LINE_MARGIN} block on
+ * each side, swept along it, overlaps only columns with a floor and open feet
+ * and head blocks (doors excluded) at their level, as {@code AStarPathFinder}
+ * reads blocks ({@link BlockModel}), at every point over a column of the line's
+ * level there; the level rises by one block at a time, never falls, and the
+ * column the body passes over above its own level (after a rise, or while it
+ * may jump one) has its blocks open up to the body's head. In {@link #walkTo},
+ * the walker's rule applies as in a search: its {@link PathRule#passage}
+ * overrides the blocks (read through a {@link BlockView} of the live world),
+ * {@link PathRule#allows} must hold for each swept column at its level (and at
+ * each level the body crosses above it), and {@link PathRule#cost} must be 0
+ * there unless it is one of the points the lines replace, from the one before
+ * the point the body walked to when it left the path; on a path given to
+ * {@link #follow}, {@link PathRule#ANY}. Lines to later points are looked for
+ * each tick on the ground, from the furthest point down, at most
+ * {@value #MAX_LINE_CHECKS} lines checked per tick (the next tick goes on from
+ * there); a longer line found while on one replaces it. On a line, the body
+ * jumps a rise when it stands on the ground within {@value #RISE_REACH} block
+ * of it along the line ({@value #SPRINT_RISE_REACH} when sprinting), from where
+ * its widened box first overlaps the higher column. A body more than
+ * {@value #LINE_MARGIN} block from its line (pushed, or off a missed step), or
+ * on the ground off its levels, leaves it: its cursor goes back to the point
+ * after the one nearest it, and it looks for a line again.
  *
  * <h2>Status</h2>
  *
@@ -176,6 +220,40 @@ public final class PathWalker {
 	/** How far the goal must move from the last searched goal to search again. */
 	public static final double RESEARCH_DISTANCE = 1;
 
+	/**
+	 * How many path points past the current one the walker looks at for a straight
+	 * line.
+	 */
+	public static final int LOOKAHEAD = 12;
+
+	/** The most lines the walker checks against the blocks in one tick. */
+	public static final int MAX_LINE_CHECKS = 4;
+
+	/**
+	 * The margin added to the body's half-width (0.3) when a line is checked, and
+	 * how far from its line the body may stray before it falls back to the path, in
+	 * blocks.
+	 */
+	public static final double LINE_MARGIN = 0.2;
+
+	/**
+	 * How far before a rise on a line, along it, a walking body jumps, in blocks,
+	 * from where its widened box first overlaps the higher column: crossing the
+	 * rise square on, its centre is then 0.9 to 1.1 block from the edge, and its
+	 * jump (about 0.4 block of travel before it is a block up) clears the edge.
+	 */
+	public static final double RISE_REACH = 0.6;
+
+	/**
+	 * {@link #RISE_REACH} for a sprinting body, whose jump travels about 1 block
+	 * before it is a block up, and 2.2 before it comes back down to it (measured on
+	 * a bot in {@code PathWalkerIT}).
+	 */
+	public static final double SPRINT_RISE_REACH = 1.3;
+
+	/** How much shorter than the path stretch it replaces a line must be. */
+	private static final double LINE_GAIN = 1e-3;
+
 	/** Tolerance on the body's height when telling its block level. */
 	private static final double LEVEL_EPSILON = 1e-3;
 
@@ -199,7 +277,10 @@ public final class PathWalker {
 		return null;
 	};
 
-	/** Reads the blocks a sprint-jump needs clear; a seam for tests. */
+	/**
+	 * Reads the blocks a sprint-jump needs clear and a line crosses; a seam for
+	 * tests.
+	 */
 	interface Clearance {
 
 		/** @return whether a body's head passes through the block at that position */
@@ -207,6 +288,15 @@ public final class PathWalker {
 
 		/** @return whether the block at that position is a door, open or closed */
 		boolean door(World world, int x, int y, int z);
+
+		/**
+		 * @return what the block at that position is to the body, as A* reads it,
+		 *         before any rule override; {@link Kind#BLOCKED} where it is not known
+		 */
+		Kind kind(World world, int x, int y, int z);
+
+		/** @return the world's blocks, as a rule reads them */
+		BlockView view(World world);
 	}
 
 	/** The live world's blocks. */
@@ -220,6 +310,26 @@ public final class PathWalker {
 		@Override
 		public boolean door(World world, int x, int y, int z) {
 			return Tag.DOORS.isTagged(world.getBlockAt(x, y, z).getType());
+		}
+
+		@Override
+		public Kind kind(World world, int x, int y, int z) {
+			return BlockModel.kind(data(world, x, y, z));
+		}
+
+		@Override
+		public BlockView view(World world) {
+			return (x, y, z) -> data(world, x, y, z);
+		}
+
+		/**
+		 * @return the block data, or {@code null} outside the world or a loaded chunk
+		 */
+		private static BlockData data(World world, int x, int y, int z) {
+			if (y < world.getMinHeight() || y >= world.getMaxHeight() || !world.isChunkLoaded(x >> 4, z >> 4)) {
+				return null;
+			}
+			return world.getBlockAt(x, y, z).getBlockData();
 		}
 	};
 
@@ -287,8 +397,26 @@ public final class PathWalker {
 
 	private Track track;
 
-	/** Index of the point the body walks to. */
+	/** Index of the point the body walks to: the line's end while on a line. */
 	private int cursor;
+
+	/** The straight line the body follows, or {@code null}. */
+	private PathLine line;
+
+	/** The next point to check a line to, or -1 to start from the furthest. */
+	private int scan = -1;
+
+	/**
+	 * The point before the one the body walked to when it left the path for its
+	 * first line, kept while lines chain: the first point lines replace.
+	 */
+	private int lineStart;
+
+	/** The highest cursor reached on the current path. */
+	private int furthest;
+
+	/** Lines checked against the blocks so far; read by tests. */
+	long lineChecks;
 
 	/** Ticks since the last progress. */
 	private int stall;
@@ -416,6 +544,7 @@ public final class PathWalker {
 		if (fresh) {
 			leaveGoalMode();
 			track = null;
+			line = null;
 			cursor = 0;
 			stall = 0;
 			best = Double.POSITIVE_INFINITY;
@@ -442,6 +571,7 @@ public final class PathWalker {
 		}
 		leaveGoalMode();
 		track = null;
+		line = null;
 		status = WalkStatus.IDLE;
 	}
 
@@ -480,8 +610,8 @@ public final class PathWalker {
 		}
 		boolean onGround = body.isOnGround();
 		int level = level(location.getY());
-		boolean advanced = false;
 		int last = track.size() - 1;
+		int start = cursor;
 		while (cursor < last) {
 			if (reached(cursor, location, level, onGround)) {
 				cursor++;
@@ -491,7 +621,10 @@ public final class PathWalker {
 			} else {
 				break;
 			}
-			advanced = true;
+		}
+		if (line != null && cursor != line.end()) {
+			// Past the line's end.
+			line = null;
 		}
 		if (cursor == last && arrived(location, level, onGround) && !newerGoalPending()) {
 			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
@@ -499,6 +632,14 @@ public final class PathWalker {
 		if (onGround && track.gapNeedsSprint(cursor) && !canSprintForGaps()) {
 			// Never jump a gap the body cannot clear: stop on the take-off.
 			return finish(WalkStatus.STUCK);
+		}
+		followLine(location, level, onGround);
+		boolean advanced = cursor > furthest;
+		if (advanced) {
+			furthest = cursor;
+		} else if (cursor != start) {
+			// Back on the path, or on a line to a point already reached.
+			best = distanceTo(cursor, location);
 		}
 		double distance = distanceTo(cursor, location);
 		if (advanced || distance <= best - PROGRESS_STEP) {
@@ -595,17 +736,27 @@ public final class PathWalker {
 		var location = body.getLocation();
 		track = copy;
 		trackGoal = fromGoal;
+		cursor = afterNearest(location);
+		furthest = cursor;
+		best = distanceTo(cursor, location);
+		line = null;
+		scan = -1;
+	}
+
+	/**
+	 * @return the index of the point after the one nearest the body, or the last
+	 */
+	private int afterNearest(Location location) {
 		int nearest = 0;
 		double nearestDistance = Double.POSITIVE_INFINITY;
-		for (int i = 0; i < copy.size(); i++) {
+		for (int i = 0; i < track.size(); i++) {
 			double d = distanceTo(i, location);
 			if (d < nearestDistance) {
 				nearest = i;
 				nearestDistance = d;
 			}
 		}
-		cursor = Math.min(nearest + 1, copy.size() - 1);
-		best = distanceTo(cursor, location);
+		return Math.min(nearest + 1, track.size() - 1);
 	}
 
 	/** Adopts a landed search result. @return whether a path was adopted */
@@ -734,6 +885,12 @@ public final class PathWalker {
 		if (track.isGap(cursor)) {
 			movement = canSprintForGaps() || pace == Pace.SPRINT ? Movement.SPRINT : Movement.WALK;
 			jump = onGround && level == track.ys()[cursor - 1] && pastTakeOff(location) >= GAP_TAKEOFF;
+		} else if (line != null) {
+			movement = movement(location, level, onGround);
+			double along = line.along(location.getX(), location.getZ());
+			double reach = movement != Movement.WALK && body.canSprint() ? SPRINT_RISE_REACH : RISE_REACH;
+			boolean rise = onGround && level < line.levelAt(along + reach);
+			jump = rise || movement == Movement.SPRINT_JUMP;
 		} else {
 			movement = movement(location, level, onGround);
 			boolean step = track.ys()[cursor] > level && onGround && horizontal <= STEP_REACH;
@@ -771,7 +928,10 @@ public final class PathWalker {
 				if (!body.canSprint()) {
 					yield Movement.WALK;
 				}
-				yield sprintJumps(location, level, onGround) ? Movement.SPRINT_JUMP : Movement.SPRINT;
+				boolean jumps = line != null
+						? sprintJumpsOnLine(location, level, onGround)
+						: sprintJumps(location, level, onGround);
+				yield jumps ? Movement.SPRINT_JUMP : Movement.SPRINT;
 			}
 		};
 	}
@@ -835,6 +995,203 @@ public final class PathWalker {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Whether the body may sprint-jump on its line: on the ground at the line's
+	 * level there, near it, at least {@link #SPRINT_JUMP_REACH} from the next rise
+	 * or the line's end, with headroom over every column swept until then.
+	 */
+	private boolean sprintJumpsOnLine(Location location, int level, boolean onGround) {
+		if (!onGround) {
+			return false;
+		}
+		double x = location.getX();
+		double z = location.getZ();
+		double along = line.along(x, z);
+		if (level != line.levelAt(along) || line.offset(x, z) > LINE_TOLERANCE) {
+			return false;
+		}
+		double stop = line.stretchEnd(level);
+		if (stop - along < SPRINT_JUMP_REACH) {
+			return false;
+		}
+		var world = track.world();
+		int head = level + 2;
+		for (int i = 0; i < line.columns(); i++) {
+			if (line.exit(i) > along && line.enter(i) < stop
+					&& !clearance.passable(world, line.columnX(i), head, line.columnZ(i))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Falls back to the path when the body left its line, then looks ahead for a
+	 * line to a later point, within the tick's budget.
+	 */
+	private void followLine(Location location, int level, boolean onGround) {
+		if (line != null && (line.offset(location.getX(), location.getZ()) > LINE_MARGIN
+				|| onGround && (level < line.fromLevel() || level > line.toLevel()))) {
+			line = null;
+			scan = -1;
+			cursor = afterNearest(location);
+		}
+		lookAhead(location, level, onGround);
+	}
+
+	/**
+	 * Checks lines to the points after the cursor, furthest first, at most
+	 * {@link #MAX_LINE_CHECKS} this tick, resuming where the last tick stopped;
+	 * takes the first that holds.
+	 */
+	private void lookAhead(Location location, int level, boolean onGround) {
+		int last = track.size() - 1;
+		if (!onGround || cursor == 0 || cursor >= last) {
+			return;
+		}
+		var ys = track.ys();
+		if (line == null
+				&& (!walkOrStep(cursor) || hasDoor(cursor) || (level != ys[cursor - 1] && level != ys[cursor]))) {
+			// The body is not walking or stepping to the current point.
+			return;
+		}
+		int limit = cursor;
+		while (limit < last && limit - cursor < LOOKAHEAD && walkOrStep(limit + 1) && !hasDoor(limit + 1)) {
+			limit++;
+		}
+		if (limit == cursor) {
+			scan = -1;
+			return;
+		}
+		if (scan <= cursor || scan > limit) {
+			scan = limit;
+		}
+		var blocks = new LineBlocks(track.world(), rule == null ? PathRule.ANY : rule);
+		blocks.start = line == null ? cursor - 1 : lineStart;
+		for (int checks = 0; checks < MAX_LINE_CHECKS && scan > cursor; checks++, scan--) {
+			lineChecks++;
+			var candidate = lineTo(scan, location, level, blocks);
+			if (candidate != null) {
+				lineStart = blocks.start;
+				line = candidate;
+				cursor = scan;
+				scan = -1;
+				return;
+			}
+		}
+		if (scan <= cursor) {
+			scan = -1;
+		}
+	}
+
+	/**
+	 * @return the line from the body to point {@code end}, if shorter than the path
+	 *         stretch it replaces and the blocks allow it, otherwise {@code null}
+	 */
+	private PathLine lineTo(int end, Location location, int level, LineBlocks blocks) {
+		var xs = track.xs();
+		var zs = track.zs();
+		double stretch = horizontalDistanceTo(cursor, location);
+		for (int i = cursor + 1; i <= end; i++) {
+			stretch += Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
+		}
+		if (horizontalDistanceTo(end, location) >= stretch - LINE_GAIN) {
+			return null;
+		}
+		blocks.end = end;
+		return PathLine.check(blocks, location.getX(), location.getZ(), level, end, xs[end], track.ys()[end], zs[end]);
+	}
+
+	/**
+	 * Whether point {@code i} is a walk level with the one before or a 1-block step
+	 * up from it, to a neighbouring column.
+	 */
+	private boolean walkOrStep(int i) {
+		if (i == 0) {
+			return false;
+		}
+		int dx = Math.abs(track.xs()[i] - track.xs()[i - 1]);
+		int dy = track.ys()[i] - track.ys()[i - 1];
+		int dz = Math.abs(track.zs()[i] - track.zs()[i - 1]);
+		return dx <= 1 && dz <= 1 && dx + dz > 0 && (dy == 0 || dy == 1);
+	}
+
+	/** Whether point {@code i}'s feet or head block is a door, open or closed. */
+	private boolean hasDoor(int i) {
+		var world = track.world();
+		int x = track.xs()[i];
+		int y = track.ys()[i];
+		int z = track.zs()[i];
+		return clearance.door(world, x, y, z) || clearance.door(world, x, y + 1, z);
+	}
+
+	/**
+	 * The blocks a line reads: the world through the clearance seam, with the
+	 * rule's passage overrides where the view covers a block, and the rule.
+	 */
+	private final class LineBlocks implements PathLine.Blocks {
+
+		private final World world;
+
+		private final PathRule lineRule;
+
+		private final BlockView view;
+
+		/** The first path point the line replaces. */
+		int start;
+
+		/** The last path point the line replaces. */
+		int end;
+
+		LineBlocks(World world, PathRule lineRule) {
+			this.world = world;
+			this.lineRule = lineRule;
+			this.view = clearance.view(world);
+		}
+
+		@Override
+		public Kind kind(int x, int y, int z) {
+			if (lineRule != PathRule.ANY && view.getBlockData(x, y, z) != null) {
+				var passage = lineRule.passage(view, x, y, z);
+				if (passage == null) {
+					throw new IllegalStateException(
+							"the path rule returned a null passage at " + x + " " + y + " " + z);
+				}
+				switch (passage) {
+					case OPEN :
+						return Kind.OPEN;
+					case FLOOR :
+						return Kind.FLOOR;
+					case BLOCKED :
+						return Kind.BLOCKED;
+					case DEFAULT :
+						break;
+				}
+			}
+			return clearance.kind(world, x, y, z);
+		}
+
+		@Override
+		public boolean allows(int x, int y, int z) {
+			return lineRule.allows(view, x, y, z);
+		}
+
+		@Override
+		public double cost(int x, int y, int z) {
+			return lineRule.cost(view, x, y, z);
+		}
+
+		@Override
+		public boolean pathPoint(int x, int y, int z) {
+			for (int i = start; i <= end; i++) {
+				if (track.xs()[i] == x && track.ys()[i] == y && track.zs()[i] == z) {
+					return true;
+				}
+			}
+			return false;
+		}
 	}
 
 	/** Right-clicks a closed wooden door in the next point's feet or head block. */

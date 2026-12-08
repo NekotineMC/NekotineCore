@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
+import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -17,6 +18,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Entity;
 import org.bukkit.inventory.EquipmentSlot;
 import org.junit.jupiter.api.Test;
@@ -272,6 +274,27 @@ class PathWalkerTest {
 	/** Doors of the fake world, open or closed, by "x y z". */
 	private final Set<String> anyDoors = new HashSet<>();
 
+	/**
+	 * Blocks of the fake world that are neither floors nor passable, by "x y z".
+	 */
+	private final Set<String> blocked = new HashSet<>();
+
+	/** World reads of the line checks: kind and view reads. */
+	private int lineReads;
+
+	/** Block data the fake world's view returns everywhere. */
+	private static final BlockData ANY_DATA = (BlockData) Proxy.newProxyInstance(BlockData.class.getClassLoader(),
+			new Class<?>[]{BlockData.class}, (proxy, method, args) -> switch (method.getName()) {
+				case "toString" -> "data";
+				case "equals" -> proxy == args[0];
+				case "hashCode" -> 0;
+				default -> throw new UnsupportedOperationException(method.getName());
+			});
+
+	/**
+	 * The fake world: {@link #solid} blocks are floors, {@link #anyDoors} doors,
+	 * {@link #blocked} blocked, the rest open (so with no floor, no line holds).
+	 */
 	private final PathWalker.Clearance clearance = new PathWalker.Clearance() {
 
 		@Override
@@ -282,6 +305,27 @@ class PathWalkerTest {
 		@Override
 		public boolean door(World w, int x, int y, int z) {
 			return anyDoors.contains(x + " " + y + " " + z);
+		}
+
+		@Override
+		public Kind kind(World w, int x, int y, int z) {
+			lineReads++;
+			var key = x + " " + y + " " + z;
+			if (solid.contains(key)) {
+				return Kind.FLOOR;
+			}
+			if (anyDoors.contains(key)) {
+				return Kind.DOOR;
+			}
+			return blocked.contains(key) ? Kind.BLOCKED : Kind.OPEN;
+		}
+
+		@Override
+		public BlockView view(World w) {
+			return (x, y, z) -> {
+				lineReads++;
+				return ANY_DATA;
+			};
 		}
 	};
 
@@ -1286,5 +1330,493 @@ class PathWalkerTest {
 		body.at(0.5, 0, 5.4);
 		walker.tick();
 		assertEquals(2, finder.searches.size(), "no search once landed");
+	}
+
+	// Story 7.5: any-angle lines.
+
+	/** Floors the fake world under feet level 0 over a box of columns. */
+	private void floor(int x1, int z1, int x2, int z2) {
+		for (int x = x1; x <= x2; x++) {
+			for (int z = z1; z <= z2; z++) {
+				solid.add(x + " -1 " + z);
+			}
+		}
+	}
+
+	/** The open room: a floor from (-1, -1) to (13, 6). */
+	private void room() {
+		floor(-1, -1, 13, 6);
+	}
+
+	/**
+	 * The A* path across the room from (0, 0) to (12, 5) at feet level 0: diagonal
+	 * to (5, 5), then along +X. Point {@code i} is (i, i) up to 5, then (i, 5).
+	 */
+	private Path roomPath() {
+		var xyz = new int[13 * 3];
+		for (int i = 0; i <= 12; i++) {
+			xyz[i * 3] = i;
+			xyz[i * 3 + 2] = Math.min(i, 5);
+		}
+		return path(xyz);
+	}
+
+	/** The walker's yaw from the body toward the centre of block column (x, z). */
+	private float yawTo(int x, int z) {
+		return (float) Math.toDegrees(Math.atan2(-(x + 0.5 - body.x), z + 0.5 - body.z)) + 0f;
+	}
+
+	/** Ticks the walker and @return the heading it wrote. */
+	private float headingAfterTick(PathWalker walker) {
+		walker.tick();
+		return yaw(movement(body.applied()));
+	}
+
+	@Test
+	void aLineIsTakenAcrossAnOpenRoomToTheFurthestPoint() {
+		room();
+		var walker = walker();
+		var path = roomPath();
+		walker.follow(path);
+		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3, "not heading straight for the last point");
+		assertSame(path, walker.getPath());
+		// Along the line, still heading for the last point.
+		body.at(0.5 + 6 * 12 / 13.0, 0, 0.5 + 6 * 5 / 13.0);
+		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3);
+		body.at(12.4, 0, 5.4);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+	}
+
+	@Test
+	void noLineWithoutFloorAndAStraightPathIsNoShorterAsALine() {
+		// No floor at all: the path points are followed.
+		var walker = walker();
+		walker.follow(roomPath());
+		assertEquals(-45f, headingAfterTick(walker), 1e-3);
+		// A straight path on a floor: a line is no shorter, none is taken.
+		floor(-1, -1, 1, 13);
+		var straight = walker();
+		straight.follow(straight(12));
+		for (int i = 0; i < 4; i++) {
+			assertEquals(0f, headingAfterTick(straight), 1e-3);
+		}
+	}
+
+	/**
+	 * Follows the room path with {@code obstacle} at column (6, 3), off the path,
+	 * and checks lines are refused across it: the first tick's four checks (points
+	 * 12 to 9) fail, the second takes the line to (6, 5), the first that clears it.
+	 */
+	private void assertNoLineAcrossColumnSixThree(PathWalker walker, PathResult path) {
+		if (path != null) {
+			walker.follow(path);
+		}
+		long checks = walker.lineChecks;
+		assertEquals(-45f, headingAfterTick(walker), 1e-3, "took a line across (6, 3), or none on the path");
+		assertEquals(PathWalker.MAX_LINE_CHECKS, walker.lineChecks - checks, "not the tick's whole budget");
+		checks = walker.lineChecks;
+		assertEquals(yawTo(6, 5), headingAfterTick(walker), 1e-3, "not the line to (6, 5)");
+		assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS);
+	}
+
+	@Test
+	void noLineOverAHole() {
+		room();
+		solid.remove("6 -1 3");
+		assertNoLineAcrossColumnSixThree(walker(), roomPath());
+	}
+
+	@Test
+	void aLongerLineFoundOnALineReplacesIt() {
+		room();
+		solid.remove("6 -1 3");
+		var walker = walker();
+		assertNoLineAcrossColumnSixThree(walker, roomPath());
+		// 7 blocks along the line to (6, 5): the line to (12, 5) clears the hole.
+		double length = Math.hypot(6, 5);
+		body.at(0.5 + 7 * 6 / length, 0, 0.5 + 7 * 5 / length);
+		long checks = walker.lineChecks;
+		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3, "the longer line did not replace the shorter");
+		assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS);
+	}
+
+	@Test
+	void theFirstLineEndsLookaheadPointsPastTheCursor() {
+		floor(-1, -1, 21, 6);
+		// Diagonal to (5, 5), then along +X to (20, 5): 21 points.
+		var xyz = new int[21 * 3];
+		for (int i = 0; i <= 20; i++) {
+			xyz[i * 3] = i;
+			xyz[i * 3 + 2] = Math.min(i, 5);
+		}
+		var walker = walker();
+		walker.follow(path(xyz));
+		// The cursor starts at 1: the line goes to point 1 + LOOKAHEAD.
+		int end = 1 + PathWalker.LOOKAHEAD;
+		assertEquals(yawTo(end, 5), headingAfterTick(walker), 1e-3, "the first line does not end at the lookahead");
+	}
+
+	@Test
+	void aBodyHeldStillOnALineIsStuck() {
+		room();
+		var walker = walker(5);
+		walker.follow(roomPath());
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawTo(12, 5), yaw(movement(body.applied())), 1e-3, "no line taken");
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, walker.tick(), "stuck early at tick " + i);
+		}
+		assertEquals(WalkStatus.STUCK, walker.tick(), "held still on a line, not stuck");
+	}
+
+	@Test
+	void aBodySwingingOnAndOffItsLineIsStillStuck() {
+		room();
+		var walker = walker(5);
+		walker.follow(roomPath());
+		walker.tick();
+		assertEquals(yawTo(12, 5), yaw(movement(body.applied())), 1e-3, "no line taken");
+		// Half a block off the line and back, each tick: lines left and taken again.
+		var statuses = new ArrayList<WalkStatus>();
+		for (int i = 0; i < 12 && walker.getStatus() == WalkStatus.WALKING; i++) {
+			alongRoomLine(1, 0);
+			if (i % 2 == 0) {
+				body.at(body.x - 5 / 13.0 * 0.5, 0, body.z + 12 / 13.0 * 0.5);
+			}
+			statuses.add(walker.tick());
+		}
+		assertEquals(WalkStatus.STUCK, walker.getStatus(), "never stuck while swinging: " + statuses);
+		assertTrue(statuses.size() <= 6, "stuck only after " + statuses.size() + " ticks: " + statuses);
+	}
+
+	@Test
+	void theRuleIsAskedAtTheLevelsTheBodyCrossesAboveAColumn() {
+		var path = riseRoom();
+		// Column (5, 2), level 0, is still under the box after the rise: the body's
+		// feet cross level 1 there.
+		PathRule above = (view, x, y, z) -> !(x == 5 && y == 1 && z == 2);
+		assertTrue(Math.abs(headingAfterTick(walkWith(above, path)) - yawTo(12, 5)) > 0.1,
+				"a line across a forbidden level above a column");
+		// The same block at the column's own level is never crossed: the line holds.
+		body.at(0.5, 0, 0.5);
+		PathRule below = (view, x, y, z) -> !(x == 5 && y == 2 && z == 2);
+		assertEquals(yawTo(12, 5), headingAfterTick(walkWith(below, path)), 1e-3);
+	}
+
+	@Test
+	void noLineThroughAPillarOrABlockedBlock() {
+		room();
+		solid.add("6 1 3");
+		assertNoLineAcrossColumnSixThree(walker(), roomPath());
+		solid.remove("6 1 3");
+		body.at(0.5, 0, 0.5);
+		blocked.add("6 0 3");
+		assertNoLineAcrossColumnSixThree(walker(), roomPath());
+		blocked.clear();
+		body.at(0.5, 0, 0.5);
+		anyDoors.add("6 0 3");
+		assertNoLineAcrossColumnSixThree(walker(), roomPath());
+	}
+
+	/** Walks to the room's last point with {@code rule}, on the room path. */
+	private PathWalker walkRoomWith(PathRule rule) {
+		return walkWith(rule, roomPath());
+	}
+
+	/** Walks to {@code path}'s last point with {@code rule}, on {@code path}. */
+	private PathWalker walkWith(PathRule rule, Path path) {
+		var walker = walker();
+		var finder = new ManualFinder();
+		var last = path.getFinalPoint();
+		walker.walkTo(new Location(world, last.getX() + 0.5, last.getY(), last.getZ() + 0.5), finder, rule);
+		finder.searches.getLast().complete(path);
+		return walker;
+	}
+
+	@Test
+	void noLineAcrossAForbiddenOrCostedColumnButFollowIgnoresTheRule() {
+		room();
+		PathRule forbidden = (view, x, y, z) -> !(x == 6 && z == 3);
+		assertNoLineAcrossColumnSixThree(walkRoomWith(forbidden), null);
+		body.at(0.5, 0, 0.5);
+		var costed = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public double cost(BlockView view, int x, int y, int z) {
+				return x == 6 && z == 3 ? 1 : 0;
+			}
+		};
+		assertNoLineAcrossColumnSixThree(walkRoomWith(costed), null);
+		// A cost on a path point does not refuse a line over it.
+		body.at(0.5, 0, 0.5);
+		var onThePath = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public double cost(BlockView view, int x, int y, int z) {
+				return x == 12 && z == 5 ? 3 : 0;
+			}
+		};
+		var walker = walkRoomWith(onThePath);
+		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3, "a cost on the last point refused the line");
+		// follow uses PathRule.ANY: the forbidden column no longer matters.
+		body.at(0.5, 0, 0.5);
+		var followed = walkRoomWith(forbidden);
+		followed.follow(roomPath());
+		assertEquals(yawTo(12, 5), headingAfterTick(followed), 1e-3, "follow applied the old rule");
+	}
+
+	@Test
+	void theRulesPassageOverridesTheBlocks() {
+		room();
+		solid.remove("6 -1 3");
+		var bridge = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public Passage passage(BlockView view, int x, int y, int z) {
+				return x == 6 && y == -1 && z == 3 ? Passage.FLOOR : Passage.DEFAULT;
+			}
+		};
+		assertEquals(yawTo(12, 5), headingAfterTick(walkRoomWith(bridge)), 1e-3, "the bridge was not crossed");
+		solid.add("6 -1 3");
+		body.at(0.5, 0, 0.5);
+		var wall = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public Passage passage(BlockView view, int x, int y, int z) {
+				return x == 6 && y == 1 && z == 3 ? Passage.BLOCKED : Passage.DEFAULT;
+			}
+		};
+		assertNoLineAcrossColumnSixThree(walkRoomWith(wall), null);
+		var nullPassage = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public Passage passage(BlockView view, int x, int y, int z) {
+				return null;
+			}
+		};
+		body.at(0.5, 0, 0.5);
+		var broken = walkRoomWith(nullPassage);
+		assertThrows(IllegalStateException.class, broken::tick);
+	}
+
+	/**
+	 * A path from (0, 0) diagonally to (5, 5), then along +X to {@code (8, 5)},
+	 * then {@code after} (x, y, z triples).
+	 */
+	private Path roomPathThen(int... after) {
+		var xyz = new int[9 * 3 + after.length];
+		for (int i = 0; i <= 8; i++) {
+			xyz[i * 3] = i;
+			xyz[i * 3 + 2] = Math.min(i, 5);
+		}
+		System.arraycopy(after, 0, xyz, 27, after.length);
+		return path(xyz);
+	}
+
+	@Test
+	void aDropAGapOrADoorEndsTheLineBeforeIt() {
+		room();
+		// A drop after (8, 5).
+		var drop = walker();
+		drop.follow(roomPathThen(9, -1, 5, 10, -1, 5, 11, -1, 5));
+		assertEquals(yawTo(8, 5), headingAfterTick(drop), 1e-3, "the line did not end before the drop");
+		// A gap after (8, 5).
+		body.at(0.5, 0, 0.5);
+		var gap = walker();
+		gap.follow(roomPathThen(10, 0, 5, 11, 0, 5, 12, 0, 5));
+		assertEquals(yawTo(8, 5), headingAfterTick(gap), 1e-3, "the line did not end before the gap");
+		// A door in (8, 5)'s head block: the line ends at (7, 5).
+		body.at(0.5, 0, 0.5);
+		anyDoors.add("8 1 5");
+		var door = walker();
+		door.follow(roomPathThen(9, 0, 5, 10, 0, 5));
+		assertEquals(yawTo(7, 5), headingAfterTick(door), 1e-3, "the line did not end before the door");
+	}
+
+	/**
+	 * The room with a one-block rise across it from x 6: feet level 1 there. The
+	 * path from (0, 0) diagonally to (5, 5), steps up to (6, 5), then on to (12,
+	 * 5).
+	 */
+	private Path riseRoom() {
+		room();
+		for (int x = 6; x <= 13; x++) {
+			for (int z = -1; z <= 6; z++) {
+				solid.add(x + " 0 " + z);
+			}
+		}
+		var xyz = new int[13 * 3];
+		for (int i = 0; i <= 12; i++) {
+			xyz[i * 3] = i;
+			xyz[i * 3 + 1] = i >= 6 ? 1 : 0;
+			xyz[i * 3 + 2] = Math.min(i, 5);
+		}
+		return path(xyz);
+	}
+
+	/**
+	 * Puts the body {@code s} blocks along the line from (0.5, 0.5) to (12.5, 5.5).
+	 */
+	private void alongRoomLine(double s, double y) {
+		body.at(0.5 + s * 12 / 13, y, 0.5 + s * 5 / 13);
+	}
+
+	@Test
+	void aRiseOnALineIsJumpedOnTheGroundWithinReachOfItsEdge() {
+		var walker = walker();
+		walker.follow(riseRoom());
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false), movement(body.applied()), "no line over the rise");
+		// The widened box reaches the rise's columns 5 * 13 / 12 blocks along.
+		double rise = 5 * 13 / 12.0;
+		alongRoomLine(rise - PathWalker.RISE_REACH - 0.05, 0);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false), movement(body.applied()), "jumped too far from the rise");
+		alongRoomLine(rise - PathWalker.RISE_REACH + 0.05, 0);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), true), movement(body.applied()), "no jump at the rise");
+		// In the air: no jump.
+		body.onGround = false;
+		alongRoomLine(rise, 0.8);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false), movement(body.applied()));
+		// Up: no jump.
+		body.onGround = true;
+		alongRoomLine(rise + 1, 1);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(yawTo(12, 5), false), movement(body.applied()));
+		body.at(12.5, 1, 5.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+	}
+
+	@Test
+	void aRiseWithNoHeadroomBeforeItIsNoLine() {
+		var path = riseRoom();
+		// A ceiling at feet + 2 over a column before the rise, swept after it.
+		solid.add("5 2 2");
+		var walker = walker();
+		walker.follow(path);
+		float heading = headingAfterTick(walker);
+		assertTrue(Math.abs(heading - yawTo(12, 5)) > 0.1, "a line under a low ceiling at the rise: " + heading);
+	}
+
+	@Test
+	void aLineIsSprintJumpedAtTheFastestPaceAndNotNearItsEndOrARise() {
+		room();
+		var walker = fastest(roomPath());
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), true, true), movement(body.applied()), "no sprint-jump on the line");
+		// Within reach of the line's end: sprint, no jump.
+		alongRoomLine(13 - PathWalker.SPRINT_JUMP_REACH + 0.1, 0);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()), "jumped near the line's end");
+		// A ceiling at feet + 2 over a swept column: no jump.
+		alongRoomLine(1, 0);
+		solid.add("6 2 3");
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()), "jumped under a ceiling");
+		solid.remove("6 2 3");
+
+		// A rise 5.4 blocks along: a jump from the start, none a block further.
+		body.at(0.5, 0, 0.5);
+		var rise = fastest(riseRoom());
+		rise.tick();
+		assertEquals(walking(yawTo(12, 5), true, true), movement(body.applied()));
+		alongRoomLine(1, 0);
+		rise.tick();
+		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()), "jumped toward the rise");
+		// Sprinting, the rise is jumped from further away than walking.
+		double edge = 5 * 13 / 12.0;
+		alongRoomLine(edge - PathWalker.SPRINT_RISE_REACH - 0.05, 0);
+		rise.tick();
+		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()), "jumped too far from the rise");
+		alongRoomLine(edge - PathWalker.SPRINT_RISE_REACH + 0.05, 0);
+		rise.tick();
+		assertEquals(walking(yawTo(12, 5), true, true), movement(body.applied()), "no sprinting jump at the rise");
+	}
+
+	@Test
+	void aBodyKnockedOffItsLineFallsBackToThePath() {
+		room();
+		var walker = walker();
+		walker.follow(roomPath());
+		walker.tick();
+		body.applied();
+		// No line holds any more; the line taken is kept while the body is on it.
+		solid.clear();
+		alongRoomLine(3, 0);
+		body.at(body.x - 5 / 13.0 * 0.1, 0, body.z + 12 / 13.0 * 0.1);
+		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3, "left a line 0.1 block off it");
+		// Pushed 0.5 block off: back to the point after the nearest one, (3, 3).
+		alongRoomLine(3, 0);
+		body.at(body.x - 5 / 13.0 * 0.5, 0, body.z + 12 / 13.0 * 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawTo(3, 3), yaw(movement(body.applied())), 1e-3, "not back on the path");
+		// It walks on along the path from there.
+		body.at(3.5, 0, 3.5);
+		assertEquals(yawTo(4, 4), headingAfterTick(walker), 1e-3);
+	}
+
+	@Test
+	void lineChecksStayWithinTheBudgetEveryTick() {
+		room();
+		// Holes off the path, so most lines fail.
+		for (int x = 2; x <= 11; x++) {
+			solid.remove(x + " -1 " + (x <= 5 ? x - 2 : 3));
+		}
+		var walker = walker(1000);
+		walker.follow(roomPath());
+		for (int i = 0; i < 20; i++) {
+			long checks = walker.lineChecks;
+			int reads = lineReads;
+			walker.tick();
+			assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS, "too many checks at tick " + i);
+			// Per check: at most 16 x 9 columns, 3 blocks each.
+			assertTrue(lineReads - reads <= PathWalker.MAX_LINE_CHECKS * 16 * 9 * 3, "too many reads at tick " + i);
+		}
+	}
+
+	@Test
+	void theSameRoomGivesTheSameWrites() {
+		room();
+		solid.remove("6 -1 3");
+		var runs = new ArrayList<List<String>>();
+		for (int run = 0; run < 3; run++) {
+			body.at(0.5, 0, 0.5);
+			body.applied();
+			var walker = walker();
+			walker.setPace(Pace.FASTEST);
+			walker.follow(roomPath());
+			var writes = new ArrayList<String>();
+			double[][] positions = {{0.5, 0.5}, {1.2, 1.1}, {2.5, 2.4}, {4.1, 4.3}, {6.5, 5.5}, {9.5, 5.5}};
+			for (var p : positions) {
+				body.at(p[0], 0, p[1]);
+				writes.add(walker.tick().name());
+				writes.addAll(body.applied());
+			}
+			runs.add(writes);
+		}
+		assertEquals(runs.getFirst(), runs.get(1));
+		assertEquals(runs.getFirst(), runs.get(2));
 	}
 }
