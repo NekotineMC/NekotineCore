@@ -1427,6 +1427,83 @@ class PathWalkerTest {
 	}
 
 	@Test
+	void aLongerLineFoundOnALineReplacesIt() {
+		room();
+		solid.remove("6 -1 3");
+		var walker = walker();
+		assertNoLineAcrossColumnSixThree(walker, roomPath());
+		// 7 blocks along the line to (6, 5): the line to (12, 5) clears the hole.
+		double length = Math.hypot(6, 5);
+		body.at(0.5 + 7 * 6 / length, 0, 0.5 + 7 * 5 / length);
+		long checks = walker.lineChecks;
+		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3, "the longer line did not replace the shorter");
+		assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS);
+	}
+
+	@Test
+	void theFirstLineEndsLookaheadPointsPastTheCursor() {
+		floor(-1, -1, 21, 6);
+		// Diagonal to (5, 5), then along +X to (20, 5): 21 points.
+		var xyz = new int[21 * 3];
+		for (int i = 0; i <= 20; i++) {
+			xyz[i * 3] = i;
+			xyz[i * 3 + 2] = Math.min(i, 5);
+		}
+		var walker = walker();
+		walker.follow(path(xyz));
+		// The cursor starts at 1: the line goes to point 1 + LOOKAHEAD.
+		int end = 1 + PathWalker.LOOKAHEAD;
+		assertEquals(yawTo(end, 5), headingAfterTick(walker), 1e-3, "the first line does not end at the lookahead");
+	}
+
+	@Test
+	void aBodyHeldStillOnALineIsStuck() {
+		room();
+		var walker = walker(5);
+		walker.follow(roomPath());
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawTo(12, 5), yaw(movement(body.applied())), 1e-3, "no line taken");
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, walker.tick(), "stuck early at tick " + i);
+		}
+		assertEquals(WalkStatus.STUCK, walker.tick(), "held still on a line, not stuck");
+	}
+
+	@Test
+	void aBodySwingingOnAndOffItsLineIsStillStuck() {
+		room();
+		var walker = walker(5);
+		walker.follow(roomPath());
+		walker.tick();
+		assertEquals(yawTo(12, 5), yaw(movement(body.applied())), 1e-3, "no line taken");
+		// Half a block off the line and back, each tick: lines left and taken again.
+		var statuses = new ArrayList<WalkStatus>();
+		for (int i = 0; i < 12 && walker.getStatus() == WalkStatus.WALKING; i++) {
+			alongRoomLine(1, 0);
+			if (i % 2 == 0) {
+				body.at(body.x - 5 / 13.0 * 0.5, 0, body.z + 12 / 13.0 * 0.5);
+			}
+			statuses.add(walker.tick());
+		}
+		assertEquals(WalkStatus.STUCK, walker.getStatus(), "never stuck while swinging: " + statuses);
+		assertTrue(statuses.size() <= 6, "stuck only after " + statuses.size() + " ticks: " + statuses);
+	}
+
+	@Test
+	void theRuleIsAskedAtTheLevelsTheBodyCrossesAboveAColumn() {
+		var path = riseRoom();
+		// Column (5, 2), level 0, is still under the box after the rise: the body's
+		// feet cross level 1 there.
+		PathRule above = (view, x, y, z) -> !(x == 5 && y == 1 && z == 2);
+		assertTrue(Math.abs(headingAfterTick(walkWith(above, path)) - yawTo(12, 5)) > 0.1,
+				"a line across a forbidden level above a column");
+		// The same block at the column's own level is never crossed: the line holds.
+		body.at(0.5, 0, 0.5);
+		PathRule below = (view, x, y, z) -> !(x == 5 && y == 2 && z == 2);
+		assertEquals(yawTo(12, 5), headingAfterTick(walkWith(below, path)), 1e-3);
+	}
+
+	@Test
 	void noLineThroughAPillarOrABlockedBlock() {
 		room();
 		solid.add("6 1 3");
@@ -1443,10 +1520,16 @@ class PathWalkerTest {
 
 	/** Walks to the room's last point with {@code rule}, on the room path. */
 	private PathWalker walkRoomWith(PathRule rule) {
+		return walkWith(rule, roomPath());
+	}
+
+	/** Walks to {@code path}'s last point with {@code rule}, on {@code path}. */
+	private PathWalker walkWith(PathRule rule, Path path) {
 		var walker = walker();
 		var finder = new ManualFinder();
-		walker.walkTo(new Location(world, 12.5, 0, 5.5), finder, rule);
-		finder.searches.getLast().complete(roomPath());
+		var last = path.getFinalPoint();
+		walker.walkTo(new Location(world, last.getX() + 0.5, last.getY(), last.getZ() + 0.5), finder, rule);
+		finder.searches.getLast().complete(path);
 		return walker;
 	}
 

@@ -20,7 +20,7 @@ import java.util.Arrays;
  * distance the box overlaps a column of the line's level there (the body stands
  * on it), and over every column the body passes above its level (after a rise,
  * or within {@link #RISE_REACH} of one, where it jumps), the blocks up to the
- * body's head are open.
+ * body's head are open and the rule allows each feet level it crosses.
  */
 final class PathLine {
 
@@ -185,11 +185,12 @@ final class PathLine {
 		}
 		var line = new PathLine(end, ax, az, ux, uz, length, fromLevel, rises, Arrays.copyOf(xs, count),
 				Arrays.copyOf(zs, count), Arrays.copyOf(enters, count), Arrays.copyOf(exits, count));
-		// Headroom over the columns the body passes above their level.
+		// Headroom over the columns the body passes above their level, and the rule
+		// at each feet level it crosses there.
 		for (int i = 0; i < count; i++) {
 			int highest = line.levelAt(Math.min(exits[i] + RISE_REACH, length));
-			for (int y = levels[i] + 2; y <= highest + 1; y++) {
-				if (blocks.kind(xs[i], y, zs[i]) != Kind.OPEN) {
+			for (int y = levels[i] + 1; y <= highest; y++) {
+				if (blocks.kind(xs[i], y + 1, zs[i]) != Kind.OPEN || !blocks.allows(xs[i], y, zs[i])) {
 					return null;
 				}
 			}

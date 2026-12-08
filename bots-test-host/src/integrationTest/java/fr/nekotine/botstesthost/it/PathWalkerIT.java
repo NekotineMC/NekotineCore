@@ -39,10 +39,10 @@ import org.bukkit.Material;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.entity.Zombie;
-import org.bukkit.util.Vector;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -1124,14 +1124,19 @@ class PathWalkerIT {
 	@Test
 	void aForbiddenBoxBetweenTheCornersIsWalkedRound() throws Exception {
 		var structure = structure();
+		RoomRun run;
 		int minX = structure.cx - 2;
 		int maxX = structure.cx + 2;
 		int minZ = structure.cz - 4;
 		int maxZ = structure.cz + 3;
-		PathRule rule = (view, x, y, z) -> x < minX || x > maxX || z < minZ || z > maxZ;
-		var run = roomWalk(s -> {
-		}, FEET_Y, Pace.WALK, rule, w -> {
-		});
+		try {
+			PathRule rule = (view, x, y, z) -> x < minX || x > maxX || z < minZ || z > maxZ;
+			run = roomWalk(s -> {
+			}, FEET_Y, Pace.WALK, rule, w -> {
+			});
+		} finally {
+			clear(structure);
+		}
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
 		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
 		var inside = run.feet().stream().filter(p -> p.x() >= minX && p.x() <= maxX && p.z() >= minZ && p.z() <= maxZ)
@@ -1152,6 +1157,27 @@ class PathWalkerIT {
 		});
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
 		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
+		assertTrue(walking[0] >= 15, "the push tick was never reached: " + walking[0]);
 		assertTrue(run.maxOffset() > PathWalker.LINE_MARGIN, "the push did not move the bot off its line: " + run);
+	}
+
+	@Test
+	void aHoleBesideTheLineAndAPillarOnItAreWalkedRound() throws Exception {
+		// The straight line runs through block (0, 0) and passes 0.7 block from (-3,
+		// -1).
+		var run = roomWalk(s -> {
+			s.world.getBlockAt(s.cx - 3, FLOOR_Y, s.cz - 1).setType(Material.AIR, false);
+			s.fill(0, FEET_Y, 0, 0, FEET_Y + 2, 0);
+		}, FEET_Y, Pace.WALK, PathRule.ANY, w -> {
+		});
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
+		var structure = structure();
+		try {
+			var hole = run.feet().stream().filter(p -> p.x() == structure.cx - 3 && p.z() == structure.cz - 1).toList();
+			assertEquals(List.of(), hole, "stood over the hole: " + run.feet());
+		} finally {
+			clear(structure);
+		}
 	}
 }

@@ -131,10 +131,12 @@ import org.bukkit.inventory.EquipmentSlot;
  * may jump one) has its blocks open up to the body's head. In {@link #walkTo},
  * the walker's rule applies as in a search: its {@link PathRule#passage}
  * overrides the blocks (read through a {@link BlockView} of the live world),
- * {@link PathRule#allows} must hold for each swept column at its level, and
- * {@link PathRule#cost} must be 0 there unless it is a path point; on a path
- * given to {@link #follow}, {@link PathRule#ANY}. Lines to later points are
- * looked for each tick on the ground, from the furthest point down, at most
+ * {@link PathRule#allows} must hold for each swept column at its level (and at
+ * each level the body crosses above it), and {@link PathRule#cost} must be 0
+ * there unless it is one of the points the lines replace, from the one before
+ * the point the body walked to when it left the path; on a path given to
+ * {@link #follow}, {@link PathRule#ANY}. Lines to later points are looked for
+ * each tick on the ground, from the furthest point down, at most
  * {@value #MAX_LINE_CHECKS} lines checked per tick (the next tick goes on from
  * there); a longer line found while on one replaces it. On a line, the body
  * jumps a rise when it stands on the ground within {@value #RISE_REACH} block
@@ -403,6 +405,12 @@ public final class PathWalker {
 
 	/** The next point to check a line to, or -1 to start from the furthest. */
 	private int scan = -1;
+
+	/**
+	 * The point before the one the body walked to when it left the path for its
+	 * first line, kept while lines chain: the first point lines replace.
+	 */
+	private int lineStart;
 
 	/** The highest cursor reached on the current path. */
 	private int furthest;
@@ -1061,10 +1069,12 @@ public final class PathWalker {
 			scan = limit;
 		}
 		var blocks = new LineBlocks(track.world(), rule == null ? PathRule.ANY : rule);
+		blocks.start = line == null ? cursor - 1 : lineStart;
 		for (int checks = 0; checks < MAX_LINE_CHECKS && scan > cursor; checks++, scan--) {
 			lineChecks++;
 			var candidate = lineTo(scan, location, level, blocks);
 			if (candidate != null) {
+				lineStart = blocks.start;
 				line = candidate;
 				cursor = scan;
 				scan = -1;
@@ -1129,6 +1139,9 @@ public final class PathWalker {
 
 		private final BlockView view;
 
+		/** The first path point the line replaces. */
+		int start;
+
 		/** The last path point the line replaces. */
 		int end;
 
@@ -1172,7 +1185,7 @@ public final class PathWalker {
 
 		@Override
 		public boolean pathPoint(int x, int y, int z) {
-			for (int i = 0; i <= end; i++) {
+			for (int i = start; i <= end; i++) {
 				if (track.xs()[i] == x && track.ys()[i] == y && track.zs()[i] == z) {
 					return true;
 				}
