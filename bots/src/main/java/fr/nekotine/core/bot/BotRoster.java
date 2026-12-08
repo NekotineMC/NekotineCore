@@ -324,6 +324,7 @@ public class BotRoster implements IPluginModule, Listener {
 			return;
 		}
 		try {
+			// FAWE workaround: remove once FAWE PR #3660 ships (see awaitCommandTrees).
 			if (!BotBody.awaitCommandTrees()) {
 				logger.warn(body.name() + " leaves with the server's command tree builds unfinished after "
 						+ BotBody.COMMAND_TREES_TIMEOUT_MS + " ms: one of them may fail");

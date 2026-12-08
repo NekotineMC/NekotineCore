@@ -14,7 +14,8 @@ import org.junit.jupiter.api.Test;
 /**
  * A bot waits for the server's command tree builds before it quits:
  * {@link BotBody#awaitCommandTrees()} returns once every build queued before
- * the call has finished.
+ * the call has finished. Deleted with that workaround once FastAsyncWorldEdit
+ * ships https://github.com/IntellectualSites/FastAsyncWorldEdit/pull/3660.
  */
 class BotCommandTreesIT {
 

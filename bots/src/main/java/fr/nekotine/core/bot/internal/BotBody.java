@@ -735,6 +735,14 @@ public final class BotBody implements Bot {
 	 * Every pool thread is made to wait on a barrier task: the pool takes its tasks
 	 * in order, so once all of them run one, every earlier build is done.
 	 *
+	 * <p>
+	 * <b>Workaround, to remove:</b> FastAsyncWorldEdit's own fix, replacing that
+	 * metadata with a {@code ConcurrentHashMap}, is
+	 * https://github.com/IntellectualSites/FastAsyncWorldEdit/pull/3660 (open, not
+	 * in any release as of 2.16.3). Once a FAWE release has it and the servers run
+	 * it, delete this method, {@link #COMMAND_TREES_TIMEOUT_MS}, its call in
+	 * {@code BotRoster.exit} and {@code BotCommandTreesIT}.
+	 *
 	 * @return whether the builds were done within {@link #COMMAND_TREES_TIMEOUT_MS}
 	 *         (or the pool is shut down); {@code false} if not, or if the pool is
 	 *         not the expected {@link ThreadPoolExecutor} or has no core thread
