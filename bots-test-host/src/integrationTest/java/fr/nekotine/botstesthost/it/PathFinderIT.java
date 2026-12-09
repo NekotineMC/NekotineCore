@@ -20,6 +20,7 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
+import fr.nekotine.core.navigation.astar.SearchStats;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,10 +36,13 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
+import org.bukkit.block.data.type.Ladder;
+import org.bukkit.block.data.type.TrapDoor;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -49,7 +53,8 @@ import org.junit.jupiter.api.Test;
  * gap jumps across lanes with 1- to 4-block gaps, flat and one level up, none
  * under a low ceiling, and the pace choosing between a jump and a detour. Story
  * 7.12: gap jumps onto landings 1 to 3 levels down, and onto a gap reached by a
- * 90° turn.
+ * 90° turn. Story 7.8: thin blocks walked round, an open trapdoor crossed only
+ * along its free faces, and a step walked within the step height.
  */
 class PathFinderIT {
 
@@ -433,11 +438,33 @@ class PathFinderIT {
 				"a waterlogged slab is passable");
 		assertFalse(crossesGap(Material.FIRE::createBlockData), "fire is passable");
 		assertFalse(crossesGap(Material.MAGMA_BLOCK::createBlockData), "magma is passable");
+		// Edge cells along the gap: passable, but not waterlogged.
+		assertTrue(crossesGap(() -> ladder(false)), "a ladder along the gap is not passable");
+		assertFalse(crossesGap(() -> ladder(true)), "a waterlogged ladder is passable");
+		assertFalse(crossesGap(() -> Material.OAK_TRAPDOOR.createBlockData(d -> {
+			var trapdoor = (TrapDoor) d;
+			trapdoor.setFacing(BlockFace.EAST);
+			trapdoor.setOpen(true);
+			trapdoor.setWaterlogged(true);
+		})), "a waterlogged open trapdoor is passable");
+		// Classified by material.
+		assertFalse(crossesGap(Material.BAMBOO::createBlockData), "bamboo is passable");
+		assertFalse(crossesGap(Material.MOVING_PISTON::createBlockData), "a moving piston is passable");
+		assertTrue(crossesGap(Material.AIR::createBlockData, Material.AIR::createBlockData,
+				Material.SCAFFOLDING::createBlockData), "scaffolding is not a floor");
 		// As floors: stone carries the body, magma does not.
 		assertTrue(crossesGap(Material.AIR::createBlockData, Material.AIR::createBlockData,
 				Material.STONE::createBlockData), "a stone floor is not a floor");
 		assertFalse(crossesGap(Material.AIR::createBlockData, Material.AIR::createBlockData,
 				Material.MAGMA_BLOCK::createBlockData), "a magma floor is a floor");
+	}
+
+	/** A ladder on the gap block's west face, so along the gap. */
+	private static BlockData ladder(boolean waterlogged) {
+		var ladder = (Ladder) Material.LADDER.createBlockData();
+		ladder.setFacing(BlockFace.EAST);
+		ladder.setWaterlogged(waterlogged);
+		return ladder;
 	}
 
 	private static BlockData door(Bisected.Half half) {
@@ -691,6 +718,90 @@ class PathFinderIT {
 			assertEquals(List.of(point(structure, 0, FEET_Y, -1), point(structure, 0, FEET_Y, 2)),
 					points(fastest).subList(4, 6), "not straight over the trench: " + points(fastest));
 			assertEquals(PathMove.GAP_JUMP, moves(fastest).get(5));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	// Story 7.8: blocks read by their collision shape, and the body's step height.
+
+	@Test
+	void thePathGoesRoundThinBlocksAndThroughAnOpenTrapdoorOnlyAlongIt() throws Exception {
+		var structure = structure();
+		try {
+			// A 3-wide corridor along z: end rods at dz -3, a chain at dz 0 in its middle
+			// column, an open trapdoor facing east (its leaf on its west face) at dz 3 in
+			// it, the corridor's only free column there.
+			Consumer<Structure> corridor = s -> {
+				s.fill(-2, FEET_Y, -6, -2, FEET_Y + 2, 6);
+				s.fill(2, FEET_Y, -6, 2, FEET_Y + 2, 6);
+				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+					place(s, 0, y, -3, Material.END_ROD.createBlockData());
+					place(s, 0, y, 0, Material.IRON_CHAIN.createBlockData());
+				}
+				var trapdoor = (TrapDoor) Material.OAK_TRAPDOOR.createBlockData();
+				trapdoor.setFacing(BlockFace.EAST);
+				trapdoor.setOpen(true);
+				place(s, 0, FEET_Y, 3, trapdoor);
+				s.fill(-1, FEET_Y, 3, -1, FEET_Y + 2, 3);
+				s.fill(1, FEET_Y, 3, 1, FEET_Y + 2, 3);
+			};
+			var path = find(structure, corridor, 0, -5, 0, 5, PathRule.ANY).result();
+			assertTrue(path.canReachFinalPoint(), "no path: " + points(path));
+			assertAdjacent(path);
+			var points = points(path);
+			for (int dz : new int[]{-3, 0}) {
+				assertFalse(points.contains(point(structure, 0, FEET_Y, dz)), "through the thin block at dz " + dz);
+			}
+			// The open trapdoor: on the path, no diagonal into or out of it, never through
+			// its west face.
+			var trapdoor = point(structure, 0, FEET_Y, 3);
+			assertTrue(points.contains(trapdoor), "not through the trapdoor: " + points);
+			var west = point(structure, -1, FEET_Y, 3);
+			for (int i = 1; i < points.size(); i++) {
+				if (points.get(i).equals(trapdoor) || points.get(i - 1).equals(trapdoor)) {
+					var a = points.get(i - 1);
+					var b = points.get(i);
+					assertTrue(a.x() == b.x() || a.z() == b.z(), "a diagonal at the trapdoor: " + points);
+					assertFalse(a.equals(west) || b.equals(west), "through the trapdoor's west face: " + points);
+				}
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	private static void place(Structure structure, int dx, int y, int dz, BlockData data) {
+		var block = structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz);
+		block.setBlockData(data, false);
+		structure.placed.add(block);
+	}
+
+	@Test
+	void aStepWithinTheStepHeightCostsAWalk() throws Exception {
+		var structure = structure();
+		try {
+			// A 1-wide corridor along z, one block up from dz 0.
+			Consumer<Structure> step = s -> {
+				s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 6);
+				s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 6);
+				s.fill(0, FEET_Y, 0, 0, FEET_Y, 6);
+			};
+			var costs = new double[2];
+			double[] heights = {AStarPathFinder.VANILLA_STEP_HEIGHT, 1.1};
+			for (int i = 0; i < 2; i++) {
+				double height = heights[i];
+				var path = PaperServer.onMain(() -> {
+					structure.platform();
+					step.accept(structure);
+					return finder().find(at(structure, 0, FEET_Y, -4), at(structure, 0, FEET_Y + 1, 4), PathRule.ANY,
+							Pace.WALK, height);
+				}).get(10, TimeUnit.SECONDS);
+				assertTrue(path.canReachFinalPoint(), "no path at step height " + height);
+				costs[i] = ((SearchStats) path).getCost();
+			}
+			assertEquals(8 + 1, costs[0], 1e-9, "the step is not jumped at the vanilla step height");
+			assertEquals(8, costs[1], 1e-9, "the step is not walked at step height 1.1");
 		} finally {
 			clear(structure);
 		}

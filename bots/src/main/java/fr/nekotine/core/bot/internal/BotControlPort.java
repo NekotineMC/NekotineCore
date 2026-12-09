@@ -103,6 +103,12 @@ final class BotControlPort implements Body {
 	}
 
 	@Override
+	public double getStepHeight() {
+		BotBody.requireMainThread();
+		return bot.player().getAttribute(Attribute.STEP_HEIGHT).getValue();
+	}
+
+	@Override
 	public BodyControls controls(ControlPriority priority) {
 		return arbiter.writer(priority);
 	}

@@ -1,0 +1,108 @@
+package fr.nekotine.core.navigation.astar;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import fr.nekotine.core.navigation.astar.BlockModel.Kind;
+import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import java.util.List;
+import org.bukkit.util.BoundingBox;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Story 7.8: blocks read by their collision shape, from hand-built boxes (the
+ * vanilla shapes, in block coordinates), with no server.
+ */
+class BlockModelTest {
+
+	private static BoundingBox box(double x1, double y1, double z1, double x2, double y2, double z2) {
+		return new BoundingBox(x1, y1, z1, x2, y2, z2);
+	}
+
+	private static BoundingBox sixteenths(int x1, int y1, int z1, int x2, int y2, int z2) {
+		return box(x1 / 16.0, y1 / 16.0, z1 / 16.0, x2 / 16.0, y2 / 16.0, z2 / 16.0);
+	}
+
+	static final List<BoundingBox> FULL = List.of(box(0, 0, 0, 1, 1, 1));
+
+	static final List<BoundingBox> BOTTOM_SLAB = List.of(box(0, 0, 0, 1, 0.5, 1));
+
+	/** Stairs facing north: the bottom half, and the upper half on the north. */
+	static final List<BoundingBox> STAIRS = List.of(box(0, 0, 0, 1, 0.5, 1), box(0, 0.5, 0, 1, 1, 0.5));
+
+	static final List<BoundingBox> CLOSED_BOTTOM_TRAPDOOR = List.of(sixteenths(0, 0, 0, 16, 3, 16));
+
+	/** An open trapdoor hinged on the block's west face. */
+	static final List<BoundingBox> OPEN_TRAPDOOR_WEST = List.of(sixteenths(0, 0, 0, 3, 16, 16));
+
+	static final List<BoundingBox> END_ROD = List.of(sixteenths(6, 0, 6, 10, 16, 10));
+
+	static final List<BoundingBox> CHAIN = List.of(sixteenths(6, 0, 6, 10, 16, 10).expand(-0.5 / 16, 0, -0.5 / 16));
+
+	static final List<BoundingBox> STANDING_LANTERN = List.of(sixteenths(5, 0, 5, 11, 7, 11),
+			sixteenths(6, 7, 6, 10, 9, 10));
+
+	static final List<BoundingBox> PANE_POST = List.of(sixteenths(7, 0, 7, 9, 16, 9));
+
+	/** A closed door's leaf, on the block's north face. */
+	static final List<BoundingBox> DOOR_NORTH = List.of(sixteenths(0, 0, 0, 16, 16, 3));
+
+	/** An open door's leaf, on the block's east face. */
+	static final List<BoundingBox> DOOR_EAST = List.of(sixteenths(13, 0, 0, 16, 16, 16));
+
+	/** A cauldron: a bottom 4 pixels high, and 2-pixel rims up to the top. */
+	static final List<BoundingBox> CAULDRON = List.of(sixteenths(0, 0, 0, 16, 4, 16), sixteenths(0, 4, 0, 2, 16, 16),
+			sixteenths(14, 4, 0, 16, 16, 16), sixteenths(2, 4, 0, 14, 16, 2), sixteenths(2, 4, 14, 14, 16, 16));
+
+	static final List<BoundingBox> FENCE_POST = List.of(sixteenths(6, 0, 6, 10, 24, 10));
+
+	@Test
+	void noBoxIsOpen() {
+		assertEquals(Reading.OPEN, BlockModel.ofShape(List.of()));
+	}
+
+	@Test
+	void partialFloorsHaveTheirLowAndHighTops() {
+		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(FULL));
+		assertEquals(new Reading(Kind.FLOOR, 0.5, 0.5, 0), BlockModel.ofShape(BOTTOM_SLAB));
+		assertEquals(new Reading(Kind.FLOOR, 0.5, 1, 0), BlockModel.ofShape(STAIRS));
+		assertEquals(new Reading(Kind.FLOOR, 0.1875, 0.1875, 0), BlockModel.ofShape(CLOSED_BOTTOM_TRAPDOOR));
+	}
+
+	@Test
+	void aBowlKeepsItsRimsAsItsHighTop() {
+		assertEquals(new Reading(Kind.FLOOR, 0.25, 1, 0), BlockModel.ofShape(CAULDRON));
+	}
+
+	@Test
+	void thinBlocksUnderTheFootprintAreFloorsTheBodyCannotBeIn() {
+		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(END_ROD));
+		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(CHAIN));
+		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(PANE_POST));
+		assertEquals(new Reading(Kind.FLOOR, 7 / 16.0, 9 / 16.0, 0), BlockModel.ofShape(STANDING_LANTERN));
+	}
+
+	@Test
+	void boxesOnlyAlongFacesMakeAnEdgeCellWithThoseFaces() {
+		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.WEST), BlockModel.ofShape(OPEN_TRAPDOOR_WEST));
+		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.NORTH), BlockModel.ofShape(DOOR_NORTH));
+		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.EAST), BlockModel.ofShape(DOOR_EAST));
+		// A corner post meets no face's band.
+		assertEquals(new Reading(Kind.EDGE, 1, 1, 0), BlockModel.ofShape(List.of(sixteenths(0, 0, 0, 3, 16, 3))));
+		// Two leaves.
+		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.SOUTH | BlockModel.WEST),
+				BlockModel.ofShape(List.of(sixteenths(0, 0, 0, 3, 16, 16), sixteenths(0, 0, 13, 16, 16, 16))));
+	}
+
+	@Test
+	void aBoxAboveTheBlockBlocks() {
+		assertEquals(Reading.BLOCKED, BlockModel.ofShape(FENCE_POST));
+	}
+
+	@Test
+	void facesAreNamedByTheMoveDirection() {
+		assertEquals(BlockModel.NORTH, BlockModel.face(0, -1));
+		assertEquals(BlockModel.EAST, BlockModel.face(1, 0));
+		assertEquals(BlockModel.SOUTH, BlockModel.face(0, 1));
+		assertEquals(BlockModel.WEST, BlockModel.face(-1, 0));
+	}
+}

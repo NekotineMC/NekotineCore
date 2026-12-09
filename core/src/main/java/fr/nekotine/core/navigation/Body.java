@@ -93,6 +93,12 @@ public interface Body {
 	boolean canSprint();
 
 	/**
+	 * @return how high the body walks up without jumping, in blocks: the value of
+	 *         its {@link Attribute#STEP_HEIGHT} (0.6 for a vanilla player)
+	 */
+	double getStepHeight();
+
+	/**
 	 * @return the writer of the body's controls at {@code priority}; the same
 	 *         writer for every call with the same priority
 	 */

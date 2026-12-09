@@ -1,20 +1,24 @@
 package fr.nekotine.core.navigation.astar;
 
 import fr.nekotine.core.navigation.BlockView;
+import fr.nekotine.core.navigation.astar.BlockModel.Kind;
+import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.ChunkSnapshot;
-import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Waterlogged;
 
 /**
  * The blocks of a box of a world, read from chunk snapshots taken on the main
  * thread: the only world access of an off-thread search. Positions outside the
  * box, or in a chunk that was not loaded, read as {@code null} and
- * {@link Cell#BLOCKED}. Immutable once built, so any thread may read it.
+ * {@link Cell#BLOCKED}. Blocks are read by {@link BlockModel}, each distinct
+ * block state once per view (its collision shape is the state's own, never read
+ * from the world). Thread-safe once built, so any thread may read it.
  */
 final class SnapshotView implements BlockView, CellGrid {
 
+	private final World world;
 	private final int minX;
 	private final int minY;
 	private final int minZ;
@@ -25,9 +29,11 @@ final class SnapshotView implements BlockView, CellGrid {
 	private final int chunkZ;
 	private final int chunksAlongX;
 	private final ChunkSnapshot[] chunks;
+	private final ConcurrentHashMap<BlockData, Reading> readings = new ConcurrentHashMap<>();
 
-	private SnapshotView(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, ChunkSnapshot[] chunks,
-			int chunksAlongX) {
+	private SnapshotView(World world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+			ChunkSnapshot[] chunks, int chunksAlongX) {
+		this.world = world;
 		this.minX = minX;
 		this.minY = minY;
 		this.minZ = minZ;
@@ -59,7 +65,7 @@ final class SnapshotView implements BlockView, CellGrid {
 				}
 			}
 		}
-		return new SnapshotView(minX, lowY, minZ, maxX, highY, maxZ, chunks, alongX);
+		return new SnapshotView(world, minX, lowY, minZ, maxX, highY, maxZ, chunks, alongX);
 	}
 
 	@Override
@@ -73,47 +79,44 @@ final class SnapshotView implements BlockView, CellGrid {
 
 	@Override
 	public Cell cell(int x, int y, int z) {
-		return classify(getBlockData(x, y, z));
+		return cellOf(reading(x, y, z).kind());
+	}
+
+	@Override
+	public int faces(int x, int y, int z) {
+		return reading(x, y, z).faces();
+	}
+
+	@Override
+	public double low(int x, int y, int z) {
+		return reading(x, y, z).low();
+	}
+
+	@Override
+	public double high(int x, int y, int z) {
+		return reading(x, y, z).high();
 	}
 
 	/**
-	 * Wooden doors are doors; fences, walls and fence gates are not floors (the
-	 * body would stand 1.5 blocks up) and block; liquids and hazards (fire,
-	 * campfires, magma, cactus, cobweb, powder snow, berry bushes, wither roses,
-	 * dripstone) block the body (no swimming), solid or not; carpets are open;
-	 * other solid blocks are floors, partial ones (slabs, stairs, snow layers)
-	 * counted as full blocks; waterlogged non-solid blocks block; the rest is open.
+	 * @return the block at that position as {@link BlockModel} reads it, each
+	 *         distinct block state read once
 	 */
-	static Cell classify(BlockData data) {
+	Reading reading(int x, int y, int z) {
+		var data = getBlockData(x, y, z);
 		if (data == null) {
-			return Cell.BLOCKED;
+			return Reading.BLOCKED;
 		}
-		var material = data.getMaterial();
-		if (Tag.WOODEN_DOORS.isTagged(material)) {
-			return Cell.DOOR;
-		}
-		if (Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material) || Tag.FENCE_GATES.isTagged(material)) {
-			return Cell.BLOCKED;
-		}
-		switch (material) {
-			case WATER, LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
-					SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, COBWEB, POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE,
-					POINTED_DRIPSTONE :
-				return Cell.BLOCKED;
-			case MOSS_CARPET, PALE_MOSS_CARPET :
-				return Cell.OPEN;
-			default :
-				break;
-		}
-		if (Tag.WOOL_CARPETS.isTagged(material)) {
-			return Cell.OPEN;
-		}
-		if (material.isSolid()) {
-			return Cell.SOLID;
-		}
-		if (data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()) {
-			return Cell.BLOCKED;
-		}
-		return Cell.OPEN;
+		return readings.computeIfAbsent(data, d -> BlockModel.read(d, world));
+	}
+
+	/** @return the search's cell for a {@link BlockModel} kind */
+	static Cell cellOf(Kind kind) {
+		return switch (kind) {
+			case FLOOR -> Cell.SOLID;
+			case OPEN -> Cell.OPEN;
+			case DOOR -> Cell.DOOR;
+			case EDGE -> Cell.EDGE;
+			case BLOCKED -> Cell.BLOCKED;
+		};
 	}
 }

@@ -9,4 +9,28 @@ interface CellGrid {
 
 	/** @return the cell at that position; {@link Cell#BLOCKED} outside the grid. */
 	Cell cell(int x, int y, int z);
+
+	/**
+	 * @return for an {@link Cell#EDGE} or a {@link Cell#DOOR}, the faces the body
+	 *         may not cross ({@link BlockModel#NORTH}... bits); 0 by default
+	 */
+	default int faces(int x, int y, int z) {
+		return 0;
+	}
+
+	/**
+	 * @return for a {@link Cell#SOLID} floor, its lowest top under the body, in
+	 *         blocks above the block's bottom; 1 by default
+	 */
+	default double low(int x, int y, int z) {
+		return 1;
+	}
+
+	/**
+	 * @return for a {@link Cell#SOLID} floor, its highest top under the body; 1 by
+	 *         default
+	 */
+	default double high(int x, int y, int z) {
+		return 1;
+	}
 }

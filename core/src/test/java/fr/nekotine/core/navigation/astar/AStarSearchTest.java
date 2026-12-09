@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.util.BoundingBox;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -74,6 +75,7 @@ class AStarSearchTest {
 		final int maxZ;
 		final int maxY;
 		final Map<Long, Cell> cells = new HashMap<>();
+		final Map<Long, BlockModel.Reading> readings = new HashMap<>();
 
 		Grid(int minX, int minZ, int floorY, int maxX, int maxZ) {
 			this.minX = minX;
@@ -97,6 +99,42 @@ class AStarSearchTest {
 				}
 			}
 			return this;
+		}
+
+		/** Sets a block read from its collision shape, faces and floor tops kept. */
+		Grid shape(List<BoundingBox> boxes, int x, int y, int z) {
+			var reading = BlockModel.ofShape(boxes);
+			cells.put(AStarSearch.key(x, y, z), SnapshotView.cellOf(reading.kind()));
+			readings.put(AStarSearch.key(x, y, z), reading);
+			return this;
+		}
+
+		/** Sets a wooden door, both halves, with the faces of its open shape. */
+		Grid door(List<BoundingBox> open, int x, int y, int z) {
+			var reading = BlockModel.ofShape(open);
+			for (int level = y; level <= y + 1; level++) {
+				cells.put(AStarSearch.key(x, level, z), Cell.DOOR);
+				readings.put(AStarSearch.key(x, level, z), reading);
+			}
+			return this;
+		}
+
+		@Override
+		public int faces(int x, int y, int z) {
+			var reading = readings.get(AStarSearch.key(x, y, z));
+			return reading == null ? 0 : reading.faces();
+		}
+
+		@Override
+		public double low(int x, int y, int z) {
+			var reading = readings.get(AStarSearch.key(x, y, z));
+			return reading == null ? 1 : reading.low();
+		}
+
+		@Override
+		public double high(int x, int y, int z) {
+			var reading = readings.get(AStarSearch.key(x, y, z));
+			return reading == null ? 1 : reading.high();
 		}
 
 		Grid solid(int x1, int y1, int z1, int x2, int y2, int z2) {
@@ -1067,5 +1105,201 @@ class AStarSearchTest {
 		assertFalse(result.reached());
 		assertEquals(4, result.expanded());
 		assertEquals(result.size() - 1, result.cost(), 1e-9);
+	}
+
+	// Story 7.8: blocks read by their collision shape, and the body's step height.
+
+	private static AStarSearch.Result search(CellGrid grid, Pace pace, double stepHeight, Point from, Point to) {
+		return AStarSearch.search(grid, NO_BLOCKS, PathRule.ANY, pace, stepHeight, from.x, from.y, from.z, to.x, to.y,
+				to.z, BUDGET);
+	}
+
+	private static AStarSearch.Result search(CellGrid grid, double stepHeight, Point from, Point to) {
+		return search(grid, Pace.WALK, stepHeight, from, to);
+	}
+
+	/**
+	 * Asserts every move into or out of the cell at {@code p} is straight, and
+	 * crosses none of {@code faces} of it.
+	 */
+	private static void assertCrossedOnlyThrough(AStarSearch.Result result, Point p, int faces) {
+		var points = points(result);
+		for (int i = 1; i < points.size(); i++) {
+			var a = points.get(i - 1);
+			var b = points.get(i);
+			if (!a.equals(p) && !b.equals(p)) {
+				continue;
+			}
+			int dx = b.x - a.x;
+			int dz = b.z - a.z;
+			assertTrue(dx == 0 || dz == 0, "a diagonal into or out of " + p + ": " + points);
+			// Out of p through the face toward b, into p through the face toward a.
+			int face = a.equals(p) ? BlockModel.face(dx, dz) : BlockModel.face(-dx, -dz);
+			assertEquals(0, face & faces, "crossed a blocked face of " + p + ": " + points);
+			if (b.equals(p)) {
+				assertEquals(0, BlockModel.face(dx, dz) & faces, "headed into a leaf of " + p + ": " + points);
+			}
+		}
+	}
+
+	@Test
+	void thinBlocksAreWalkedRound() {
+		var shapes = Map.of("end rod", BlockModelTest.END_ROD, "chain", BlockModelTest.CHAIN, "lantern",
+				BlockModelTest.STANDING_LANTERN, "pane post", BlockModelTest.PANE_POST);
+		for (var entry : shapes.entrySet()) {
+			// A 3-wide corridor, the thin block in its middle.
+			var grid = new Grid(2, 6).shape(entry.getValue(), 1, 1, 3);
+			var result = search(grid, PathRule.ANY, new Point(1, 1, 0), new Point(1, 1, 6));
+			assertTrue(result.reached(), entry.getKey() + ": not reached: " + points(result));
+			assertAdjacent(result);
+			assertFalse(points(result).contains(new Point(1, 1, 3)), entry.getKey() + ": walked into it");
+		}
+	}
+
+	@Test
+	void anOpenTrapdoorIsNoFloorAndIsCrossedOnlyAlongItsFreeFaces() {
+		var trapdoor = BlockModelTest.OPEN_TRAPDOOR_WEST;
+		// Along x, through its west face: no way.
+		var alongX = new Grid(4, 0).shape(trapdoor, 2, 1, 0);
+		assertFalse(search(alongX, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0)).reached(),
+				"crossed through the west face");
+		assertFalse(search(alongX, PathRule.ANY, new Point(2, 1, 0), new Point(0, 1, 0)).reached(),
+				"left through the west face");
+		assertTrue(search(alongX, PathRule.ANY, new Point(2, 1, 0), new Point(4, 1, 0)).reached(),
+				"not left through the east face");
+		// Along z: through.
+		var alongZ = new Grid(0, 4).shape(trapdoor, 0, 1, 2);
+		var through = search(alongZ, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 4));
+		assertTrue(through.reached(), "not crossed along z: " + points(through));
+		assertTrue(points(through).contains(new Point(0, 1, 2)));
+		// As the floor of a column: not a floor.
+		var floor = new Grid(4, 4).shape(trapdoor, 2, 0, 2);
+		var round = search(floor, PathRule.ANY, new Point(2, 1, 0), new Point(2, 1, 4));
+		assertTrue(round.reached());
+		assertFalse(points(round).contains(new Point(2, 1, 2)), "stood on an open trapdoor: " + points(round));
+		// Heading north into a leaf on the north face, then turning west: never (the
+		// body's momentum would carry it onto the leaf); round, heading west into it.
+		var turn = new Grid(2, 2).shape(BlockModelTest.DOOR_NORTH, 1, 1, 1).solid(0, 1, 2, 0, 3, 2);
+		var turned = search(turn, PathRule.ANY, new Point(1, 1, 2), new Point(0, 1, 1));
+		assertTrue(turned.reached());
+		assertEquals(5, turned.size(), "not the way round: " + points(turned));
+		assertCrossedOnlyThrough(turned, new Point(1, 1, 1), BlockModel.NORTH);
+		// In a room: no diagonal into or out of it, never through its west face.
+		var room = new Grid(4, 4).shape(trapdoor, 2, 1, 2);
+		for (var from : List.of(new Point(1, 1, 1), new Point(1, 1, 2), new Point(2, 1, 0), new Point(3, 1, 2))) {
+			for (var to : List.of(new Point(3, 1, 3), new Point(3, 1, 2), new Point(2, 1, 4), new Point(2, 1, 0))) {
+				var result = search(room, PathRule.ANY, from, to);
+				assertTrue(result.reached());
+				assertCrossedOnlyThrough(result, new Point(2, 1, 2), BlockModel.WEST);
+			}
+		}
+	}
+
+	/** A wall along z = 2, 3 high, with a doorway at x 2. */
+	private static Grid doorway() {
+		return new Grid(4, 4).solid(0, 1, 2, 4, 3, 2).set(Cell.OPEN, 2, 1, 2, 2, 2, 2);
+	}
+
+	@Test
+	void doorsAreCrossedOnlyThroughTheirFreeFaces() {
+		var from = new Point(2, 1, 0);
+		var to = new Point(2, 1, 4);
+		var doorPoint = new Point(2, 1, 2);
+		// A wooden door, whose open leaf lies on its east face: through the doorway.
+		var wooden = search(doorway().door(BlockModelTest.DOOR_EAST, 2, 1, 2), PathRule.ANY, from, to);
+		assertTrue(wooden.reached(), "not through the wooden door: " + points(wooden));
+		assertTrue(points(wooden).contains(doorPoint));
+		assertEquals(PathMove.DOOR, wooden.moves()[points(wooden).indexOf(doorPoint)]);
+		assertCrossedOnlyThrough(wooden, doorPoint, BlockModel.EAST);
+		// Standing in a room, the same door is never crossed through its east face.
+		var room = new Grid(4, 4).door(BlockModelTest.DOOR_EAST, 2, 1, 2);
+		var across = search(room, PathRule.ANY, new Point(4, 1, 2), new Point(0, 1, 2));
+		assertTrue(across.reached());
+		assertCrossedOnlyThrough(across, doorPoint, BlockModel.EAST);
+		// An iron door: closed, its leaf across the doorway blocks it; open, it lets
+		// the body through.
+		var closed = doorway().shape(BlockModelTest.DOOR_NORTH, 2, 1, 2).shape(BlockModelTest.DOOR_NORTH, 2, 2, 2);
+		assertFalse(search(closed, PathRule.ANY, from, to).reached(), "through a closed iron door");
+		var open = doorway().shape(BlockModelTest.DOOR_EAST, 2, 1, 2).shape(BlockModelTest.DOOR_EAST, 2, 2, 2);
+		var result = search(open, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not through an open iron door: " + points(result));
+		assertCrossedOnlyThrough(result, doorPoint, BlockModel.EAST);
+	}
+
+	@Test
+	void slabAndTrapdoorFloorsAreWalkedAcross() {
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 6);
+		// Bottom slabs on the floor: their feet level is one up, walked up (rise 0.5).
+		var slabs = new Grid(0, 6);
+		for (int z = 2; z <= 4; z++) {
+			slabs.shape(BlockModelTest.BOTTOM_SLAB, 0, 1, z);
+		}
+		var onSlabs = search(slabs, 0.6, from, to);
+		assertTrue(onSlabs.reached(), "slabs not crossed: " + points(onSlabs));
+		assertTrue(points(onSlabs).containsAll(List.of(new Point(0, 2, 2), new Point(0, 2, 3), new Point(0, 2, 4))));
+		// Walks, the slab rise as a walk, then a 1-block drop.
+		assertEquals(6.5, onSlabs.cost(), 1e-9);
+		// Closed trapdoors as the floor: on the same level, a 0.8125 rise back up.
+		var trapdoors = new Grid(0, 6);
+		for (int z = 2; z <= 4; z++) {
+			trapdoors.shape(BlockModelTest.CLOSED_BOTTOM_TRAPDOOR, 0, 0, z);
+		}
+		var vanilla = search(trapdoors, 0.6, from, to);
+		assertTrue(vanilla.reached(), "trapdoors not crossed: " + points(vanilla));
+		assertTrue(points(vanilla).contains(new Point(0, 1, 3)));
+		assertEquals(5 + AStarSearch.STEP_UP_COST, vanilla.cost(), 1e-9, "the rise off them is not jumped");
+		assertEquals(6, search(trapdoors, 1.1, from, to).cost(), 1e-9, "the rise off them is not walked");
+	}
+
+	@Test
+	void aFullBlockStepIsWalkedWithinTheStepHeightAndJumpedAbove() {
+		var grid = new Grid(0, 4).solid(0, 1, 2, 0, 1, 4);
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 2, 4);
+		var vanilla = search(grid, 0.6, from, to);
+		var tall = search(grid, 1.1, from, to);
+		for (var result : List.of(vanilla, tall)) {
+			assertTrue(result.reached());
+			assertEquals(PathMove.STEP_UP, result.moves()[2]);
+		}
+		assertEquals(3 + AStarSearch.STEP_UP_COST, vanilla.cost(), 1e-9);
+		assertEquals(4, tall.cost(), 1e-9, "not costed as a walk");
+		// The old overloads use the vanilla step height.
+		assertEquals(vanilla.cost(), search(grid, PathRule.ANY, from, to).cost(), 1e-9);
+	}
+
+	@Test
+	void aRiseAboveAJumpIsNoMove() {
+		// A bottom slab, then a full block one level up: 1.5 above the slab.
+		var slab = new Grid(0, 3).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).solid(0, 1, 2, 0, 2, 2);
+		for (double step : new double[]{0.6, 1.1}) {
+			assertFalse(search(slab, step, new Point(0, 1, 0), new Point(0, 3, 2)).reached(),
+					"a 1.5 rise taken at step height " + step);
+		}
+		// A full block instead of the slab: two jumped steps.
+		var full = new Grid(0, 3).solid(0, 1, 1, 0, 1, 2).solid(0, 2, 2, 0, 2, 2);
+		assertTrue(search(full, 0.6, new Point(0, 1, 0), new Point(0, 3, 2)).reached());
+	}
+
+	@Test
+	void aGapIsNotJumpedOntoALandingHigherThanTheTakeOffFloor() {
+		// A take-off on a slab, a 1-block pit, a full block landing on the slab's
+		// level.
+		var fromSlab = new Grid(0, 3).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).set(Cell.OPEN, 0, 0, 2, 0, 0, 2)
+				.solid(0, 1, 3, 0, 1, 3);
+		assertFalse(search(fromSlab, Pace.SPRINT, 0.6, new Point(0, 2, 1), new Point(0, 2, 3)).reached(),
+				"jumped half a block too high");
+		var fromFull = new Grid(0, 3).solid(0, 1, 1, 0, 1, 1).set(Cell.OPEN, 0, 0, 2, 0, 0, 2).solid(0, 1, 3, 0, 1, 3);
+		assertTrue(search(fromFull, Pace.SPRINT, 0.6, new Point(0, 2, 1), new Point(0, 2, 3)).reached());
+	}
+
+	@Test
+	void aNegativeOrNonFiniteStepHeightIsRejected() {
+		var grid = new Grid(2, 2);
+		for (double step : new double[]{-0.1, Double.NaN, Double.POSITIVE_INFINITY}) {
+			assertThrows(IllegalArgumentException.class,
+					() -> search(grid, step, new Point(0, 1, 0), new Point(2, 1, 2)));
+		}
 	}
 }

@@ -3,6 +3,7 @@ package fr.nekotine.core.navigation;
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
+import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -62,10 +63,11 @@ import org.bukkit.inventory.EquipmentSlot;
  * step or a rise). On a line (see Lines below), it holds sprint, and also jump
  * when the body stands on the ground at the line's level, within
  * {@value #LINE_TOLERANCE} block of it, at least {@value #SPRINT_JUMP_REACH}
- * blocks along it from the next rise or the line's end, with the block above
- * head height (feet + 2) passable over every column swept until there. Off a
- * line, it holds sprint, and also jump (a sprint-jump, which the body's physics
- * boost) when the body stands on the ground on a straight flat stretch, within
+ * blocks along it from the next rise it jumps or the line's end (a rise it
+ * walks up does not stop it), with the block above head height (the column's
+ * level + 2) passable over every column swept until there. Off a line, it holds
+ * sprint, and also jump (a sprint-jump, which the body's physics boost) when
+ * the body stands on the ground on a straight flat stretch, within
  * {@value #LINE_TOLERANCE} block of its line, at least
  * {@value #SPRINT_JUMP_REACH} blocks horizontally from the stretch's last
  * point, and the block above head height (feet + 2) is passable in every column
@@ -79,13 +81,13 @@ import org.bukkit.inventory.EquipmentSlot;
  * speed before the stretch ends.</li>
  * </ul>
  * A {@link PathFinder} search started by {@link #walkTo} is for the pace at
- * that time ({@link PathFinder#find(Location, Location, PathRule, Pace)}), or
- * for {@link Pace#WALK} when {@link Body#canSprint()} is false then, so it
- * offers no gap that needs sprint to a body that cannot sprint for it. A pace
- * changed while walking to a goal starts a new search at the next tick; the old
- * path is followed until the new one lands, as for a moved goal. No search
- * starts while the body is in the air over a gap: it starts on its first tick
- * on the ground.
+ * that time, with the body's step height
+ * ({@link PathFinder#find(Location, Location, PathRule, Pace, double)}), or for
+ * {@link Pace#WALK} when {@link Body#canSprint()} is false then, so it offers
+ * no gap that needs sprint to a body that cannot sprint for it. A pace changed
+ * while walking to a goal starts a new search at the next tick; the old path is
+ * followed until the new one lands, as for a moved goal. No search starts while
+ * the body is in the air over a gap: it starts on its first tick on the ground.
  *
  * <h2>Paths</h2>
  *
@@ -94,21 +96,27 @@ import org.bukkit.inventory.EquipmentSlot;
  * is read once and never changed: its points are copied as feet block
  * positions, {@link PathResult#getNextPointIndex()} is ignored and the walker
  * keeps its own cursor, starting at the first point after the one nearest the
- * body. The walker infers each move without hints: a point one block up is a
- * step, jumped when the body is on the ground within {@value #STEP_REACH}
- * blocks of it; a lower point is a drop, walked off with no special input, and
- * reached only once the body landed; a body in the air one block above a flat
- * point (as a sprint-jump passes it) reaches that point; a point more than one
- * block from the one before along one axis (the other coordinate equal) is a
- * gap jump from that take-off point, which needs sprint when the gap between
- * them is more than 1 block: the body heads for the landing with forward held
- * (and sprint, at {@link Pace#SPRINT}, or at {@link Pace#FASTEST} when it can
- * sprint, on the run-up as in the air), presses jump once it stands on the
- * ground at the take-off level at least {@value #GAP_TAKEOFF} block past the
- * take-off block's centre along the gap's axis, and reaches the landing only
- * once landed in it; a closed wooden door in the next point's feet or head
- * block is right-clicked, at most once every {@value #DOOR_RETRY_TICKS} ticks.
- * A {@link HintedPathResult}'s hints name the same moves, so the walker needs
+ * body. The walker infers each move without hints, reading blocks as
+ * {@link BlockModel} does: a point on the body's level or above it is a step
+ * when the rise from the body's feet to the point's floor (its low top) or that
+ * floor's own height difference (high top minus low top) is more than the
+ * body's {@link Body#getStepHeight()}, jumped when the body is on the ground
+ * within {@value #STEP_REACH} blocks of it; a lower rise is walked up with no
+ * jump. The body's level is the block its feet are in, or, on the ground on a
+ * partial floor (a slab, a closed trapdoor, a dirt path), the block above that
+ * floor. A lower point is a drop, walked off with no special input, and reached
+ * only once the body landed; a body in the air one block above a flat point (as
+ * a sprint-jump passes it) reaches that point; a point more than one block from
+ * the one before along one axis (the other coordinate equal) is a gap jump from
+ * that take-off point, which needs sprint when the gap between them is more
+ * than 1 block: the body heads for the landing with forward held (and sprint,
+ * at {@link Pace#SPRINT}, or at {@link Pace#FASTEST} when it can sprint, on the
+ * run-up as in the air), presses jump once it stands on the ground at the
+ * take-off level at least {@value #GAP_TAKEOFF} block past the take-off block's
+ * centre along the gap's axis, and reaches the landing only once landed in it;
+ * a closed wooden door in the next point's feet or head block is right-clicked,
+ * at most once every {@value #DOOR_RETRY_TICKS} ticks. A
+ * {@link HintedPathResult}'s hints name the same moves, so the walker needs
  * none. Points are aimed at their block centre.
  *
  * <h2>Lines</h2>
@@ -138,13 +146,16 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@link #follow}, {@link PathRule#ANY}. Lines to later points are looked for
  * each tick on the ground, from the furthest point down, at most
  * {@value #MAX_LINE_CHECKS} lines checked per tick (the next tick goes on from
- * there); a longer line found while on one replaces it. On a line, the body
- * jumps a rise when it stands on the ground within {@value #RISE_REACH} block
- * of it along the line ({@value #SPRINT_RISE_REACH} when sprinting), from where
- * its widened box first overlaps the higher column. A body more than
- * {@value #LINE_MARGIN} block from its line (pushed, or off a missed step), or
- * on the ground off its levels, leaves it: its cursor goes back to the point
- * after the one nearest it, and it looks for a line again.
+ * there); a longer line found while on one replaces it. Floors may be partial:
+ * the floors of one level spread at most the body's step height, and a rise is
+ * walked when it lifts the body by at most its step height, jumped up to
+ * {@link BlockModel#JUMP_RISE}, and refused above it. On a line, the body jumps
+ * a rise it does not walk when it stands on the ground within
+ * {@value #RISE_REACH} block of it along the line ({@value #SPRINT_RISE_REACH}
+ * when sprinting), from where its widened box first overlaps the higher column.
+ * A body more than {@value #LINE_MARGIN} block from its line (pushed, or off a
+ * missed step), or on the ground off its levels, leaves it: its cursor goes
+ * back to the point after the one nearest it, and it looks for a line again.
  *
  * <h2>Status</h2>
  *
@@ -257,6 +268,9 @@ public final class PathWalker {
 	/** Tolerance on the body's height when telling its block level. */
 	private static final double LEVEL_EPSILON = 1e-3;
 
+	/** Half the body's width, a hair less so a box flush with a block skips it. */
+	private static final double BODY_HALF_WIDTH = 0.3 - 1e-6;
+
 	/** Reads closed wooden doors in the world; a seam for tests. */
 	@FunctionalInterface
 	interface Doors {
@@ -290,10 +304,11 @@ public final class PathWalker {
 		boolean door(World world, int x, int y, int z);
 
 		/**
-		 * @return what the block at that position is to the body, as A* reads it,
-		 *         before any rule override; {@link Kind#BLOCKED} where it is not known
+		 * @return what the block at that position is to the body, as A* reads it
+		 *         ({@link BlockModel#read}), before any rule override;
+		 *         {@link Kind#BLOCKED} where it is not known
 		 */
-		Kind kind(World world, int x, int y, int z);
+		Reading read(World world, int x, int y, int z);
 
 		/** @return the world's blocks, as a rule reads them */
 		BlockView view(World world);
@@ -313,8 +328,8 @@ public final class PathWalker {
 		}
 
 		@Override
-		public Kind kind(World world, int x, int y, int z) {
-			return BlockModel.kind(data(world, x, y, z));
+		public Reading read(World world, int x, int y, int z) {
+			return BlockModel.read(data(world, x, y, z), world);
 		}
 
 		@Override
@@ -609,7 +624,7 @@ public final class PathWalker {
 			return finish(WalkStatus.STUCK);
 		}
 		boolean onGround = body.isOnGround();
-		int level = level(location.getY());
+		int level = level(location, onGround);
 		int last = track.size() - 1;
 		int start = cursor;
 		while (cursor < last) {
@@ -794,7 +809,8 @@ public final class PathWalker {
 		searching = true;
 		CompletableFuture<PathResult> future;
 		try {
-			future = finder.find(body.getLocation(), target.clone(), rule, body.canSprint() ? pace : Pace.WALK);
+			future = finder.find(body.getLocation(), target.clone(), rule, body.canSprint() ? pace : Pace.WALK,
+					body.getStepHeight());
 		} catch (RuntimeException e) {
 			searching = false;
 			throw e;
@@ -836,8 +852,49 @@ public final class PathWalker {
 		return Math.sqrt(dx * dx + dy * dy + dz * dz);
 	}
 
-	private static int level(double y) {
-		return (int) Math.floor(y + LEVEL_EPSILON);
+	/**
+	 * @return the body's feet level: the block its feet are in, or, on the ground
+	 *         on a partial floor (feet above the block's bottom, a
+	 *         {@link Kind#FLOOR} there in a column its box overlaps whose low or
+	 *         high top is at the feet: not an end rod beside a carpet), the block
+	 *         above it
+	 */
+	private int level(Location location, boolean onGround) {
+		double y = location.getY();
+		int level = (int) Math.floor(y + LEVEL_EPSILON);
+		if (!onGround || y - level <= LEVEL_EPSILON) {
+			return level;
+		}
+		var world = track.world();
+		double x = location.getX();
+		double z = location.getZ();
+		int minX = (int) Math.floor(x - BODY_HALF_WIDTH);
+		int maxX = (int) Math.floor(x + BODY_HALF_WIDTH);
+		int minZ = (int) Math.floor(z - BODY_HALF_WIDTH);
+		int maxZ = (int) Math.floor(z + BODY_HALF_WIDTH);
+		for (int cx = minX; cx <= maxX; cx++) {
+			for (int cz = minZ; cz <= maxZ; cz++) {
+				var floor = clearance.read(world, cx, level, cz);
+				if (floor.kind() == Kind.FLOOR && (Math.abs(floor.low() - (y - level)) <= LEVEL_EPSILON
+						|| Math.abs(floor.high() - (y - level)) <= LEVEL_EPSILON)) {
+					return level + 1;
+				}
+			}
+		}
+		return level;
+	}
+
+	/**
+	 * Whether the body jumps to reach point {@code i}: the rise from its feet to
+	 * the point's floor (its low top), or that floor's own height difference, is
+	 * more than its step height.
+	 */
+	private boolean stepNeedsJump(int i, Location location) {
+		var floor = clearance.read(track.world(), track.xs()[i], track.ys()[i] - 1, track.zs()[i]);
+		double low = floor.kind() == Kind.FLOOR ? floor.low() : 1;
+		double high = floor.kind() == Kind.FLOOR ? floor.high() : 1;
+		double step = body.getStepHeight() + LEVEL_EPSILON;
+		return track.ys()[i] - 1 + low - location.getY() > step || high - low > step;
 	}
 
 	private double distanceTo(int i, Location location) {
@@ -889,11 +946,12 @@ public final class PathWalker {
 			movement = movement(location, level, onGround);
 			double along = line.along(location.getX(), location.getZ());
 			double reach = movement != Movement.WALK && body.canSprint() ? SPRINT_RISE_REACH : RISE_REACH;
-			boolean rise = onGround && level < line.levelAt(along + reach);
+			boolean rise = onGround && line.jumpsBefore(level, along + reach);
 			jump = rise || movement == Movement.SPRINT_JUMP;
 		} else {
 			movement = movement(location, level, onGround);
-			boolean step = track.ys()[cursor] > level && onGround && horizontal <= STEP_REACH;
+			boolean step = onGround && horizontal <= STEP_REACH && track.ys()[cursor] >= level
+					&& stepNeedsJump(cursor, location);
 			jump = step || movement == Movement.SPRINT_JUMP;
 		}
 		writeMovement(yaw, true, jump, movement != Movement.WALK);
@@ -1009,7 +1067,7 @@ public final class PathWalker {
 		double x = location.getX();
 		double z = location.getZ();
 		double along = line.along(x, z);
-		if (level != line.levelAt(along) || line.offset(x, z) > LINE_TOLERANCE) {
+		if (!line.onLevel(level, along) || line.offset(x, z) > LINE_TOLERANCE) {
 			return false;
 		}
 		double stop = line.stretchEnd(level);
@@ -1017,8 +1075,9 @@ public final class PathWalker {
 			return false;
 		}
 		var world = track.world();
-		int head = level + 2;
 		for (int i = 0; i < line.columns(); i++) {
+			// Above head height over each column, at its own level past a walked rise.
+			int head = Math.max(level, line.columnLevel(i)) + 2;
 			if (line.exit(i) > along && line.enter(i) < stop
 					&& !clearance.passable(world, line.columnX(i), head, line.columnZ(i))) {
 				return false;
@@ -1101,7 +1160,8 @@ public final class PathWalker {
 			return null;
 		}
 		blocks.end = end;
-		return PathLine.check(blocks, location.getX(), location.getZ(), level, end, xs[end], track.ys()[end], zs[end]);
+		return PathLine.check(blocks, location.getX(), location.getZ(), level, end, xs[end], track.ys()[end], zs[end],
+				body.getStepHeight());
 	}
 
 	/**
@@ -1152,7 +1212,7 @@ public final class PathWalker {
 		}
 
 		@Override
-		public Kind kind(int x, int y, int z) {
+		public Reading read(int x, int y, int z) {
 			if (lineRule != PathRule.ANY && view.getBlockData(x, y, z) != null) {
 				var passage = lineRule.passage(view, x, y, z);
 				if (passage == null) {
@@ -1161,16 +1221,16 @@ public final class PathWalker {
 				}
 				switch (passage) {
 					case OPEN :
-						return Kind.OPEN;
+						return Reading.OPEN;
 					case FLOOR :
-						return Kind.FLOOR;
+						return Reading.FULL_FLOOR;
 					case BLOCKED :
-						return Kind.BLOCKED;
+						return Reading.BLOCKED;
 					case DEFAULT :
 						break;
 				}
 			}
-			return clearance.kind(world, x, y, z);
+			return clearance.read(world, x, y, z);
 		}
 
 		@Override

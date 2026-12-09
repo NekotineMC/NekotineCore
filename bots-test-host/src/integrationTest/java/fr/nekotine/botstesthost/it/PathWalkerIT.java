@@ -36,7 +36,9 @@ import java.util.function.Consumer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.block.data.Bisected;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
@@ -57,7 +59,9 @@ import org.junit.jupiter.api.Test;
  * down, and the widest gaps from a standing start and right after a turn. Story
  * 7.5: it crosses a room in a straight line at any angle, sprint-jumping along
  * it at the fastest pace, jumps a rise across the line, walks round a forbidden
- * box, and gets back to its path after a push.
+ * box, and gets back to its path after a push. Story 7.8: it walks round end
+ * rods, chains and a pane post, on and across trapdoor and slab floors, and up
+ * a full-block step with no jump within its step height.
  */
 class PathWalkerIT {
 
@@ -1179,5 +1183,154 @@ class PathWalkerIT {
 		} finally {
 			clear(structure);
 		}
+	}
+
+	// Story 7.8: blocks read by their collision shape, and the body's step height.
+
+	/** A walk along the corridor: what the walker reported and the server saw. */
+	private record CorridorRun(List<WalkStatus> phases, List<Point> feet, List<Location> locations, int jumps,
+			Location end) {
+
+		double lowestFeet() {
+			return locations.stream().mapToDouble(Location::getY).min().orElse(Double.NaN);
+		}
+	}
+
+	/** Sets a block relative to the centre column, cleared with the structure. */
+	private static void place(Structure structure, int dx, int y, int dz, BlockData data) {
+		var block = structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz);
+		block.setBlockData(data, false);
+		structure.placed.add(block);
+	}
+
+	/**
+	 * Builds the platform, a 3-wide corridor along z between 3-high walls at dx -2
+	 * and 2, and {@code build}; spawns the bot at dz -8 with {@code stepHeight} and
+	 * walks it at walking pace to each goal in turn (dz, feet y pairs). Asserts no
+	 * {@code PlayerFailMoveEvent} and that every walk arrives.
+	 */
+	private static List<CorridorRun> corridorWalk(Consumer<Structure> build, double stepHeight, int... goals)
+			throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var runs = new ArrayList<CorridorRun>();
+		Bot bot = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(-2, FEET_Y, -9, -2, FEET_Y + 2, 9);
+				structure.fill(2, FEET_Y, -9, 2, FEET_Y + 2, 9);
+				build.accept(structure);
+				return null;
+			});
+			bot = spawn(roster, structure, 0, -8);
+			var b = bot;
+			PaperServer.onMain(() -> {
+				b.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(stepHeight);
+				return null;
+			});
+			for (int i = 0; i < goals.length; i += 2) {
+				var events = new MoveEvents(NAME);
+				Walk walk = null;
+				try {
+					register(events);
+					var goal = at(structure, 0, goals[i + 1], goals[i]);
+					var finder = PaperServer.onMain(PathWalkerIT::finder);
+					walk = start(bot, w -> w.walkTo(goal, finder, PathRule.ANY));
+					awaitDone(walk);
+					var w = walk;
+					var run = PaperServer.onMain(() -> new CorridorRun(w.phases(), List.copyOf(w.feet),
+							List.copyOf(w.locations), events.jumps.size(), b.player().getLocation()));
+					assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired: " + run.feet());
+					assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+							"not arrived at dz " + goals[i] + ": " + run.feet());
+					assertTrue(horizontalDistance(run.end(), goal) <= 0.5, "arrived away from the goal: " + run.end());
+					runs.add(run);
+				} finally {
+					var w = walk;
+					PaperServer.onMain(() -> {
+						HandlerList.unregisterAll(events);
+						if (w != null) {
+							HandlerList.unregisterAll(w);
+						}
+						return null;
+					});
+				}
+			}
+			return runs;
+		} finally {
+			if (bot != null) {
+				var b = bot;
+				PaperServer.onMain(() -> {
+					var attribute = b.player().getAttribute(Attribute.STEP_HEIGHT);
+					attribute.setBaseValue(attribute.getDefaultValue());
+					return null;
+				});
+			}
+			cleanUp(roster);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void thinBlocksInACorridorAreWalkedRound() throws Exception {
+		// Two-high end rods at dz -3, a two-high chain at dz 0, a pane post at dz 3,
+		// all in the corridor's middle column.
+		var runs = corridorWalk(s -> {
+			for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+				place(s, 0, y, -3, Material.END_ROD.createBlockData());
+				place(s, 0, y, 0, Material.IRON_CHAIN.createBlockData());
+			}
+			place(s, 0, FEET_Y, 3, Material.GLASS_PANE.createBlockData());
+		}, AStarPathFinder.VANILLA_STEP_HEIGHT, 7, FEET_Y);
+		var structure = structure();
+		try {
+			for (int dz : new int[]{-3, 0, 3}) {
+				var thin = new Point(structure.cx, FEET_Y, structure.cz + dz);
+				assertFalse(runs.getFirst().feet().contains(thin),
+						"walked into " + thin + ": " + runs.getFirst().feet());
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aTrapdoorFloorIsWalkedOnAndAcross() throws Exception {
+		// Closed bottom trapdoors instead of the floor, over the void, from dz -1 to 1.
+		var runs = corridorWalk(s -> {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					place(s, dx, FLOOR_Y, dz, Material.OAK_TRAPDOOR.createBlockData());
+				}
+			}
+		}, AStarPathFinder.VANILLA_STEP_HEIGHT, 0, FEET_Y, 7, FEET_Y);
+		assertEquals(FLOOR_Y + 0.1875, runs.getFirst().end().getY(), 1e-3, "not on the trapdoors");
+		assertTrue(runs.get(1).lowestFeet() >= FLOOR_Y + 0.18, "fell through: " + runs.get(1).lowestFeet());
+	}
+
+	@Test
+	void aSlabFloorIsWalkedUpWithNoJump() throws Exception {
+		// Bottom slabs on the floor from dz -1 to 1.
+		var runs = corridorWalk(s -> {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					place(s, dx, FEET_Y, dz, Material.STONE_SLAB.createBlockData());
+				}
+			}
+		}, AStarPathFinder.VANILLA_STEP_HEIGHT, 0, FEET_Y + 1, 7, FEET_Y);
+		assertEquals(FEET_Y + 0.5, runs.getFirst().end().getY(), 1e-3, "not on the slabs");
+		assertEquals(0, runs.getFirst().jumps(), "jumped onto a slab");
+		assertEquals(0, runs.get(1).jumps(), "jumped across the slabs");
+	}
+
+	@Test
+	void aFullBlockStepIsWalkedUpWithinTheStepHeightAndJumpedAbove() throws Exception {
+		// The corridor's floor one block up from dz 0 on.
+		Consumer<Structure> step = s -> s.fill(-1, FEET_Y, 0, 1, FEET_Y, 9);
+		var tall = corridorWalk(step, 1.1, 6, FEET_Y + 1).getFirst();
+		assertEquals(0, tall.jumps(), "jumped a step within the step height");
+		var vanilla = corridorWalk(step, AStarPathFinder.VANILLA_STEP_HEIGHT, 6, FEET_Y + 1).getFirst();
+		assertTrue(vanilla.jumps() >= 1, "walked up a full block at the vanilla step height");
 	}
 }
