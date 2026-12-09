@@ -29,26 +29,34 @@ import org.bukkit.plugin.Plugin;
  * cancels the pending tasks and the future may never complete.
  *
  * <p>
- * Walking model: a solid floor below, feet and head in non-solid blocks, a
- * carpet or a wooden door; 8-way walks, 1-block steps up and drops of up to 3
+ * Walking model: blocks are read by their collision shape ({@link BlockModel},
+ * each distinct block state once per search): a floor below, whose tops under
+ * the body may be partial (slabs, stairs, closed trapdoors, snow layers), feet
+ * and head in blocks with no collision, a carpet, a wooden door, or an edge
+ * cell (an open trapdoor, a ladder, an iron door) crossed only through its free
+ * faces; thin blocks (end rods, chains, lanterns, pane posts) are floors the
+ * body cannot be in. 8-way walks, steps one level up and drops of up to 3
  * blocks, straight or diagonal (a diagonal only when both sides are clear at
- * every level the body passes through, and never into or out of a door), and
- * axis-aligned jumps over gaps of 1 to 3 blocks with no floor and a clear arc
- * (up to 2 onto a block one level up, up to 3 onto one up to 3 levels lower;
- * hinted {@link fr.nekotine.core.navigation.PathMove#GAP_JUMP}). So diagonal
- * steps and drops only take outside corners (a lone block, a ledge's corner);
- * onto a wide step or off a straight ledge the path zigzags. A diagonal step
- * also needs the block above the start head free of any door, where a straight
- * step only needs it passable. Other partial blocks (slabs, stairs, snow
- * layers) count as full blocks. No swimming, ladders, diagonal gap jumps or
- * jumps off ladders or under a head-hitter; liquids, fences, walls and hazards
- * block. A start or goal inside a non-passable block (a slab, a dirt path)
- * counts from the block above; one in the air, from the first floor up to 3
- * blocks below. The rule's {@link PathRule#passage} overrides are honoured
- * inside the snapshot (outside it, blocks stay impassable and the rule is not
- * asked). Results are {@link HintedPathResult}s and {@link SearchStats} (the
- * nodes the search expanded and the cost of the returned path). Each search is
- * for a {@link Pace} ({@link Pace#WALK} for
+ * every level the body passes through, and never into or out of a door or an
+ * edge cell); a rise within the body's step height (the search's, see
+ * {@link #find(Location, Location, PathRule, Pace, double)}, otherwise
+ * {@link #VANILLA_STEP_HEIGHT}) is walked and costs a walk, a higher one up to
+ * {@link BlockModel#JUMP_RISE} is jumped, and axis-aligned jumps over gaps of 1
+ * to 3 blocks with no floor and a clear arc (up to 2 onto a block one level up,
+ * up to 3 onto one up to 3 levels lower; hinted
+ * {@link fr.nekotine.core.navigation.PathMove#GAP_JUMP}). So diagonal steps and
+ * drops only take outside corners (a lone block, a ledge's corner); onto a wide
+ * step or off a straight ledge the path zigzags. A diagonal step also needs the
+ * block above the start head free of any door, where a straight step only needs
+ * it passable. No swimming, no ladder climbing, no diagonal gap jumps, no jumps
+ * off ladders or under a head-hitter; liquids, fences, walls and hazards block.
+ * A start or goal inside a non-passable block (a slab, a dirt path) counts from
+ * the block above; one in the air, from the first floor up to 3 blocks below.
+ * The rule's {@link PathRule#passage} overrides are honoured inside the
+ * snapshot (outside it, blocks stay impassable and the rule is not asked).
+ * Results are {@link HintedPathResult}s and {@link SearchStats} (the nodes the
+ * search expanded and the cost of the returned path). Each search is for a
+ * {@link Pace} ({@link Pace#WALK} for
  * {@link #find(Location, Location, PathRule)}): at {@link Pace#WALK} it only
  * jumps 1-block gaps, which need no sprint, and at the other paces every gap;
  * move costs are travel times at that pace (walking one block costs 1), so the
@@ -60,6 +68,12 @@ public final class AStarPathFinder implements PathFinder {
 
 	/** Default margin around the from/to box, in blocks. */
 	public static final int DEFAULT_MARGIN = 16;
+
+	/**
+	 * A vanilla player's step height, in blocks: what a search with no step height
+	 * walks up.
+	 */
+	public static final double VANILLA_STEP_HEIGHT = 0.6;
 
 	/** Default node budget per search. */
 	public static final int DEFAULT_NODE_BUDGET = 100_000;
@@ -119,11 +133,25 @@ public final class AStarPathFinder implements PathFinder {
 	 */
 	@Override
 	public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace) {
+		return find(from, to, rule, pace, VANILLA_STEP_HEIGHT);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @throws IllegalStateException
+	 *             also if the owning plugin is disabled
+	 */
+	@Override
+	public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace, double stepHeight) {
 		if (!Bukkit.isPrimaryThread()) {
 			throw new IllegalStateException("PathFinder.find must be called on the main thread");
 		}
 		if (from == null || to == null || rule == null || pace == null) {
 			throw new IllegalArgumentException("from, to, rule and pace must not be null");
+		}
+		if (!(stepHeight >= 0) || Double.isInfinite(stepHeight)) {
+			throw new IllegalArgumentException("step height must be finite and >= 0, got " + stepHeight);
 		}
 		var world = from.getWorld();
 		var toWorld = to.getWorld();
@@ -153,7 +181,7 @@ public final class AStarPathFinder implements PathFinder {
 			Throwable error = null;
 			try {
 				result = new AStarPath(world,
-						AStarSearch.search(view, view, rule, pace, fx, fy, fz, tx, ty, tz, nodeBudget));
+						AStarSearch.search(view, view, rule, pace, stepHeight, fx, fy, fz, tx, ty, tz, nodeBudget));
 			} catch (Throwable t) {
 				error = t;
 				plugin.getLogger().log(Level.WARNING, "path search from " + fx + " " + fy + " " + fz + " to " + tx + " "

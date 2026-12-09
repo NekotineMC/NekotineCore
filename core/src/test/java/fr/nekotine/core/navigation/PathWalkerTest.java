@@ -8,10 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
+import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.bukkit.Location;
@@ -129,6 +132,7 @@ class PathWalkerTest {
 		double z;
 		boolean onGround = true;
 		boolean canSprint = true;
+		double stepHeight = 0.6;
 
 		FakeBody(World world) {
 			this.world = world;
@@ -201,6 +205,11 @@ class PathWalkerTest {
 		}
 
 		@Override
+		public double getStepHeight() {
+			return stepHeight;
+		}
+
+		@Override
 		public BodyControls controls(ControlPriority priority) {
 			return arbiter.writer(priority);
 		}
@@ -240,6 +249,7 @@ class PathWalkerTest {
 		final List<CompletableFuture<PathResult>> searches = new ArrayList<>();
 		final List<Location> goals = new ArrayList<>();
 		final List<Pace> paces = new ArrayList<>();
+		final List<Double> stepHeights = new ArrayList<>();
 
 		@Override
 		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
@@ -253,6 +263,13 @@ class PathWalkerTest {
 		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace) {
 			paces.add(pace);
 			return find(from, to, rule);
+		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace,
+				double stepHeight) {
+			stepHeights.add(stepHeight);
+			return find(from, to, rule, pace);
 		}
 	}
 
@@ -278,6 +295,9 @@ class PathWalkerTest {
 	 * Blocks of the fake world that are neither floors nor passable, by "x y z".
 	 */
 	private final Set<String> blocked = new HashSet<>();
+
+	/** Partial floors of the fake world among {@link #solid}, by "x y z". */
+	private final Map<String, Reading> floors = new HashMap<>();
 
 	/** World reads of the line checks: kind and view reads. */
 	private int lineReads;
@@ -308,16 +328,16 @@ class PathWalkerTest {
 		}
 
 		@Override
-		public Kind kind(World w, int x, int y, int z) {
+		public Reading read(World w, int x, int y, int z) {
 			lineReads++;
 			var key = x + " " + y + " " + z;
 			if (solid.contains(key)) {
-				return Kind.FLOOR;
+				return floors.getOrDefault(key, Reading.FULL_FLOOR);
 			}
 			if (anyDoors.contains(key)) {
-				return Kind.DOOR;
+				return new Reading(Kind.DOOR, 1, 1, 0);
 			}
-			return blocked.contains(key) ? Kind.BLOCKED : Kind.OPEN;
+			return blocked.contains(key) ? Reading.BLOCKED : Reading.OPEN;
 		}
 
 		@Override
@@ -1818,5 +1838,160 @@ class PathWalkerTest {
 		}
 		assertEquals(runs.getFirst(), runs.get(1));
 		assertEquals(runs.getFirst(), runs.get(2));
+	}
+
+	// Story 7.8: partial floors and the body's step height.
+
+	private static final Reading SLAB = new Reading(Kind.FLOOR, 0.5, 0.5, 0);
+
+	private static final Reading TRAPDOOR = new Reading(Kind.FLOOR, 0.1875, 0.1875, 0);
+
+	/** Makes the fake world's block at "x y z" a partial floor. */
+	private void partial(String key, Reading reading) {
+		solid.add(key);
+		floors.put(key, reading);
+	}
+
+	@Test
+	void aStepWithinTheStepHeightIsWalkedWithNoJump() {
+		body.stepHeight = 1.1;
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 1, 3));
+		walker.tick();
+		body.applied();
+		// In the second point's block, 1 block from the step: no jump.
+		body.at(0.5, 0, 1.5);
+		walker.tick();
+		assertEquals(walking(0f, false), movement(body.applied()), "jumped a step within the step height");
+	}
+
+	@Test
+	void aSlabIsWalkedUpAndTheBodyOnItIsAtTheLevelAboveIt() {
+		solid.add("0 -1 0");
+		solid.add("0 -1 1");
+		partial("0 0 2", SLAB);
+		partial("0 0 3", SLAB);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 1, 3));
+		walker.tick();
+		body.applied();
+		// 1 block from the slab: a 0.5 rise, walked.
+		body.at(0.5, 0, 1.5);
+		walker.tick();
+		assertEquals(walking(0f, false), movement(body.applied()), "jumped onto a slab");
+		// On the slab: at its point, heading for the last one.
+		body.at(0.5, 0.5, 2.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()));
+		body.at(0.5, 0.5, 3.4);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "not arrived on a slab");
+	}
+
+	@Test
+	void aTrapdoorFloorIsArrivedOnAndTheRiseOffItJumpedAboveTheStepHeight() {
+		solid.add("0 -1 0");
+		partial("0 -1 1", TRAPDOOR);
+		partial("0 -1 2", TRAPDOOR);
+		solid.add("0 -1 3");
+		var onTrapdoors = walker();
+		onTrapdoors.follow(path(0, 0, 0, 0, 0, 1));
+		body.at(0.5, -0.8125, 1.4);
+		assertEquals(WalkStatus.ARRIVED, onTrapdoors.tick(), "not arrived on a trapdoor");
+
+		for (double step : new double[]{0.6, 1.1}) {
+			body.stepHeight = step;
+			body.at(0.5, 0, 0.5);
+			var walker = walker();
+			walker.follow(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3));
+			walker.tick();
+			body.applied();
+			// On the second trapdoor, 1 block from the full block: a 0.8125 rise.
+			body.at(0.5, -0.8125, 2.5);
+			assertEquals(WalkStatus.WALKING, walker.tick());
+			assertEquals(walking(0f, step < 0.8), movement(body.applied()), "at step height " + step);
+		}
+	}
+
+	@Test
+	void aWalkedRiseOnALineIsNotJumpedAndDoesNotEndTheSprintJumpStretch() {
+		body.stepHeight = 1.1;
+		var fastest = fastest(riseRoom());
+		fastest.tick();
+		assertEquals(walking(yawTo(12, 5), true, true), movement(body.applied()), "no line over a walked rise");
+		// A block along: the rise 4.4 blocks ahead does not stop the sprint-jumps.
+		alongRoomLine(1, 0);
+		fastest.tick();
+		assertEquals(walking(yawTo(12, 5), true, true), movement(body.applied()), "a walked rise ended the stretch");
+
+		// At walking pace, the rise is walked up with no jump.
+		body.at(0.5, 0, 0.5);
+		var walker = walker();
+		walker.follow(riseRoom());
+		walker.tick();
+		body.applied();
+		double edge = 5 * 13 / 12.0;
+		alongRoomLine(edge - PathWalker.RISE_REACH + 0.05, 0);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false), movement(body.applied()), "jumped a walked rise");
+		alongRoomLine(edge + 1, 1);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(yawTo(12, 5), false), movement(body.applied()));
+	}
+
+	@Test
+	void theWalkerSearchesWithTheBodysStepHeight() {
+		body.stepHeight = 1.1;
+		var finder = new ManualFinder();
+		walker().walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(List.of(1.1), finder.stepHeights);
+	}
+
+	@Test
+	void noSprintJumpUnderACeilingPastAWalkedRise() {
+		body.stepHeight = 1.1;
+		var path = riseRoom();
+		// Feet level 1 past the rise: a ceiling at 1 + 2 over (7, 3), on the line.
+		solid.add("7 3 3");
+		var walker = fastest(path);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()),
+				"sprint-jumped toward a ceiling past the rise");
+		alongRoomLine(1, 0);
+		walker.tick();
+		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()));
+	}
+
+	@Test
+	void aBodyOnACarpetBesideAnEndRodIsAtTheCarpetsLevel() {
+		solid.add("0 -1 0");
+		solid.add("0 -1 1");
+		// An end rod in the next column, which the body's box overlaps.
+		solid.add("1 0 1");
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 0, 0, 1));
+		body.at(0.75, 0.0625, 1.4);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the end rod lifted the body's level");
+	}
+
+	@Test
+	void noLineOverFloorsSpreadMoreThanTheStepHeight() {
+		room();
+		// A closed bottom trapdoor among full blocks: floors spread 0.8125.
+		partial("6 -1 3", TRAPDOOR);
+		assertNoLineAcrossColumnSixThree(walker(), roomPath());
+	}
+
+	@Test
+	void noLineOverARiseAboveTheJumpRise() {
+		body.stepHeight = 1.1;
+		var path = riseRoom();
+		// Bottom slabs before the rise: from their top to the rise's, 1.5 blocks.
+		for (int z = -1; z <= 6; z++) {
+			partial("5 -1 " + z, SLAB);
+		}
+		var walker = walker();
+		walker.follow(path);
+		float heading = headingAfterTick(walker);
+		assertTrue(Math.abs(heading - yawTo(12, 5)) > 0.1, "a line over a 1.5-block rise: " + heading);
 	}
 }

@@ -9,17 +9,31 @@ enum Cell {
 	/** The body passes through; not a floor (air, grass, a sign...). */
 	OPEN,
 
-	/** A wooden door, open or closed: the body passes through; not a floor. */
+	/**
+	 * A wooden door, open or closed: the body passes through, only through its free
+	 * faces; not a floor.
+	 */
 	DOOR,
 
 	/**
 	 * Neither a floor nor passable: outside the snapshot or in an unloaded chunk,
 	 * liquids, fences, walls, hazards.
 	 */
-	BLOCKED;
+	BLOCKED,
+
+	/**
+	 * The body passes through, only through its free faces (an open trapdoor, a
+	 * ladder, an iron door); not a floor.
+	 */
+	EDGE;
+
+	/** @return whether the body passes this block only through some faces. */
+	boolean faced() {
+		return this == DOOR || this == EDGE;
+	}
 
 	/** @return whether the body's feet or head may be in this block. */
 	boolean passable() {
-		return this == OPEN || this == DOOR;
+		return this == OPEN || this == DOOR || this == EDGE;
 	}
 }

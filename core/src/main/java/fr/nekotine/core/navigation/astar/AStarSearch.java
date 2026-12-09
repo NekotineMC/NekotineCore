@@ -15,39 +15,54 @@ import java.util.Arrays;
  *
  * <p>
  * A body stands at a feet block with a {@link Cell#SOLID} floor below and
- * passable feet and head blocks. From there it may walk to any of the 8
- * neighbouring columns on the same level, step one block up when the block
- * above its head is clear, or walk off an edge and land up to {@link #MAX_DROP}
- * blocks lower. A diagonal move, walk, step or drop, never cuts a corner: both
- * side columns must be {@link Cell#OPEN} (no door) at every level the body
- * passes through (feet and head on a walk, y to y+2 on a step up, the landing
- * feet to y+1 on a drop), and neither end may be a door. So a diagonal step or
- * drop only takes an outside corner (a lone block, the corner of a ledge): onto
- * a wide step or off a straight ledge, the side is the step or the ledge
- * itself, and the path zigzags. A diagonal step also needs the block above the
- * source head {@link Cell#OPEN}, where a straight step only needs it passable.
- * Along an axis, it may also jump a gap ({@link PathMove#GAP_JUMP}): over 1 to
+ * passable feet and head blocks ({@link Cell#OPEN}, {@link Cell#DOOR} or
+ * {@link Cell#EDGE}). A floor has a low and a high top under the body (a slab
+ * 0.5 and 0.5, stairs 0.5 and 1; 1 and 1 for a full block). From there it may
+ * walk to any of the 8 neighbouring columns on the same level, step one level
+ * up when the block above its head is passable, or walk off an edge and land up
+ * to {@link #MAX_DROP} blocks lower. A walk or a step from level y to ny rises
+ * {@code (ny - y) + low(target floor) - high(source floor)}: it is walked when
+ * that rise and the target floor's {@code high - low} are within the search's
+ * step height (walk cost, also for a step one level up), jumped when the rise
+ * is at most {@link BlockModel#JUMP_RISE} and the block above the source head
+ * is passable ({@link #STEP_UP_COST}; on the same level, also above the target
+ * head), and no move otherwise. A straight move crosses no blocked face: the
+ * source's feet and head blocks (and the block above the head on a step up or a
+ * jumped walk) must not block the face it leaves by, nor the target's the face
+ * it enters by, nor the face ahead of it, toward which the body heads in
+ * ({@link CellGrid#faces}, for edge cells and doors: the body may turn in an
+ * edge cell, but never heads into its leaf). A diagonal move, walk, step or
+ * drop, never cuts a corner: both side columns must be {@link Cell#OPEN} (no
+ * door, no edge cell) at every level the body passes through (feet and head on
+ * a walk, y to y+2 on a step up, the landing feet to y+1 on a drop), and
+ * neither end may be a door or an edge cell. So a diagonal step or drop only
+ * takes an outside corner (a lone block, the corner of a ledge): onto a wide
+ * step or off a straight ledge, the side is the step or the ledge itself, and
+ * the path zigzags. A diagonal step also needs the block above the source head
+ * {@link Cell#OPEN}, where a straight step only needs it passable. Along an
+ * axis, it may also jump a gap ({@link PathMove#GAP_JUMP}): over 1 to
  * {@link #MAX_GAP} gap columns onto a standable landing on the same level, over
  * up to {@link #MAX_GAP_UP} onto one a level up, or over up to {@link #MAX_GAP}
  * onto one 1 to {@link #MAX_DROP} levels lower. The take-off is
  * {@link Cell#OPEN} from its feet y to y+2, every gap column from the lower of
  * y-1 and the landing feet up to y+2 (no floor, nothing in the arc), the
  * landing from its feet up to the higher of y and the landing feet, plus 2; no
- * door anywhere. Landing lower, no gap column has a {@link Cell#SOLID} floor at
- * the landing level: walking off the edge drops there, and there is no gap. A
- * search at {@link Pace#WALK} only jumps 1-block gaps (walked, no sprint); at
- * the other paces, every gap. Cells are the grid's, except where the rule's
- * {@link PathRule#passage} overrides a block the view covers
- * ({@link Passage#OPEN} reads as {@link Cell#OPEN}, {@link Passage#FLOOR} as
- * {@link Cell#SOLID}, {@link Passage#BLOCKED} as {@link Cell#BLOCKED}); each
- * block is read once per search. On top of that, the rule's
- * {@link PathRule#allows} only removes positions and its {@link PathRule#cost}
- * adds cost; it is never asked about the start, but is asked about every block
- * the body's feet pass through: a diagonal's two sides at every feet level
- * passed (y and y+1 on a step up, the landing to y on a drop), a drop's edge
- * and the levels it falls through, a gap jump's gap columns at every feet level
- * from the lower of y and the landing feet up to y+1, and the landing column's
- * levels it falls through.
+ * door or edge cell anywhere. Landing on the same level or one up, the
+ * landing's low top is at most the take-off's high top. Landing lower, no gap
+ * column has a {@link Cell#SOLID} floor at the landing level: walking off the
+ * edge drops there, and there is no gap. A search at {@link Pace#WALK} only
+ * jumps 1-block gaps (walked, no sprint); at the other paces, every gap. Cells
+ * are the grid's, except where the rule's {@link PathRule#passage} overrides a
+ * block the view covers ({@link Passage#OPEN} reads as {@link Cell#OPEN} with
+ * no blocked face, {@link Passage#FLOOR} as a full {@link Cell#SOLID} block,
+ * {@link Passage#BLOCKED} as {@link Cell#BLOCKED}); each block is read once per
+ * search. On top of that, the rule's {@link PathRule#allows} only removes
+ * positions and its {@link PathRule#cost} adds cost; it is never asked about
+ * the start, but is asked about every block the body's feet pass through: a
+ * diagonal's two sides at every feet level passed (y and y+1 on a step up, the
+ * landing to y on a drop), a drop's edge and the levels it falls through, a gap
+ * jump's gap columns at every feet level from the lower of y and the landing
+ * feet up to y+1, and the landing column's levels it falls through.
  *
  * <h2>Costs</h2>
  *
@@ -118,6 +133,17 @@ final class AStarSearch {
 
 	private static final int[] DZ = {-1, 0, 1, 0, -1, 1, 1, -1};
 
+	/** The face a straight move along each of the first 4 directions leaves by. */
+	private static final int[] FACES = {BlockModel.NORTH, BlockModel.EAST, BlockModel.SOUTH, BlockModel.WEST};
+
+	private static final int NO_MOVE = 0;
+
+	private static final int WALKED = 1;
+
+	private static final int JUMPED = 2;
+
+	private static final double EPSILON = 1e-6;
+
 	private static final byte CLOSED = 1;
 
 	private static final byte RULE_KNOWN = 2;
@@ -138,7 +164,10 @@ final class AStarSearch {
 		}
 	}
 
-	private final CellGrid grid;
+	private final PassageGrid grid;
+
+	/** How high the body walks up without jumping, in blocks. */
+	private final double step;
 
 	private final BlockView view;
 
@@ -192,10 +221,11 @@ final class AStarSearch {
 
 	private int gz;
 
-	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace) {
+	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight) {
 		this.grid = new PassageGrid(grid, view, rule);
 		this.view = view;
 		this.rule = rule;
+		this.step = stepHeight;
 		if (pace == Pace.WALK) {
 			scale = 1;
 			gapCostPerBlock = 1;
@@ -209,12 +239,21 @@ final class AStarSearch {
 	}
 
 	/**
-	 * {@link #search(CellGrid, BlockView, PathRule, Pace, int, int, int, int, int, int, int)}
-	 * at {@link Pace#WALK}.
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, int, int, int, int, int, int, int)}
+	 * at {@link Pace#WALK} and {@link AStarPathFinder#VANILLA_STEP_HEIGHT}.
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, int sx, int sy, int sz, int gx, int gy, int gz,
 			int budget) {
 		return search(grid, view, rule, Pace.WALK, sx, sy, sz, gx, gy, gz, budget);
+	}
+
+	/**
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, int, int, int, int, int, int, int)}
+	 * at {@link AStarPathFinder#VANILLA_STEP_HEIGHT}.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, int sx, int sy, int sz, int gx,
+			int gy, int gz, int budget) {
+		return search(grid, view, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, sx, sy, sz, gx, gy, gz, budget);
 	}
 
 	/**
@@ -227,6 +266,8 @@ final class AStarSearch {
 	 * @param pace
 	 *            the pace the path is for: which gap jumps it may take, and the
 	 *            speed its costs are travel times at
+	 * @param stepHeight
+	 *            how high the body walks up without jumping, in blocks
 	 * @param budget
 	 *            how many nodes the search may expand; running out counts as
 	 *            unreachable
@@ -236,15 +277,18 @@ final class AStarSearch {
 	 *             if the rule returns a negative or non-finite cost, or a
 	 *             {@code null} passage
 	 */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, int sx, int sy, int sz, int gx,
-			int gy, int gz, int budget) {
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int sx, int sy,
+			int sz, int gx, int gy, int gz, int budget) {
 		if (budget < 1) {
 			throw new IllegalArgumentException("node budget must be at least 1, got " + budget);
 		}
 		if (pace == null) {
 			throw new IllegalArgumentException("pace is null");
 		}
-		var search = new AStarSearch(grid, view, rule, pace);
+		if (!(stepHeight >= 0) || Double.isInfinite(stepHeight)) {
+			throw new IllegalArgumentException("step height must be finite and >= 0, got " + stepHeight);
+		}
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
 		var cells = search.grid;
 		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
 	}
@@ -305,15 +349,31 @@ final class AStarSearch {
 		int x = xs[current];
 		int y = ys[current];
 		int z = zs[current];
+		// The top of the floor the body stands on.
+		double top = grid.high(x, y - 1, z);
 		for (int i = 0; i < 4; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
+			int exit = FACES[i];
+			int entry = FACES[(i + 2) & 3];
 			if (standable(nx, y, nz)) {
-				boolean door = grid.cell(nx, y, nz) == Cell.DOOR;
-				relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, (door ? DOOR_COST : WALK_COST) * scale);
-			} else if (standable(nx, y + 1, nz) && grid.cell(x, y + 2, z).passable()) {
-				relax(current, nx, y + 1, nz, PathMove.STEP_UP, STEP_UP_COST * scale);
-			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()) {
+				int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
+				if (how == WALKED
+						? crosses(x, z, nx, nz, exit, entry, y, y + 1)
+						: how == JUMPED && grid.cell(x, y + 2, z).passable() && grid.cell(nx, y + 2, nz).passable()
+								&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
+					boolean door = grid.cell(nx, y, nz) == Cell.DOOR;
+					double cost = (door ? DOOR_COST : WALK_COST) + (how == JUMPED ? STEP_UP_COST - WALK_COST : 0);
+					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost * scale);
+				}
+			} else if (standable(nx, y + 1, nz)) {
+				int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
+				if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
+						&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
+					relax(current, nx, y + 1, nz, PathMove.STEP_UP, (how == WALKED ? WALK_COST : STEP_UP_COST) * scale);
+				}
+			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
+					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				for (int drop = 1; drop <= MAX_DROP; drop++) {
 					if (!grid.cell(nx, y - drop, nz).passable()) {
 						break;
@@ -329,19 +389,25 @@ final class AStarSearch {
 			}
 			gapJumps(current, x, y, z, DX[i], DZ[i]);
 		}
-		if (grid.cell(x, y, z) == Cell.DOOR) {
+		if (grid.cell(x, y, z) != Cell.OPEN || grid.cell(x, y + 1, z).faced()) {
+			// No diagonal out of a door or an edge cell.
 			return;
 		}
 		for (int i = 4; i < 8; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
 			if (standable(nx, y, nz)) {
-				if (grid.cell(nx, y, nz) == Cell.OPEN && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z)
-						&& allowed(x, y, nz)) {
-					relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST * scale);
+				if (clear(nx, y, nz) && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z) && allowed(x, y, nz)) {
+					int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
+					if (how == WALKED) {
+						relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST * scale);
+					} else if (how == JUMPED && grid.cell(x, y + 2, z) == Cell.OPEN
+							&& grid.cell(nx, y + 2, nz) == Cell.OPEN && sidesOpen(x, z, nx, nz, y + 2, y + 2)) {
+						relax(current, nx, y, nz, PathMove.WALK, (DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
+					}
 				}
 			} else if (standable(nx, y + 1, nz)) {
-				diagonalStepUp(current, x, y, z, nx, nz);
+				diagonalStepUp(current, x, y, z, nx, nz, top);
 			} else {
 				diagonalDrop(current, x, y, z, nx, nz);
 			}
@@ -349,17 +415,60 @@ final class AStarSearch {
 	}
 
 	/**
-	 * A diagonal step one block up: the feet rise from y to y+1 and the head
+	 * How the body takes a rise onto a floor: {@link #WALKED} when the rise and the
+	 * floor's own height difference are within its step height, else
+	 * {@link #JUMPED} up to {@link BlockModel#JUMP_RISE}, else {@link #NO_MOVE}.
+	 *
+	 * @param rise
+	 *            from the top of the floor the body stands on to the lowest top of
+	 *            the target floor, in blocks
+	 * @param inner
+	 *            the target floor's highest top minus its lowest
+	 */
+	private int rise(double rise, double inner) {
+		if (rise <= step + EPSILON && inner <= step + EPSILON) {
+			return WALKED;
+		}
+		return rise <= BlockModel.JUMP_RISE + EPSILON ? JUMPED : NO_MOVE;
+	}
+
+	/** @return the floor's highest top minus its lowest */
+	private double inner(int x, int y, int z) {
+		return grid.high(x, y, z) - grid.low(x, y, z);
+	}
+
+	/**
+	 * @return whether a straight move from column (x, z) to the neighbouring column
+	 *         (nx, nz) crosses free faces at every level from {@code from} to
+	 *         {@code to}: the source's {@code exit} face, and the target's
+	 *         {@code entry} face and the face ahead of the body ({@code exit}): a
+	 *         body heading into an edge cell may turn there, but its momentum never
+	 *         carries it into a leaf (which a tall step height would climb)
+	 */
+	private boolean crosses(int x, int z, int nx, int nz, int exit, int entry, int from, int to) {
+		for (int level = from; level <= to; level++) {
+			if ((grid.faces(x, level, z) & exit) != 0 || (grid.faces(nx, level, nz) & (entry | exit)) != 0) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * A diagonal step one level up: the feet rise from y to y+1 and the head
 	 * reaches y+2, so both sides must be open (no door) from y to y+2, as must the
 	 * block above the source head and the target feet and head; the rule is asked
-	 * about the sides at y and y+1.
+	 * about the sides at y and y+1. Walked when the rise is within the step height,
+	 * otherwise jumped.
 	 */
-	private void diagonalStepUp(int current, int x, int y, int z, int nx, int nz) {
-		if (grid.cell(x, y + 2, z) != Cell.OPEN || !clear(nx, y + 1, nz) || !sidesOpen(x, z, nx, nz, y, y + 2)
-				|| !sidesAllowed(x, z, nx, nz, y, y + 1)) {
+	private void diagonalStepUp(int current, int x, int y, int z, int nx, int nz, double top) {
+		int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
+		if (how == NO_MOVE || grid.cell(x, y + 2, z) != Cell.OPEN || !clear(nx, y + 1, nz)
+				|| !sidesOpen(x, z, nx, nz, y, y + 2) || !sidesAllowed(x, z, nx, nz, y, y + 1)) {
 			return;
 		}
-		relax(current, nx, y + 1, nz, PathMove.STEP_UP, (DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
+		relax(current, nx, y + 1, nz, PathMove.STEP_UP,
+				(how == WALKED ? DIAGONAL_COST : DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
 	}
 
 	/**
@@ -404,6 +513,10 @@ final class AStarSearch {
 			int lz = z + (n + 1) * dz;
 			int ly = landing(lx, y, lz);
 			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)) {
+				continue;
+			}
+			if (ly >= y && grid.low(lx, ly - 1, lz) > grid.high(x, y - 1, z) + EPSILON) {
+				// The landing is higher, against the take-off floor, than the jump allows.
 				continue;
 			}
 			if (ly < y && (!gapsOpen(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
@@ -738,11 +851,19 @@ final class AStarSearch {
 	/**
 	 * The grid as the rule's {@link PathRule#passage} overrides it, every block
 	 * read once and cached for the search, so a pure rule is asked at most once per
-	 * block.
+	 * block. A cell is cached packed: its ordinal, its faces, and its floor's low
+	 * and high tops in 1/64 of a block. {@link Passage#OPEN} reads as an open cell
+	 * with no face, {@link Passage#FLOOR} as a full block.
 	 */
 	private static final class PassageGrid implements CellGrid {
 
 		private static final Cell[] CELLS = Cell.values();
+
+		private static final int FULL = pack(Cell.SOLID, 0, 1, 1);
+
+		private static final int OPEN = pack(Cell.OPEN, 0, 1, 1);
+
+		private static final int BLOCKED = pack(Cell.BLOCKED, 0, 1, 1);
 
 		private final CellGrid grid;
 
@@ -760,17 +881,44 @@ final class AStarSearch {
 
 		@Override
 		public Cell cell(int x, int y, int z) {
+			return CELLS[packed(x, y, z) & 7];
+		}
+
+		@Override
+		public int faces(int x, int y, int z) {
+			return (packed(x, y, z) >> 3) & 15;
+		}
+
+		@Override
+		public double low(int x, int y, int z) {
+			return ((packed(x, y, z) >> 7) & 127) / 64.0;
+		}
+
+		@Override
+		public double high(int x, int y, int z) {
+			return ((packed(x, y, z) >> 14) & 127) / 64.0;
+		}
+
+		private int packed(int x, int y, int z) {
 			long key = key(x, y, z);
 			int known = cache.get(key);
 			if (known >= 0) {
-				return CELLS[known];
+				return known;
 			}
-			var cell = read(x, y, z);
-			cache.put(key, cell.ordinal());
-			return cell;
+			int packed = read(x, y, z);
+			cache.put(key, packed);
+			return packed;
 		}
 
-		private Cell read(int x, int y, int z) {
+		private static int pack(Cell cell, int faces, double low, double high) {
+			return cell.ordinal() | (faces & 15) << 3 | sixtyFourths(low) << 7 | sixtyFourths(high) << 14;
+		}
+
+		private static int sixtyFourths(double top) {
+			return (int) Math.round(Math.clamp(top, 0, 1) * 64);
+		}
+
+		private int read(int x, int y, int z) {
 			if (view.getBlockData(x, y, z) != null) {
 				var passage = rule.passage(view, x, y, z);
 				if (passage == null) {
@@ -779,16 +927,21 @@ final class AStarSearch {
 				}
 				switch (passage) {
 					case OPEN :
-						return Cell.OPEN;
+						return OPEN;
 					case FLOOR :
-						return Cell.SOLID;
+						return FULL;
 					case BLOCKED :
-						return Cell.BLOCKED;
+						return BLOCKED;
 					case DEFAULT :
 						break;
 				}
 			}
-			return grid.cell(x, y, z);
+			var cell = grid.cell(x, y, z);
+			return switch (cell) {
+				case SOLID -> pack(cell, 0, grid.low(x, y, z), grid.high(x, y, z));
+				case DOOR, EDGE -> pack(cell, grid.faces(x, y, z), 1, 1);
+				default -> pack(cell, 0, 1, 1);
+			};
 		}
 	}
 

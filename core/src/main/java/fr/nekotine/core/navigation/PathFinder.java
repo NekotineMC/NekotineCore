@@ -76,4 +76,29 @@ public interface PathFinder {
 		}
 		return find(from, to, rule);
 	}
+
+	/**
+	 * Finds a path for a body moving at {@code pace} that walks up rises of up to
+	 * {@code stepHeight} blocks without jumping (a player's
+	 * {@link org.bukkit.attribute.Attribute#STEP_HEIGHT}): an implementation may
+	 * offer such rises as walks and cost them as walks. By default, the step height
+	 * is ignored and this calls {@link #find(Location, Location, PathRule, Pace)}.
+	 *
+	 * @param stepHeight
+	 *            how high the body walks up without jumping, in blocks
+	 * @return a future of the path, completed on the main thread
+	 * @throws IllegalStateException
+	 *             as {@link #find(Location, Location, PathRule)}
+	 * @throws IllegalArgumentException
+	 *             as {@link #find(Location, Location, PathRule, Pace)}, or if
+	 *             {@code stepHeight} is negative or not finite
+	 * @see #find(Location, Location, PathRule, Pace)
+	 */
+	default CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace,
+			double stepHeight) {
+		if (!(stepHeight >= 0) || Double.isInfinite(stepHeight)) {
+			throw new IllegalArgumentException("step height must be finite and >= 0, got " + stepHeight);
+		}
+		return find(from, to, rule, pace);
+	}
 }
