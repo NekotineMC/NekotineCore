@@ -54,7 +54,9 @@ import org.junit.jupiter.api.Test;
  * under a low ceiling, and the pace choosing between a jump and a detour. Story
  * 7.12: gap jumps onto landings 1 to 3 levels down, and onto a gap reached by a
  * 90° turn. Story 7.8: thin blocks walked round, an open trapdoor crossed only
- * along its free faces, and a step walked within the step height.
+ * along its free faces, and a step walked within the step height. Story 7.9:
+ * sneak-height gaps under top slabs and over bottom slabs, hinted
+ * {@link PathMove#SNEAK}, and none under full blocks.
  */
 class PathFinderIT {
 
@@ -805,5 +807,107 @@ class PathFinderIT {
 		} finally {
 			clear(structure);
 		}
+	}
+
+	// Story 7.9: sneak-height gaps.
+
+	/**
+	 * A 1-wide corridor along z from dz -6 to 6, closed at both ends (no way
+	 * round), with {@code head} in the head blocks from dz -1 to 1. When
+	 * {@code floor} is not null, it lies one level up from the platform, along the
+	 * whole corridor, or, when {@code raised}, only from dz -1 to 1 with full
+	 * blocks elsewhere; the heads are then one level up too.
+	 */
+	private static Consumer<Structure> sneakCorridor(BlockData head, BlockData floor, boolean raised) {
+		return s -> {
+			s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 6);
+			s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 6);
+			s.fill(-1, FEET_Y, -7, 1, FEET_Y + 2, -7);
+			s.fill(-1, FEET_Y, 7, 1, FEET_Y + 2, 7);
+			for (int dz = -6; dz <= 6; dz++) {
+				boolean gap = dz >= -1 && dz <= 1;
+				if (floor == null) {
+					if (gap) {
+						place(s, 0, FEET_Y + 1, dz, head);
+					}
+				} else if (gap || !raised) {
+					place(s, 0, FEET_Y, dz, floor);
+					if (gap) {
+						place(s, 0, FEET_Y + 2, dz, head);
+					}
+				} else {
+					// A raised full floor on both sides of the gap.
+					s.fill(0, FEET_Y, dz, 0, FEET_Y, dz);
+				}
+			}
+		};
+	}
+
+	/**
+	 * A path between the corridor's ends, its points relative to the centre column.
+	 */
+	private record SneakSearch(PathResult path, List<Point> points, List<PathMove> moves) {
+
+		int indexOf(int dx, int y, int dz) {
+			return points.indexOf(new Point(dx, y, dz));
+		}
+	}
+
+	/**
+	 * Builds the platform and {@code build} on a fresh structure, and finds a path
+	 * from (0, FEET_Y, -5) to (0, ty, 5) at {@code pace}.
+	 */
+	private static SneakSearch sneakSearch(Consumer<Structure> build, int ty, Pace pace) throws Exception {
+		var structure = structure();
+		try {
+			var path = findAt(structure, s -> {
+				s.platform();
+				build.accept(s);
+			}, 0, -5, 0, ty, 5, pace);
+			var points = points(path).stream().map(p -> new Point(p.x() - structure.cx, p.y(), p.z() - structure.cz))
+					.toList();
+			return new SneakSearch(path, points, moves(path));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void sneakHeightGapsArePathedWithSneakHints() throws Exception {
+		// Top slabs over the platform: 1.5 blocks of room.
+		var slabs = sneakSearch(sneakCorridor(Bukkit.createBlockData("minecraft:stone_slab[type=top]"), null, false),
+				FEET_Y, Pace.FASTEST);
+		assertTrue(slabs.path().canReachFinalPoint(), "no path under the top slabs: " + slabs.points());
+		assertAdjacent(slabs.path());
+		for (int dz = -1; dz <= 1; dz++) {
+			int i = slabs.indexOf(0, FEET_Y, dz);
+			assertTrue(i > 0, "not under the slab at dz " + dz + ": " + slabs.points());
+			assertEquals(PathMove.SNEAK, slabs.moves().get(i), "dz " + dz + ": " + slabs.moves());
+		}
+		assertEquals(PathMove.WALK, slabs.moves().get(slabs.indexOf(0, FEET_Y, 2)), "out of the gap");
+		assertEquals(3, slabs.moves().stream().filter(m -> m == PathMove.SNEAK).count(), "moves: " + slabs.moves());
+		// A bottom-slab floor along the corridor, full blocks over it from dz -1 to 1:
+		// 1.5 blocks too.
+		var overSlabs = sneakSearch(
+				sneakCorridor(Material.STONE.createBlockData(), Material.STONE_SLAB.createBlockData(), false),
+				FEET_Y + 1, Pace.WALK);
+		assertTrue(overSlabs.path().canReachFinalPoint(), "no path over the bottom slabs: " + overSlabs.points());
+		for (int dz = -1; dz <= 1; dz++) {
+			int i = overSlabs.indexOf(0, FEET_Y + 1, dz);
+			assertTrue(i > 0, "not over the slab at dz " + dz + ": " + overSlabs.points());
+			assertEquals(PathMove.SNEAK, overSlabs.moves().get(i));
+		}
+		int out = overSlabs.indexOf(0, FEET_Y + 1, 2);
+		assertTrue(out > 0, "not out of the gap: " + overSlabs.points());
+		assertEquals(PathMove.WALK, overSlabs.moves().get(out), "out of the gap");
+		// Full floors outside the gap: a crouched body straddling a full floor and a
+		// slab hits the full block over the slab, so no path.
+		var raised = sneakSearch(
+				sneakCorridor(Material.STONE.createBlockData(), Material.STONE_SLAB.createBlockData(), true),
+				FEET_Y + 1, Pace.WALK);
+		assertFalse(raised.path().canReachFinalPoint(), "a path from a full floor into a slab gap: " + raised.points());
+		// Full blocks over the platform: no room.
+		var full = sneakSearch(sneakCorridor(Material.STONE.createBlockData(), null, false), FEET_Y, Pace.FASTEST);
+		assertFalse(full.path().canReachFinalPoint(), "a path under full blocks: " + full.points());
 	}
 }

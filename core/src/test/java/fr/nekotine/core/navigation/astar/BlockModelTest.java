@@ -53,6 +53,13 @@ class BlockModelTest {
 	static final List<BoundingBox> CAULDRON = List.of(sixteenths(0, 0, 0, 16, 4, 16), sixteenths(0, 4, 0, 2, 16, 16),
 			sixteenths(14, 4, 0, 16, 16, 16), sixteenths(2, 4, 0, 14, 16, 2), sixteenths(2, 4, 14, 14, 16, 16));
 
+	static final List<BoundingBox> TOP_SLAB = List.of(box(0, 0.5, 0, 1, 1, 1));
+
+	static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(sixteenths(0, 13, 0, 16, 16, 16));
+
+	/** A box 0.4 above the block's bottom: 1.4 blocks of room over a full floor. */
+	static final List<BoundingBox> LOW_CEILING = List.of(box(0, 0.4, 0, 1, 1, 1));
+
 	static final List<BoundingBox> FENCE_POST = List.of(sixteenths(6, 0, 6, 10, 24, 10));
 
 	@Test
@@ -91,6 +98,27 @@ class BlockModelTest {
 		// Two leaves.
 		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.SOUTH | BlockModel.WEST),
 				BlockModel.ofShape(List.of(sixteenths(0, 0, 0, 3, 16, 16), sixteenths(0, 0, 13, 16, 16, 16))));
+	}
+
+	@Test
+	void floorsKeepTheLowestBottomOfTheirBoxes() {
+		assertEquals(new Reading(Kind.FLOOR, 1, 1, 0, 0.5), BlockModel.ofShape(TOP_SLAB));
+		assertEquals(new Reading(Kind.FLOOR, 1, 1, 0, 13 / 16.0), BlockModel.ofShape(CLOSED_TOP_TRAPDOOR));
+		assertEquals(0, BlockModel.ofShape(FULL).bottom());
+		assertEquals(0, BlockModel.ofShape(BOTTOM_SLAB).bottom());
+		assertEquals(0, BlockModel.ofShape(STAIRS).bottom());
+		// Over the whole block, not only the footprint: a lantern hanging from a
+		// box in a corner.
+		assertEquals(0.25,
+				BlockModel.ofShape(List.of(box(0, 0.5, 0, 1, 1, 1), box(0, 0.25, 0, 0.1, 0.5, 0.1))).bottom());
+		// Degenerate boxes are skipped.
+		assertEquals(0.5, BlockModel.ofShape(List.of(box(0, 0, 0, 1, 0, 1), box(0, 0.5, 0, 1, 1, 1))).bottom());
+		// Not a floor: 0.
+		assertEquals(0, BlockModel.ofShape(OPEN_TRAPDOOR_WEST).bottom());
+		assertEquals(0, Reading.OPEN.bottom());
+		// The 4-argument reading has bottom 0.
+		assertEquals(new Reading(Kind.FLOOR, 1, 1, 0, 0), new Reading(Kind.FLOOR, 1, 1, 0));
+		assertEquals(1.5, BlockModel.SNEAK_ROOM);
 	}
 
 	@Test

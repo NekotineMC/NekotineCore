@@ -137,6 +137,12 @@ class AStarSearchTest {
 			return reading == null ? 1 : reading.high();
 		}
 
+		@Override
+		public double bottom(int x, int y, int z) {
+			var reading = readings.get(AStarSearch.key(x, y, z));
+			return reading == null ? 0 : reading.bottom();
+		}
+
 		Grid solid(int x1, int y1, int z1, int x2, int y2, int z2) {
 			return set(Cell.SOLID, x1, y1, z1, x2, y2, z2);
 		}
@@ -1300,6 +1306,142 @@ class AStarSearchTest {
 		for (double step : new double[]{-0.1, Double.NaN, Double.POSITIVE_INFINITY}) {
 			assertThrows(IllegalArgumentException.class,
 					() -> search(grid, step, new Point(0, 1, 0), new Point(2, 1, 2)));
+		}
+	}
+
+	// Story 7.9: sneak cells.
+
+	private static final double SNEAK = AStarSearch.WALK_COST / AStarSearch.SNEAK_SPEED;
+
+	/**
+	 * A 1-wide corridor along z from 0 to 6, top slabs in the head blocks of z 2 to
+	 * 4.
+	 */
+	private static Grid slabCeiling() {
+		var grid = new Grid(0, 6);
+		for (int z = 2; z <= 4; z++) {
+			grid.shape(BlockModelTest.TOP_SLAB, 0, 2, z);
+		}
+		return grid;
+	}
+
+	@Test
+	void aSlabCeilingIsSneakedUnderAtSneakingSpeedAtEveryPace() {
+		for (var pace : Pace.values()) {
+			var result = search(slabCeiling(), pace, 0.6, new Point(0, 1, 0), new Point(0, 1, 6));
+			assertTrue(result.reached(), pace + ": not reached: " + points(result));
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.SNEAK, PathMove.SNEAK, PathMove.SNEAK,
+					PathMove.WALK, PathMove.WALK), List.of(result.moves()), pace.toString());
+			double walk = pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+			// Into, inside and out of the sneak cells at sneaking speed.
+			assertEquals(2 * walk + 4 * SNEAK, result.cost(), 1e-9, pace.toString());
+		}
+	}
+
+	@Test
+	void aFullBlockOverABottomSlabIsASneakCell() {
+		var from = new Point(0, 2, 0);
+		var to = new Point(0, 2, 6);
+		// A bottom-slab floor along the corridor, full blocks over z 2-4: 1.5 blocks
+		// of room.
+		var corridor = new Grid(0, 6).solid(0, 3, 2, 0, 3, 4);
+		for (int z = 0; z <= 6; z++) {
+			corridor.shape(BlockModelTest.BOTTOM_SLAB, 0, 1, z);
+		}
+		var result = search(corridor, 0.6, from, to);
+		assertTrue(result.reached(), "not reached: " + points(result));
+		for (int z = 2; z <= 4; z++) {
+			int i = points(result).indexOf(new Point(0, 2, z));
+			assertTrue(i > 0, "not through z " + z + ": " + points(result));
+			assertEquals(PathMove.SNEAK, result.moves()[i]);
+		}
+		assertEquals(PathMove.WALK, result.moves()[points(result).indexOf(new Point(0, 2, 5))]);
+		// Full floors instead of the slabs outside z 2-4: straddling the edge, a
+		// crouched body on the full floor hits the full block over the slab.
+		var raised = new Grid(0, 6).solid(0, 1, 0, 0, 1, 1).solid(0, 1, 5, 0, 1, 6).solid(0, 3, 2, 0, 3, 4);
+		for (int z = 2; z <= 4; z++) {
+			raised.shape(BlockModelTest.BOTTOM_SLAB, 0, 1, z);
+		}
+		for (double height : new double[]{0.6, 1.1}) {
+			assertFalse(search(raised, height, from, to).reached(), "into a slab sneak cell from a full floor");
+		}
+		assertFalse(search(raised, 0.6, new Point(0, 2, 3), to).reached(),
+				"out of a slab sneak cell onto a full floor");
+	}
+
+	@Test
+	void lessThanASneakingBodysRoomIsNoPath() {
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 6);
+		// 1.4 blocks.
+		assertFalse(search(new Grid(0, 6).shape(BlockModelTest.LOW_CEILING, 0, 2, 3), PathRule.ANY, from, to).reached(),
+				"sneaked under 1.4 blocks");
+		// A full block: 1.
+		assertFalse(search(new Grid(0, 6).solid(0, 2, 3, 0, 2, 3), PathRule.ANY, from, to).reached());
+		// A slab overridden as a full floor by the rule.
+		var overridden = search(slabCeiling(), covering(0, 6), passages(Map.of(new Point(0, 2, 3), Passage.FLOOR)),
+				from, to);
+		assertFalse(overridden.reached(), "sneaked under a full floor override");
+		// A closed top trapdoor (1.8125): a sneak cell all the same.
+		var trapdoor = search(new Grid(0, 6).shape(BlockModelTest.CLOSED_TOP_TRAPDOOR, 0, 2, 3), PathRule.ANY, from,
+				to);
+		assertTrue(trapdoor.reached());
+		assertEquals(PathMove.SNEAK, trapdoor.moves()[3]);
+	}
+
+	@Test
+	void aSneakCellIsLeftOnlyByStraightWalksOnItsLevel() {
+		// A drop: a sneak cell on a raised floor at z 1, a 1-block drop to z 2.
+		var drop = new Grid(0, 3).solid(0, 1, 0, 0, 1, 1);
+		assertTrue(search(drop, PathRule.ANY, new Point(0, 2, 1), new Point(0, 1, 3)).reached());
+		drop.shape(BlockModelTest.TOP_SLAB, 0, 3, 1);
+		assertFalse(search(drop, PathRule.ANY, new Point(0, 2, 1), new Point(0, 1, 3)).reached(),
+				"dropped out of a sneak cell");
+		assertFalse(search(drop, PathRule.ANY, new Point(0, 1, 3), new Point(0, 2, 1)).reached(),
+				"stepped up into a sneak cell");
+		// A step up: a full block at z 2, walked up at a 1.1 step height.
+		var step = new Grid(0, 2).solid(0, 1, 2, 0, 1, 2);
+		assertTrue(search(step, 1.1, new Point(0, 1, 1), new Point(0, 2, 2)).reached());
+		step.shape(BlockModelTest.TOP_SLAB, 0, 2, 1);
+		for (double height : new double[]{0.6, 1.1}) {
+			assertFalse(search(step, height, new Point(0, 1, 1), new Point(0, 2, 2)).reached(),
+					"stepped up out of a sneak cell at step height " + height);
+		}
+		// A gap: a 1-block pit at z 2.
+		var gap = new Grid(0, 3).set(Cell.OPEN, 0, 0, 2, 0, 0, 2);
+		var jumped = search(gap, Pace.SPRINT, 0.6, new Point(0, 1, 1), new Point(0, 1, 3));
+		assertTrue(jumped.reached());
+		assertTrue(List.of(jumped.moves()).contains(PathMove.GAP_JUMP));
+		gap.shape(BlockModelTest.TOP_SLAB, 0, 2, 1);
+		assertFalse(search(gap, Pace.SPRINT, 0.6, new Point(0, 1, 1), new Point(0, 1, 3)).reached(),
+				"jumped a gap out of a sneak cell");
+		// A door at z 2, its open leaf on its east face.
+		var door = new Grid(0, 3).door(BlockModelTest.DOOR_EAST, 0, 1, 2);
+		assertTrue(search(door, PathRule.ANY, new Point(0, 1, 1), new Point(0, 1, 3)).reached());
+		door.shape(BlockModelTest.TOP_SLAB, 0, 2, 1);
+		assertFalse(search(door, PathRule.ANY, new Point(0, 1, 1), new Point(0, 1, 3)).reached(),
+				"through a door out of a sneak cell");
+		// A door at z 1, then a sneak cell at z 2: no move from the door into it.
+		var doorFirst = new Grid(0, 3).door(BlockModelTest.DOOR_EAST, 0, 1, 1);
+		assertTrue(search(doorFirst, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3)).reached());
+		doorFirst.shape(BlockModelTest.TOP_SLAB, 0, 2, 2);
+		assertFalse(search(doorFirst, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3)).reached(),
+				"from a door into a sneak cell");
+		assertFalse(search(doorFirst, PathRule.ANY, new Point(0, 1, 3), new Point(0, 1, 0)).reached(),
+				"from a sneak cell into a door");
+		// Diagonals: a sneak cell in the middle of a room, entered and left straight.
+		var room = new Grid(2, 2).shape(BlockModelTest.TOP_SLAB, 1, 2, 1);
+		var cell = new Point(1, 1, 1);
+		var corners = List.of(new Point(0, 1, 0), new Point(2, 1, 0), new Point(0, 1, 2), new Point(2, 1, 2));
+		for (var corner : corners) {
+			var into = search(room, PathRule.ANY, corner, cell);
+			assertTrue(into.reached());
+			assertEquals(PathMove.SNEAK, into.moves()[into.size() - 1]);
+			assertCrossedOnlyThrough(into, cell, 0);
+			var out = search(room, PathRule.ANY, cell, corner);
+			assertTrue(out.reached());
+			assertEquals(PathMove.WALK, out.moves()[1]);
+			assertCrossedOnlyThrough(out, cell, 0);
 		}
 	}
 }

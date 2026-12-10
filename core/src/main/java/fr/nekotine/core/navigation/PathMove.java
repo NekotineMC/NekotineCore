@@ -28,5 +28,11 @@ public enum PathMove {
 	 * on the same level, one level up or up to 3 blocks lower. The point before is
 	 * the take-off; a gap of more than 1 block needs sprint.
 	 */
-	GAP_JUMP
+	GAP_JUMP,
+
+	/**
+	 * A straight walk on one level, within the body's step height (no jump), into
+	 * or inside a block only a sneaking body fits under: the body sneaks there.
+	 */
+	SNEAK
 }

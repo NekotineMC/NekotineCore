@@ -1994,4 +1994,135 @@ class PathWalkerTest {
 		float heading = headingAfterTick(walker);
 		assertTrue(Math.abs(heading - yawTo(12, 5)) > 0.1, "a line over a 1.5-block rise: " + heading);
 	}
+
+	// Story 7.9: sneak points.
+
+	/** A top slab: a floor whose boxes leave half a block under them. */
+	private static final Reading TOP_SLAB = new Reading(Kind.FLOOR, 1, 1, 0, 0.5);
+
+	/**
+	 * A path with hints: {@link PathMove#SNEAK} at the given indices, else walks.
+	 */
+	private record Hinted(Path path, Set<Integer> sneaks) implements HintedPathResult {
+
+		@Override
+		public List<Location> getPoints() {
+			return path.getPoints();
+		}
+
+		@Override
+		public int getNextPointIndex() {
+			return 0;
+		}
+
+		@Override
+		public Location getNextPoint() {
+			return path.getNextPoint();
+		}
+
+		@Override
+		public Location getFinalPoint() {
+			return path.getFinalPoint();
+		}
+
+		@Override
+		public boolean canReachFinalPoint() {
+			return path.canReachFinalPoint();
+		}
+
+		@Override
+		public PathMove getMove(int index) {
+			if (index < 0 || index >= path.points().size()) {
+				throw new IndexOutOfBoundsException(index);
+			}
+			return index == 0 ? PathMove.START : sneaks.contains(index) ? PathMove.SNEAK : PathMove.WALK;
+		}
+	}
+
+	/** The movement writes of a sneaking tick heading at {@code yaw}. */
+	private static List<String> sneaking(float yaw) {
+		return List.of("heading " + yaw, "forward true", "backward false", "left false", "right false", "jump false",
+				"sneak true", "sprint false");
+	}
+
+	/**
+	 * Walks {@code walker} along {@link #straight(int) straight(12)} whose points 5
+	 * to 7 are sneak points: sneak is held from when the cursor reaches point 5
+	 * until the body's box leaves point 7's column, sprint and jump released
+	 * meanwhile, and it arrives standing.
+	 */
+	private void assertSneaksThroughFiveToSeven(PathWalker walker, boolean sprint) {
+		for (int z = 0; z <= 3; z++) {
+			body.at(0.5, 0, z + 0.5);
+			walker.tick();
+			assertEquals(walking(0f, false, sprint), movement(body.applied()),
+					"sneaking, or jumping, before the gap at z " + z);
+		}
+		// Reached point 4: the cursor is the first sneak point.
+		for (int z = 4; z <= 7; z++) {
+			body.at(0.5, 0, z + 0.5);
+			walker.tick();
+			assertEquals(sneaking(0f), movement(body.applied()), "not sneaking at z " + z);
+		}
+		// Past the last sneak point, the box still in its column.
+		body.at(0.5, 0, 8.25);
+		walker.tick();
+		assertEquals(sneaking(0f), movement(body.applied()), "stood up with the box under the ceiling");
+		// Out of it.
+		for (int z = 8; z <= 11; z++) {
+			body.at(0.5, 0, z + 0.5 - (z == 8 ? 0.15 : 0));
+			walker.tick();
+			assertEquals(walking(0f, false, sprint), movement(body.applied()), "still sneaking at z " + z);
+		}
+		body.at(0.5, 0, 12.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "not standing at the goal");
+	}
+
+	@Test
+	void aHintedPathIsSneakedThroughAtTheFastestPaceWithNoSprintOrJump() {
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(new Hinted(straight(12), Set.of(5, 6, 7)));
+		assertSneaksThroughFiveToSeven(walker, true);
+	}
+
+	@Test
+	void aPlainPathIsSneakedThroughWhereTheHeadBlockIsAFloor() {
+		for (int z = 5; z <= 7; z++) {
+			partial("0 1 " + z, TOP_SLAB);
+		}
+		assertSneaksThroughFiveToSeven(fastest(straight(12)), true);
+		body.at(0.5, 0, 0.5);
+		var walking = walker();
+		walking.follow(straight(12));
+		assertSneaksThroughFiveToSeven(walking, false);
+	}
+
+	@Test
+	void aSneakPointEndsTheSprintJumpStretch() {
+		// Far enough from the end, but 5 blocks from a sneak point: no jump.
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(new Hinted(straight(16), Set.of(5)));
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped toward a sneak point");
+		// Without it, the same stretch is jumped.
+		fastest(straight(16)).tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()));
+	}
+
+	@Test
+	void noLineTowardOrPastASneakPoint() {
+		room();
+		var walker = walker();
+		walker.follow(new Hinted(roomPath(), Set.of(8)));
+		assertEquals(yawTo(7, 5), headingAfterTick(walker), 1e-3, "not the line to the point before the sneak point");
+		// Sneaking from point 8 on: no line while the box is in its column.
+		body.at(8.5, 0, 5.5);
+		walker.follow(new Hinted(roomPath(), Set.of(8)));
+		walker.tick();
+		var applied = movement(body.applied());
+		assertEquals(sneaking(yawTo(9, 5)), applied, "took a line out of the sneak point");
+	}
 }

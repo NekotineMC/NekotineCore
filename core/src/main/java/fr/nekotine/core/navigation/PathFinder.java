@@ -30,7 +30,9 @@ import org.bukkit.Location;
  * {@link PathResult#canReachFinalPoint()} is {@code false}. Results are
  * immutable; {@link PathResult#getNextPointIndex()} is 0, since the follower
  * keeps its own cursor. An implementation may return a
- * {@link HintedPathResult}.
+ * {@link HintedPathResult}. A path may lead through blocks only a sneaking body
+ * fits under (hinted {@link PathMove#SNEAK}); its moves into and out of them
+ * are straight walks on one level.
  *
  * <p>
  * The same inputs on the same world give the same path.
