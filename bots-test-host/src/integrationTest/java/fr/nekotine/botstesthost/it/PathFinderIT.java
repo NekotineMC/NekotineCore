@@ -813,28 +813,32 @@ class PathFinderIT {
 
 	/**
 	 * A 1-wide corridor along z from dz -6 to 6, closed at both ends (no way
-	 * round), with {@code head} in the head blocks from dz -1 to 1 and
-	 * {@code floor} (when not null) in their floor's place, one level up from the
-	 * platform.
+	 * round), with {@code head} in the head blocks from dz -1 to 1. When
+	 * {@code floor} is not null, it lies one level up from the platform, along the
+	 * whole corridor, or, when {@code raised}, only from dz -1 to 1 with full
+	 * blocks elsewhere; the heads are then one level up too.
 	 */
-	private static Consumer<Structure> sneakCorridor(BlockData head, BlockData floor) {
+	private static Consumer<Structure> sneakCorridor(BlockData head, BlockData floor, boolean raised) {
 		return s -> {
 			s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 6);
 			s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 6);
 			s.fill(-1, FEET_Y, -7, 1, FEET_Y + 2, -7);
 			s.fill(-1, FEET_Y, 7, 1, FEET_Y + 2, 7);
-			for (int dz = -1; dz <= 1; dz++) {
+			for (int dz = -6; dz <= 6; dz++) {
+				boolean gap = dz >= -1 && dz <= 1;
 				if (floor == null) {
-					place(s, 0, FEET_Y + 1, dz, head);
-				} else {
+					if (gap) {
+						place(s, 0, FEET_Y + 1, dz, head);
+					}
+				} else if (gap || !raised) {
 					place(s, 0, FEET_Y, dz, floor);
-					place(s, 0, FEET_Y + 2, dz, head);
+					if (gap) {
+						place(s, 0, FEET_Y + 2, dz, head);
+					}
+				} else {
+					// A raised full floor on both sides of the gap.
+					s.fill(0, FEET_Y, dz, 0, FEET_Y, dz);
 				}
-			}
-			if (floor != null) {
-				// Raised full floors on both sides of the slabs.
-				s.fill(0, FEET_Y, -6, 0, FEET_Y, -2);
-				s.fill(0, FEET_Y, 2, 0, FEET_Y, 6);
 			}
 		};
 	}
@@ -871,8 +875,8 @@ class PathFinderIT {
 	@Test
 	void sneakHeightGapsArePathedWithSneakHints() throws Exception {
 		// Top slabs over the platform: 1.5 blocks of room.
-		var slabs = sneakSearch(sneakCorridor(Bukkit.createBlockData("minecraft:stone_slab[type=top]"), null), FEET_Y,
-				Pace.FASTEST);
+		var slabs = sneakSearch(sneakCorridor(Bukkit.createBlockData("minecraft:stone_slab[type=top]"), null, false),
+				FEET_Y, Pace.FASTEST);
 		assertTrue(slabs.path().canReachFinalPoint(), "no path under the top slabs: " + slabs.points());
 		assertAdjacent(slabs.path());
 		for (int dz = -1; dz <= 1; dz++) {
@@ -882,18 +886,28 @@ class PathFinderIT {
 		}
 		assertEquals(PathMove.WALK, slabs.moves().get(slabs.indexOf(0, FEET_Y, 2)), "out of the gap");
 		assertEquals(3, slabs.moves().stream().filter(m -> m == PathMove.SNEAK).count(), "moves: " + slabs.moves());
-		// Full blocks over bottom slabs, one level up: 1.5 blocks too.
+		// A bottom-slab floor along the corridor, full blocks over it from dz -1 to 1:
+		// 1.5 blocks too.
 		var overSlabs = sneakSearch(
-				sneakCorridor(Material.STONE.createBlockData(), Material.STONE_SLAB.createBlockData()), FEET_Y + 1,
-				Pace.WALK);
+				sneakCorridor(Material.STONE.createBlockData(), Material.STONE_SLAB.createBlockData(), false),
+				FEET_Y + 1, Pace.WALK);
 		assertTrue(overSlabs.path().canReachFinalPoint(), "no path over the bottom slabs: " + overSlabs.points());
 		for (int dz = -1; dz <= 1; dz++) {
 			int i = overSlabs.indexOf(0, FEET_Y + 1, dz);
 			assertTrue(i > 0, "not over the slab at dz " + dz + ": " + overSlabs.points());
 			assertEquals(PathMove.SNEAK, overSlabs.moves().get(i));
 		}
+		int out = overSlabs.indexOf(0, FEET_Y + 1, 2);
+		assertTrue(out > 0, "not out of the gap: " + overSlabs.points());
+		assertEquals(PathMove.WALK, overSlabs.moves().get(out), "out of the gap");
+		// Full floors outside the gap: a crouched body straddling a full floor and a
+		// slab hits the full block over the slab, so no path.
+		var raised = sneakSearch(
+				sneakCorridor(Material.STONE.createBlockData(), Material.STONE_SLAB.createBlockData(), true),
+				FEET_Y + 1, Pace.WALK);
+		assertFalse(raised.path().canReachFinalPoint(), "a path from a full floor into a slab gap: " + raised.points());
 		// Full blocks over the platform: no room.
-		var full = sneakSearch(sneakCorridor(Material.STONE.createBlockData(), null), FEET_Y, Pace.FASTEST);
+		var full = sneakSearch(sneakCorridor(Material.STONE.createBlockData(), null, false), FEET_Y, Pace.FASTEST);
 		assertFalse(full.path().canReachFinalPoint(), "a path under full blocks: " + full.points());
 	}
 }

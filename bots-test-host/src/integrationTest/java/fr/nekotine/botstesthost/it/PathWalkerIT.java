@@ -62,7 +62,8 @@ import org.junit.jupiter.api.Test;
  * box, and gets back to its path after a push. Story 7.8: it walks round end
  * rods, chains and a pane post, on and across trapdoor and slab floors, and up
  * a full-block step with no jump within its step height. Story 7.9: it sneaks
- * through a sneak-height gap under top slabs, on hinted and plain paths.
+ * through sneak-height gaps under top slabs and over bottom slabs under full
+ * blocks, on hinted and plain paths.
  */
 class PathWalkerIT {
 
@@ -1349,11 +1350,13 @@ class PathWalkerIT {
 	/**
 	 * Builds the platform, a 1-wide corridor along z between 3-high walls at dx -1
 	 * and 1, closed at dz -9 and 9 (no way round), and top slabs in its head blocks
-	 * from dz -1 to 1; spawns the bot at dz -8, finds a path to dz 8 at
-	 * {@code pace} and follows it at that pace, without its hints when
-	 * {@code plain}. Asserts no {@code PlayerFailMoveEvent}.
+	 * from dz -1 to 1, or, when {@code slabFloor}, a bottom-slab floor along it
+	 * with full blocks one level up from dz -1 to 1; spawns the bot at dz -8, finds
+	 * a path to dz 8 (on the slabs when {@code slabFloor}) at {@code pace} and
+	 * follows it at that pace, without its hints when {@code plain}. Asserts no
+	 * {@code PlayerFailMoveEvent}.
 	 */
-	private static SneakRun sneakWalk(Pace pace, boolean plain) throws Exception {
+	private static SneakRun sneakWalk(Pace pace, boolean plain, boolean slabFloor) throws Exception {
 		var roster = roster();
 		var structure = structure();
 		var events = new MoveEvents(NAME);
@@ -1365,14 +1368,23 @@ class PathWalkerIT {
 				structure.fill(1, FEET_Y, -9, 1, FEET_Y + 2, 9);
 				structure.fill(0, FEET_Y, -9, 0, FEET_Y + 2, -9);
 				structure.fill(0, FEET_Y, 9, 0, FEET_Y + 2, 9);
-				for (int dz = -1; dz <= 1; dz++) {
-					place(structure, 0, FEET_Y + 1, dz, Bukkit.createBlockData("minecraft:stone_slab[type=top]"));
+				if (slabFloor) {
+					for (int dz = -8; dz <= 8; dz++) {
+						place(structure, 0, FEET_Y, dz, Material.STONE_SLAB.createBlockData());
+					}
+					structure.fill(0, FEET_Y + 2, -1, 0, FEET_Y + 2, 1);
+				} else {
+					for (int dz = -1; dz <= 1; dz++) {
+						place(structure, 0, FEET_Y + 1, dz, Bukkit.createBlockData("minecraft:stone_slab[type=top]"));
+					}
 				}
 				return null;
 			});
-			var bot = spawn(roster, structure, 0, -8);
+			int level = slabFloor ? FEET_Y + 1 : FEET_Y;
+			var bot = PaperServer.onMain(() -> roster.spawn(NAME, at(structure, 0, level, -8)));
+			PaperServer.awaitTicks(10);
 			register(events);
-			var goal = at(structure, 0, FEET_Y, 8);
+			var goal = at(structure, 0, level, 8);
 			var path = find(bot, goal, pace);
 			var hinted = assertInstanceOf(HintedPathResult.class, path);
 			var moves = new ArrayList<PathMove>();
@@ -1406,19 +1418,34 @@ class PathWalkerIT {
 	@Test
 	void theBotSneaksUnderASlabCeiling() throws Exception {
 		for (boolean plain : new boolean[]{false, true}) {
-			String what = plain ? "plain path" : "hinted path";
-			var run = sneakWalk(Pace.FASTEST, plain);
-			for (int dz = -1; dz <= 1; dz++) {
-				int i = run.points().indexOf(new Point(0, FEET_Y, dz));
-				assertTrue(i > 0, what + ": not under the slab at dz " + dz + ": " + run.points());
-				assertEquals(PathMove.SNEAK, run.moves().get(i), what + ": " + run.moves());
-				assertTrue(run.feet().contains(new Point(0, FEET_Y, dz)),
-						what + ": not through dz " + dz + ": " + run.feet());
-			}
-			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
-			assertTrue(run.toggles().contains(true), what + ": never sneaked: " + run.toggles());
-			assertFalse(run.sneakingAtEnd(), what + ": still sneaking at the goal: " + run.toggles());
-			assertTrue(run.toGoal() <= 1, what + ": ended " + run.toGoal() + " from the goal");
+			assertSneakedThrough(sneakWalk(Pace.FASTEST, plain, false), plain ? "plain path" : "hinted path", FEET_Y);
 		}
+	}
+
+	@Test
+	void theBotSneaksOverASlabFloorUnderFullBlocks() throws Exception {
+		for (boolean plain : new boolean[]{false, true}) {
+			assertSneakedThrough(sneakWalk(Pace.FASTEST, plain, true), plain ? "plain path" : "hinted path",
+					FEET_Y + 1);
+		}
+	}
+
+	/**
+	 * Asserts the path sneaks through dz -1 to 1 at feet level {@code pointY}, and
+	 * the bot went through them, arrived with no stuck, sneaked, and stood at the
+	 * goal.
+	 */
+	private static void assertSneakedThrough(SneakRun run, String what, int pointY) {
+		for (int dz = -1; dz <= 1; dz++) {
+			int i = run.points().indexOf(new Point(0, pointY, dz));
+			assertTrue(i > 0, what + ": not through the gap at dz " + dz + ": " + run.points());
+			assertEquals(PathMove.SNEAK, run.moves().get(i), what + ": " + run.moves());
+			assertTrue(run.feet().contains(new Point(0, FEET_Y, dz)),
+					what + ": not through dz " + dz + ": " + run.feet());
+		}
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
+		assertTrue(run.toggles().contains(true), what + ": never sneaked: " + run.toggles());
+		assertFalse(run.sneakingAtEnd(), what + ": still sneaking at the goal: " + run.toggles());
+		assertTrue(run.toGoal() <= 1, what + ": ended " + run.toGoal() + " from the goal");
 	}
 }

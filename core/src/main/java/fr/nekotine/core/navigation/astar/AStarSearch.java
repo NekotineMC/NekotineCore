@@ -73,12 +73,16 @@ import java.util.Arrays;
  * block over a bottom slab). Any head block with a box counts, even one a
  * standing body would fit under. A sneak cell is entered and left only by
  * straight walks on the same level ({@link PathMove#SNEAK} into a sneak cell,
- * {@link PathMove#WALK} out of one): the target is a standable or sneak cell
- * whose feet are no door, the rise onto it is walked and no lower than minus
- * the step height, and the move crosses no blocked face at the feet and head
- * levels. No diagonal, step one level up, drop, gap jump or door move enters or
- * leaves one (a sneaking body backs off edges, so it would never walk off one);
- * a start or goal in one is settled as any other.
+ * {@link PathMove#WALK} out of one): neither end's feet are a door, the target
+ * is a standable or sneak cell, the rise onto it is walked and no lower than
+ * minus the step height, the move crosses no blocked face at the feet and head
+ * levels, and, as the body straddles both columns, the higher of the two
+ * floors' high tops plus {@link BlockModel#SNEAK_ROOM} is at most the lower of
+ * the ceilings ({@code 2 + bottom(head)}) of the ends that are sneak cells (so
+ * a full floor next to a bottom-slab sneak cell under a full block is no move).
+ * No diagonal, step one level up, drop, gap jump or door move enters or leaves
+ * one (a sneaking body backs off edges, so it would never walk off one); a
+ * start or goal in one is settled as any other.
  *
  * <h2>Costs</h2>
  *
@@ -446,20 +450,33 @@ final class AStarSearch {
 
 	/**
 	 * A straight walk on the same level into or out of a sneak cell, along
-	 * direction {@code i}: the target is standable or a sneak cell with no door in
-	 * its feet, the rise onto it walked and no lower than minus the step height,
-	 * and no blocked face crossed at the feet and head levels.
+	 * direction {@code i}: neither end has a door in its feet, the target is
+	 * standable or a sneak cell, the rise onto it walked and no lower than minus
+	 * the step height, no blocked face crossed at the feet and head levels, and a
+	 * sneaking body on the higher of the two floors fits under the lower of their
+	 * sneak ceilings (it straddles both).
 	 */
 	private void sneakMove(int current, int x, int y, int z, int i, double top) {
 		int nx = x + DX[i];
 		int nz = z + DZ[i];
 		boolean sneak = sneakable(nx, y, nz);
-		if (!sneak && !standable(nx, y, nz) || grid.cell(nx, y, nz) == Cell.DOOR) {
+		if (!sneak && !standable(nx, y, nz) || grid.cell(nx, y, nz) == Cell.DOOR || grid.cell(x, y, z) == Cell.DOOR) {
 			return;
 		}
 		double rise = grid.low(nx, y - 1, nz) - top;
 		if (rise < -step - EPSILON || rise(rise, inner(nx, y - 1, nz)) != WALKED
 				|| !crosses(x, z, nx, nz, FACES[i], FACES[(i + 2) & 3], y, y + 1)) {
+			return;
+		}
+		// Floors and ceilings in blocks above the bottom of the floor blocks (y-1).
+		double ceiling = Double.POSITIVE_INFINITY;
+		if (sneakable(x, y, z)) {
+			ceiling = 2 + grid.bottom(x, y + 1, z);
+		}
+		if (sneak) {
+			ceiling = Math.min(ceiling, 2 + grid.bottom(nx, y + 1, nz));
+		}
+		if (Math.max(top, grid.high(nx, y - 1, nz)) + BlockModel.SNEAK_ROOM > ceiling + EPSILON) {
 			return;
 		}
 		relax(current, nx, y, nz, sneak ? PathMove.SNEAK : PathMove.WALK, WALK_COST / SNEAK_SPEED);
