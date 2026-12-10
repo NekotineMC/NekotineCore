@@ -33,4 +33,13 @@ interface CellGrid {
 	default double high(int x, int y, int z) {
 		return 1;
 	}
+
+	/**
+	 * @return for a {@link Cell#SOLID} block, the lowest bottom of its boxes, in
+	 *         blocks above the block's bottom: the room it leaves under it; 0 by
+	 *         default
+	 */
+	default double bottom(int x, int y, int z) {
+		return 0;
+	}
 }

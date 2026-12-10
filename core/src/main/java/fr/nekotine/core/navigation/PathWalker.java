@@ -42,8 +42,9 @@ import org.bukkit.inventory.EquipmentSlot;
  * ({@link WalkStatus#ARRIVED}, {@link WalkStatus#STUCK} or {@link #stop()}), it
  * writes neutral movement (every key released, sprint included, heading
  * {@code null}); once stopped, it then writes nothing until it gets a new path
- * or goal. The walker never sneaks, swims, climbs, closes doors, teleports or
- * sets velocity: the body's own physics move it.
+ * or goal. It holds sneak through sneak points (see Paths), with sprint and
+ * jump released there. The walker never swims, climbs, closes doors, teleports
+ * or sets velocity: the body's own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -74,11 +75,11 @@ import org.bukkit.inventory.EquipmentSlot;
  * from the body's segment to that point (both side columns of each diagonal
  * move included). A stretch is a run of consecutive points on one level, each
  * one step in the same axis or diagonal direction, from the point before the
- * current one, with no door in any point's feet or head block; a turn, step,
- * drop, gap or door ends it. Jump is pressed on each grounded tick that
- * qualifies and released in the air, so the body jumps again on its first tick
- * on the ground; the reach leaves it a stride of ground to settle at sprint
- * speed before the stretch ends.</li>
+ * current one, with no door in any point's feet or head block and no sneak
+ * point; a turn, step, drop, gap, door or sneak point ends it. Jump is pressed
+ * on each grounded tick that qualifies and released in the air, so the body
+ * jumps again on its first tick on the ground; the reach leaves it a stride of
+ * ground to settle at sprint speed before the stretch ends.</li>
  * </ul>
  * A {@link PathFinder} search started by {@link #walkTo} is for the pace at
  * that time, with the body's step height
@@ -115,9 +116,14 @@ import org.bukkit.inventory.EquipmentSlot;
  * take-off level at least {@value #GAP_TAKEOFF} block past the take-off block's
  * centre along the gap's axis, and reaches the landing only once landed in it;
  * a closed wooden door in the next point's feet or head block is right-clicked,
- * at most once every {@value #DOOR_RETRY_TICKS} ticks. A
- * {@link HintedPathResult}'s hints name the same moves, so the walker needs
- * none. Points are aimed at their block centre.
+ * at most once every {@value #DOOR_RETRY_TICKS} ticks. A point is a sneak point
+ * when its head block is a {@link Kind#FLOOR} (only a sneaking body fits under
+ * it), or when a {@link HintedPathResult} hints it {@link PathMove#SNEAK}: the
+ * body holds sneak, walking (sprint and jump released), from when its current
+ * point is a sneak point until its box, at the point's level, no longer
+ * overlaps a sneak point among the current one and the two before it. A
+ * {@link HintedPathResult}'s other hints name the same moves the walker infers,
+ * so the walker needs none. Points are aimed at their block centre.
  *
  * <h2>Lines</h2>
  *
@@ -127,18 +133,19 @@ import org.bukkit.inventory.EquipmentSlot;
  * line from the body to the furthest point it can reach, its line's end, and
  * its cursor jumps to that point. A line goes to a point P at most
  * {@value #LOOKAHEAD} points past the current one, and replaces only walks and
- * 1-block steps up: a drop, a gap jump, or a door (open or closed) in a point's
- * feet or head block ends the lines before that point. It is only taken from
- * the ground, when shorter than the path stretch it replaces, and when it holds
- * against the blocks: the body's box, widened by {@value #LINE_MARGIN} block on
- * each side, swept along it, overlaps only columns with a floor and open feet
- * and head blocks (doors excluded) at their level, as {@code AStarPathFinder}
- * reads blocks ({@link BlockModel}), at every point over a column of the line's
- * level there; the level rises by one block at a time, never falls, and the
- * column the body passes over above its own level (after a rise, or while it
- * may jump one) has its blocks open up to the body's head. In {@link #walkTo},
- * the walker's rule applies as in a search: its {@link PathRule#passage}
- * overrides the blocks (read through a {@link BlockView} of the live world),
+ * 1-block steps up: a drop, a gap jump, a sneak point, or a door (open or
+ * closed) in a point's feet or head block ends the lines before that point; no
+ * line is taken while the body sneaks. It is only taken from the ground, when
+ * shorter than the path stretch it replaces, and when it holds against the
+ * blocks: the body's box, widened by {@value #LINE_MARGIN} block on each side,
+ * swept along it, overlaps only columns with a floor and open feet and head
+ * blocks (doors excluded) at their level, as {@code AStarPathFinder} reads
+ * blocks ({@link BlockModel}), at every point over a column of the line's level
+ * there; the level rises by one block at a time, never falls, and the column
+ * the body passes over above its own level (after a rise, or while it may jump
+ * one) has its blocks open up to the body's head. In {@link #walkTo}, the
+ * walker's rule applies as in a search: its {@link PathRule#passage} overrides
+ * the blocks (read through a {@link BlockView} of the live world),
  * {@link PathRule#allows} must hold for each swept column at its level (and at
  * each level the body crosses above it), and {@link PathRule#cost} must be 0
  * there unless it is one of the points the lines replace, from the one before
@@ -353,8 +360,12 @@ public final class PathWalker {
 		WALK, SPRINT, SPRINT_JUMP
 	}
 
-	/** A copied path: feet block positions, read-only. */
-	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean reaches) {
+	/**
+	 * A copied path: feet block positions, read-only, and which points are sneak
+	 * points.
+	 */
+	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
+			boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -617,7 +628,7 @@ public final class PathWalker {
 			if (++stall >= stuckTicks) {
 				return finish(WalkStatus.STUCK);
 			}
-			writeMovement(null, false, false, false);
+			writeMovement(null, false, false, false, false);
 			return status;
 		}
 		if (!track.world().equals(location.getWorld())) {
@@ -719,8 +730,11 @@ public final class PathWalker {
 		return world == null ? null : world.getName();
 	}
 
-	/** Copies {@code path}'s points, checking they are all in {@code world}. */
-	private static Track copy(PathResult path, World world) {
+	/**
+	 * Copies {@code path}'s points, checking they are all in {@code world}, and
+	 * marks its sneak points.
+	 */
+	private Track copy(PathResult path, World world) {
 		var points = path.getPoints();
 		if (points == null || points.isEmpty()) {
 			throw new IllegalArgumentException("path has no points");
@@ -729,6 +743,7 @@ public final class PathWalker {
 		var xs = new int[n];
 		var ys = new int[n];
 		var zs = new int[n];
+		var sneaks = new boolean[n];
 		for (int i = 0; i < n; i++) {
 			var point = points.get(i);
 			if (point == null || point.getWorld() == null || !point.getWorld().equals(world)) {
@@ -740,7 +755,12 @@ public final class PathWalker {
 			ys[i] = point.getBlockY();
 			zs[i] = point.getBlockZ();
 		}
-		return new Track(path, world, xs, ys, zs, path.canReachFinalPoint());
+		var hinted = path instanceof HintedPathResult h ? h : null;
+		for (int i = 0; i < n; i++) {
+			sneaks[i] = hinted != null && hinted.getMove(i) == PathMove.SNEAK
+					|| clearance.read(world, xs[i], ys[i] + 1, zs[i]).kind() == Kind.FLOOR;
+		}
+		return new Track(path, world, xs, ys, zs, sneaks, path.canReachFinalPoint());
 	}
 
 	/**
@@ -939,7 +959,12 @@ public final class PathWalker {
 		float yaw = horizontal > 1e-6 ? (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f : body.getLookYaw();
 		boolean jump;
 		Movement movement;
-		if (track.isGap(cursor)) {
+		boolean sneak = sneaking(location, level);
+		if (sneak) {
+			// A sneaking body walks: no sprint, no jump.
+			movement = Movement.WALK;
+			jump = false;
+		} else if (track.isGap(cursor)) {
 			movement = canSprintForGaps() || pace == Pace.SPRINT ? Movement.SPRINT : Movement.WALK;
 			jump = onGround && level == track.ys()[cursor - 1] && pastTakeOff(location) >= GAP_TAKEOFF;
 		} else if (line != null) {
@@ -954,11 +979,32 @@ public final class PathWalker {
 					&& stepNeedsJump(cursor, location);
 			jump = step || movement == Movement.SPRINT_JUMP;
 		}
-		writeMovement(yaw, true, jump, movement != Movement.WALK);
+		writeMovement(yaw, true, jump, movement != Movement.WALK, sneak);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
 		controls.setLook(yaw, Math.clamp(pitch, -90f, 90f));
+	}
+
+	/**
+	 * Whether the body sneaks: its current point is a sneak point, or its box
+	 * overlaps one of the two sneak points before it, at that point's level.
+	 */
+	private boolean sneaking(Location location, int level) {
+		var sneaks = track.sneaks();
+		if (sneaks[cursor]) {
+			return true;
+		}
+		double x = location.getX();
+		double z = location.getZ();
+		for (int i = Math.max(0, cursor - 2); i < cursor; i++) {
+			if (sneaks[i] && track.ys()[i] == level && x + BODY_HALF_WIDTH > track.xs()[i]
+					&& x - BODY_HALF_WIDTH < track.xs()[i] + 1 && z + BODY_HALF_WIDTH > track.zs()[i]
+					&& z - BODY_HALF_WIDTH < track.zs()[i] + 1) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Whether the body may sprint for a gap: a pace above walking, and food. */
@@ -1029,9 +1075,10 @@ public final class PathWalker {
 			return false;
 		}
 		var world = track.world();
-		// A door ends the stretch before it.
+		// A door or a sneak point ends the stretch before it.
 		for (int i = from; i <= end; i++) {
-			if (clearance.door(world, xs[i], level, zs[i]) || clearance.door(world, xs[i], level + 1, zs[i])) {
+			if (track.sneaks()[i] || clearance.door(world, xs[i], level, zs[i])
+					|| clearance.door(world, xs[i], level + 1, zs[i])) {
 				if (i <= cursor) {
 					return false;
 				}
@@ -1107,17 +1154,18 @@ public final class PathWalker {
 	 */
 	private void lookAhead(Location location, int level, boolean onGround) {
 		int last = track.size() - 1;
-		if (!onGround || cursor == 0 || cursor >= last) {
+		if (!onGround || cursor == 0 || cursor >= last || sneaking(location, level)) {
 			return;
 		}
 		var ys = track.ys();
-		if (line == null
-				&& (!walkOrStep(cursor) || hasDoor(cursor) || (level != ys[cursor - 1] && level != ys[cursor]))) {
+		if (line == null && (!walkOrStep(cursor) || hasDoor(cursor) || track.sneaks()[cursor]
+				|| (level != ys[cursor - 1] && level != ys[cursor]))) {
 			// The body is not walking or stepping to the current point.
 			return;
 		}
 		int limit = cursor;
-		while (limit < last && limit - cursor < LOOKAHEAD && walkOrStep(limit + 1) && !hasDoor(limit + 1)) {
+		while (limit < last && limit - cursor < LOOKAHEAD && walkOrStep(limit + 1) && !track.sneaks()[limit + 1]
+				&& !hasDoor(limit + 1)) {
 			limit++;
 		}
 		if (limit == cursor) {
@@ -1281,19 +1329,19 @@ public final class PathWalker {
 		lastDoorClick = ticks;
 	}
 
-	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint) {
+	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint, boolean sneak) {
 		controls.setHeading(heading);
 		controls.setForward(forward);
 		controls.setBackward(false);
 		controls.setLeft(false);
 		controls.setRight(false);
 		controls.setJump(jump);
-		controls.setSneak(false);
+		controls.setSneak(sneak);
 		controls.setSprint(sprint);
 	}
 
 	private void neutral() {
-		writeMovement(null, false, false, false);
+		writeMovement(null, false, false, false, false);
 	}
 
 	private WalkStatus finish(WalkStatus end) {

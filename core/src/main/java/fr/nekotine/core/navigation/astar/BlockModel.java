@@ -33,7 +33,10 @@ import org.bukkit.util.BoundingBox;
  * z: a {@link Kind#FLOOR}, whose {@link Reading#low()} is the lowest top of the
  * boxes meeting the footprint and {@link Reading#high()} the highest top of
  * every box, so a bowl keeps its rims (a slab 0.5 and 0.5, stairs 0.5 and 1, a
- * closed bottom trapdoor 0.1875, a cauldron 0.25 and 1);</li>
+ * closed bottom trapdoor 0.1875, a cauldron 0.25 and 1), and whose
+ * {@link Reading#bottom()} is the lowest bottom of every box (a top slab 0.5, a
+ * closed top trapdoor 0.8125, 0 for most blocks): a floor over a body's head
+ * leaves a sneaking body the room under it;</li>
  * <li>boxes only outside the footprint: an {@link Kind#EDGE} cell, whose
  * {@link Reading#faces()} are the faces whose band (from the face to the
  * footprint, the other axis within {@code (0.2, 0.8)}) a box meets: an open
@@ -62,6 +65,12 @@ public final class BlockModel {
 	 * above it is no move.
 	 */
 	public static final double JUMP_RISE = 1.2;
+
+	/**
+	 * The room a sneaking body needs between its floor's high top and the block
+	 * above its head, in blocks: a cell with less room is no place for the body.
+	 */
+	public static final double SNEAK_ROOM = 1.5;
 
 	/** The body's centred footprint on x and z, in block coordinates. */
 	private static final double FOOT_MIN = 0.2;
@@ -110,11 +119,20 @@ public final class BlockModel {
 	 *            for an {@link Kind#EDGE} or a {@link Kind#DOOR}, the faces the
 	 *            body may not cross ({@link #NORTH}, {@link #EAST}, {@link #SOUTH},
 	 *            {@link #WEST} bits); 0 otherwise
+	 * @param bottom
+	 *            for a {@link Kind#FLOOR}, the lowest bottom of its boxes over the
+	 *            whole block, in blocks above the block's bottom: how much room it
+	 *            leaves under it; 0 otherwise
 	 */
-	public record Reading(Kind kind, double low, double high, int faces) {
+	public record Reading(Kind kind, double low, double high, int faces, double bottom) {
 
 		/** A full block. */
 		public static final Reading FULL_FLOOR = new Reading(Kind.FLOOR, 1, 1, 0);
+
+		/** A reading whose {@link #bottom()} is 0. */
+		public Reading(Kind kind, double low, double high, int faces) {
+			this(kind, low, high, faces, 0);
+		}
 
 		/** An open block. */
 		public static final Reading OPEN = new Reading(Kind.OPEN, 1, 1, 0);
@@ -199,6 +217,7 @@ public final class BlockModel {
 	public static Reading ofShape(Collection<BoundingBox> boxes) {
 		double low = Double.POSITIVE_INFINITY;
 		double top = Double.NEGATIVE_INFINITY;
+		double bottom = Double.POSITIVE_INFINITY;
 		int faces = 0;
 		boolean any = false;
 		for (var box : boxes) {
@@ -211,6 +230,7 @@ public final class BlockModel {
 				return Reading.BLOCKED;
 			}
 			top = Math.max(top, box.getMaxY());
+			bottom = Math.min(bottom, box.getMinY());
 			boolean alongX = meets(box.getMinX(), box.getMaxX(), FOOT_MIN, FOOT_MAX);
 			boolean alongZ = meets(box.getMinZ(), box.getMaxZ(), FOOT_MIN, FOOT_MAX);
 			if (alongX && alongZ) {
@@ -238,7 +258,7 @@ public final class BlockModel {
 			return Reading.OPEN;
 		}
 		if (low != Double.POSITIVE_INFINITY) {
-			return new Reading(Kind.FLOOR, Math.max(low, 0), Math.max(top, 0), 0);
+			return new Reading(Kind.FLOOR, Math.max(low, 0), Math.max(top, 0), 0, Math.clamp(bottom, 0, 1));
 		}
 		return new Reading(Kind.EDGE, 1, 1, faces);
 	}

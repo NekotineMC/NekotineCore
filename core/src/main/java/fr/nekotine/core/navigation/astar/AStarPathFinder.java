@@ -48,7 +48,12 @@ import org.bukkit.plugin.Plugin;
  * drops only take outside corners (a lone block, a ledge's corner); onto a wide
  * step or off a straight ledge the path zigzags. A diagonal step also needs the
  * block above the start head free of any door, where a straight step only needs
- * it passable. No swimming, no ladder climbing, no diagonal gap jumps, no jumps
+ * it passable. Under a block that leaves {@link BlockModel#SNEAK_ROOM} blocks
+ * or more but no room to stand (a top slab over a full floor, a full block over
+ * a bottom slab), the body sneaks: such sneak cells are entered and left only
+ * by straight walks on one level within the step height, cost at sneaking speed
+ * at every pace, and hinted {@link fr.nekotine.core.navigation.PathMove#SNEAK}
+ * into them. No swimming, no ladder climbing, no diagonal gap jumps, no jumps
  * off ladders or under a head-hitter; liquids, fences, walls and hazards block.
  * A start or goal inside a non-passable block (a slab, a dirt path) counts from
  * the block above; one in the air, from the first floor up to 3 blocks below.

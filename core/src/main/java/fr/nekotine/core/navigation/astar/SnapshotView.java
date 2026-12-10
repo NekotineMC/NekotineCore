@@ -97,6 +97,11 @@ final class SnapshotView implements BlockView, CellGrid {
 		return reading(x, y, z).high();
 	}
 
+	@Override
+	public double bottom(int x, int y, int z) {
+		return reading(x, y, z).bottom();
+	}
+
 	/**
 	 * @return the block at that position as {@link BlockModel} reads it, each
 	 *         distinct block state read once

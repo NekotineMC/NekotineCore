@@ -64,6 +64,22 @@ import java.util.Arrays;
  * jump's gap columns at every feet level from the lower of y and the landing
  * feet up to y+1, and the landing column's levels it falls through.
  *
+ * <p>
+ * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
+ * {@link Cell#OPEN} feet, and a {@link Cell#SOLID} head block whose lowest box
+ * bottom ({@link CellGrid#bottom}) leaves at least
+ * {@link BlockModel#SNEAK_ROOM} blocks over the floor's high top:
+ * {@code 2 + bottom(head) - high(floor)} (a top slab over a full block, a full
+ * block over a bottom slab). Any head block with a box counts, even one a
+ * standing body would fit under. A sneak cell is entered and left only by
+ * straight walks on the same level ({@link PathMove#SNEAK} into a sneak cell,
+ * {@link PathMove#WALK} out of one): the target is a standable or sneak cell
+ * whose feet are no door, the rise onto it is walked and no lower than minus
+ * the step height, and the move crosses no blocked face at the feet and head
+ * levels. No diagonal, step one level up, drop, gap jump or door move enters or
+ * leaves one (a sneaking body backs off edges, so it would never walk off one);
+ * a start or goal in one is settled as any other.
+ *
  * <h2>Costs</h2>
  *
  * <p>
@@ -73,8 +89,10 @@ import java.util.Arrays;
  * ({@link #WALK_SPEED} over {@link #SPRINT_SPEED} at {@link Pace#SPRINT} and
  * {@link Pace#FASTEST}), a gap jump its horizontal distance at sprint-jump
  * speed ({@link #WALK_SPEED} over {@link #SPRINT_JUMP_SPEED} per block; at
- * {@link Pace#WALK}, 1 per block). The heuristic is the octile distance times
- * the cheapest per-block cost, so it never overestimates.
+ * {@link Pace#WALK}, 1 per block), and a move into or out of a sneak cell its
+ * walking cost at sneaking speed, at every pace ({@link #WALK_COST} over
+ * {@link #SNEAK_SPEED}). The heuristic is the octile distance times the
+ * cheapest per-block cost, so it never overestimates.
  *
  * <h2>Determinism</h2>
  *
@@ -123,6 +141,9 @@ final class AStarSearch {
 	 * (about 3.85 blocks per 12-tick jump).
 	 */
 	static final double SPRINT_JUMP_SPEED = 0.32;
+
+	/** A player's sneaking speed, as a fraction of its walking speed. */
+	static final double SNEAK_SPEED = 0.3;
 
 	private static final int NO_LANDING = Integer.MIN_VALUE;
 
@@ -351,6 +372,13 @@ final class AStarSearch {
 		int z = zs[current];
 		// The top of the floor the body stands on.
 		double top = grid.high(x, y - 1, z);
+		if (sneakable(x, y, z)) {
+			// Out of a sneak cell: only straight walks on the same level.
+			for (int i = 0; i < 4; i++) {
+				sneakMove(current, x, y, z, i, top);
+			}
+			return;
+		}
 		for (int i = 0; i < 4; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
@@ -366,6 +394,8 @@ final class AStarSearch {
 					double cost = (door ? DOOR_COST : WALK_COST) + (how == JUMPED ? STEP_UP_COST - WALK_COST : 0);
 					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost * scale);
 				}
+			} else if (sneakable(nx, y, nz)) {
+				sneakMove(current, x, y, z, i, top);
 			} else if (standable(nx, y + 1, nz)) {
 				int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
 				if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
@@ -412,6 +442,38 @@ final class AStarSearch {
 				diagonalDrop(current, x, y, z, nx, nz);
 			}
 		}
+	}
+
+	/**
+	 * A straight walk on the same level into or out of a sneak cell, along
+	 * direction {@code i}: the target is standable or a sneak cell with no door in
+	 * its feet, the rise onto it walked and no lower than minus the step height,
+	 * and no blocked face crossed at the feet and head levels.
+	 */
+	private void sneakMove(int current, int x, int y, int z, int i, double top) {
+		int nx = x + DX[i];
+		int nz = z + DZ[i];
+		boolean sneak = sneakable(nx, y, nz);
+		if (!sneak && !standable(nx, y, nz) || grid.cell(nx, y, nz) == Cell.DOOR) {
+			return;
+		}
+		double rise = grid.low(nx, y - 1, nz) - top;
+		if (rise < -step - EPSILON || rise(rise, inner(nx, y - 1, nz)) != WALKED
+				|| !crosses(x, z, nx, nz, FACES[i], FACES[(i + 2) & 3], y, y + 1)) {
+			return;
+		}
+		relax(current, nx, y, nz, sneak ? PathMove.SNEAK : PathMove.WALK, WALK_COST / SNEAK_SPEED);
+	}
+
+	/**
+	 * Whether a sneaking body fits there: a {@link Cell#SOLID} floor,
+	 * {@link Cell#OPEN} feet, and a {@link Cell#SOLID} head block leaving at least
+	 * {@link BlockModel#SNEAK_ROOM} blocks over the floor's high top.
+	 */
+	private boolean sneakable(int x, int y, int z) {
+		return grid.cell(x, y - 1, z) == Cell.SOLID && grid.cell(x, y, z) == Cell.OPEN
+				&& grid.cell(x, y + 1, z) == Cell.SOLID
+				&& 2 + grid.bottom(x, y + 1, z) - grid.high(x, y - 1, z) >= BlockModel.SNEAK_ROOM - EPSILON;
 	}
 
 	/**
@@ -852,18 +914,19 @@ final class AStarSearch {
 	 * The grid as the rule's {@link PathRule#passage} overrides it, every block
 	 * read once and cached for the search, so a pure rule is asked at most once per
 	 * block. A cell is cached packed: its ordinal, its faces, and its floor's low
-	 * and high tops in 1/64 of a block. {@link Passage#OPEN} reads as an open cell
-	 * with no face, {@link Passage#FLOOR} as a full block.
+	 * and high tops and lowest bottom in 1/64 of a block. {@link Passage#OPEN}
+	 * reads as an open cell with no face, {@link Passage#FLOOR} as a full block
+	 * (bottom 0).
 	 */
 	private static final class PassageGrid implements CellGrid {
 
 		private static final Cell[] CELLS = Cell.values();
 
-		private static final int FULL = pack(Cell.SOLID, 0, 1, 1);
+		private static final int FULL = pack(Cell.SOLID, 0, 1, 1, 0);
 
-		private static final int OPEN = pack(Cell.OPEN, 0, 1, 1);
+		private static final int OPEN = pack(Cell.OPEN, 0, 1, 1, 0);
 
-		private static final int BLOCKED = pack(Cell.BLOCKED, 0, 1, 1);
+		private static final int BLOCKED = pack(Cell.BLOCKED, 0, 1, 1, 0);
 
 		private final CellGrid grid;
 
@@ -899,6 +962,11 @@ final class AStarSearch {
 			return ((packed(x, y, z) >> 14) & 127) / 64.0;
 		}
 
+		@Override
+		public double bottom(int x, int y, int z) {
+			return ((packed(x, y, z) >> 21) & 127) / 64.0;
+		}
+
 		private int packed(int x, int y, int z) {
 			long key = key(x, y, z);
 			int known = cache.get(key);
@@ -910,8 +978,9 @@ final class AStarSearch {
 			return packed;
 		}
 
-		private static int pack(Cell cell, int faces, double low, double high) {
-			return cell.ordinal() | (faces & 15) << 3 | sixtyFourths(low) << 7 | sixtyFourths(high) << 14;
+		private static int pack(Cell cell, int faces, double low, double high, double bottom) {
+			return cell.ordinal() | (faces & 15) << 3 | sixtyFourths(low) << 7 | sixtyFourths(high) << 14
+					| sixtyFourths(bottom) << 21;
 		}
 
 		private static int sixtyFourths(double top) {
@@ -938,9 +1007,9 @@ final class AStarSearch {
 			}
 			var cell = grid.cell(x, y, z);
 			return switch (cell) {
-				case SOLID -> pack(cell, 0, grid.low(x, y, z), grid.high(x, y, z));
-				case DOOR, EDGE -> pack(cell, grid.faces(x, y, z), 1, 1);
-				default -> pack(cell, 0, 1, 1);
+				case SOLID -> pack(cell, 0, grid.low(x, y, z), grid.high(x, y, z), grid.bottom(x, y, z));
+				case DOOR, EDGE -> pack(cell, grid.faces(x, y, z), 1, 1, 0);
+				default -> pack(cell, 0, 1, 1, 0);
 			};
 		}
 	}
