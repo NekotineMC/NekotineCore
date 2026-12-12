@@ -2137,7 +2137,8 @@ class PathWalkerTest {
 	}
 
 	// Story 7.10: the walker releases its keys while a body slides down a ladder
-	// its path starts on, then walks it once landed.
+	// its walk starts on, until it first lands, then drives: on the ground, and in
+	// the air through a ladder of a walk that has already landed.
 
 	@Test
 	void aBodySlidingDownALadderReleasesItsKeys() {
@@ -2159,6 +2160,90 @@ class PathWalkerTest {
 	}
 
 	@Test
+	void aBodySlidingDownToTheOnlyPointOfAPathReleasesItsKeys() {
+		// A one-point path leaves the cursor at 0: the slide rule fires for the
+		// cursor itself, two blocks above the point in its column.
+		climbable.add("0 2 0");
+		climbable.add("0 3 0");
+		var walker = walker();
+		walker.follow(path(0, 1, 0));
+		body.onGround = false;
+		body.at(0.5, 3.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove past its only point instead of sliding to it");
+	}
+
+	@Test
+	void aBodySlidingDownALadderAboveTheCursorReleasesItsKeys() {
+		// The cursor is the point the ladder hangs over: never landed yet, the
+		// body slides down onto it, not only toward the point before the cursor.
+		climbable.add("0 3 1");
+		var walker = walker();
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		body.onGround = false;
+		body.at(0.5, 3.0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove instead of sliding down onto the cursor's point");
+	}
+
+	@Test
+	void aBodySlidingDownALadderBelowTheAdvancedCursorReleasesItsKeys() {
+		// The cursor advanced past the ladder's point: the body still hangs above
+		// the point before it, in its column, so it slides.
+		climbable.add("0 3 1");
+		var walker = walker();
+		body.at(0.5, 3.0, 1.5);
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2, 0, 1, 3));
+		body.onGround = false;
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove instead of sliding down to the point before the cursor");
+	}
+
+	@Test
+	void aBodyOnALadderAtTheCursorLevelStillDrives() {
+		// Feet in the ladder at the same level as the point before the cursor: not
+		// above its path, so it drives as before.
+		climbable.add("0 1 1");
+		var walker = walker();
+		body.at(0.5, 1.4, 1.5);
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		body.onGround = false;
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "released keys on a ladder at its path's level");
+	}
+
+	@Test
+	void aBodyOnALadderOffThePathColumnStillDrives() {
+		// Two blocks above a ladder hanging beside the path, out of the columns of
+		// the cursor and the point before it: it drives.
+		climbable.add("0 3 -3");
+		var walker = walker();
+		body.at(0.5, 3.0, -2.5);
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		body.onGround = false;
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "released keys on a ladder beside the path");
+	}
+
+	@Test
+	void aBodyThatLandedStillDrivesUpThroughALadder() {
+		// The walk landed first: a jump rising off the ground into a ladder block
+		// above its cursor's point keeps driving, it does not release the keys.
+		climbable.add("0 3 1");
+		var walker = walker();
+		body.at(0.5, 1.0, 0.5);
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2, 0, 1, 3));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "not walking to the ladder to jump");
+		// Airborne two blocks up that point's column: forward and jump stay as the
+		// walker drives them, never neutral.
+		body.onGround = false;
+		body.at(0.5, 3.0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "released keys mid-jump through a ladder");
+	}
+
+	@Test
 	void aBodyInAirNotOnALadderStillDrives() {
 		// Off the ground, feet block not climbable: the walker keeps steering, not
 		// releasing its keys, so the body is not left hanging.
@@ -2166,7 +2251,7 @@ class PathWalkerTest {
 		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
 		body.onGround = false;
 		body.at(0.5, 3.0, 0.5);
-		walker.tick();
-		assertTrue(movement(body.applied()).contains("forward true"), "held keys in the air off a ladder");
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "held keys in the air off a ladder");
 	}
 }

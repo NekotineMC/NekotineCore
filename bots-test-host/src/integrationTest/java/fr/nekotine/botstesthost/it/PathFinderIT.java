@@ -56,7 +56,8 @@ import org.junit.jupiter.api.Test;
  * 90° turn. Story 7.8: thin blocks walked round, an open trapdoor crossed only
  * along its free faces, and a step walked within the step height. Story 7.9:
  * sneak-height gaps under top slabs and over bottom slabs, hinted
- * {@link PathMove#SNEAK}, and none under full blocks.
+ * {@link PathMove#SNEAK}, and none under full blocks. Story 7.10: a start or a
+ * goal on a ladder settles to the ladder's foot.
  */
 class PathFinderIT {
 
@@ -873,7 +874,8 @@ class PathFinderIT {
 	}
 
 	@Test
-	void sneakHeightGapsArePathedWithSneakHints() throws Exception { // Top slabs over the platform: 1.5 blocks of room.
+	void sneakHeightGapsArePathedWithSneakHints() throws Exception {
+		// Top slabs over the platform: 1.5 blocks of room.
 		var slabs = sneakSearch(sneakCorridor(Bukkit.createBlockData("minecraft:stone_slab[type=top]"), null, false),
 				FEET_Y, Pace.FASTEST);
 		assertTrue(slabs.path().canReachFinalPoint(), "no path under the top slabs: " + slabs.points());

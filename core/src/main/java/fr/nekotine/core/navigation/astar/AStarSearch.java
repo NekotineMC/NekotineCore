@@ -83,10 +83,11 @@ import java.util.Arrays;
  * No diagonal, step one level up, drop, gap jump or door move enters or leaves
  * one (a sneaking body backs off edges, so it would never walk off one); a
  * start or goal in one is settled as any other. A start or goal whose feet
- * block is climbable (a ladder or vine, a {@link Cell#EDGE}) and has no
- * {@link Cell#SOLID} floor below settles down the climbable column to its foot
- * (the first block with a solid floor below, or where the column stops), then
- * takes the usual drop of up to {@link #MAX_DROP} blocks from there.
+ * block is climbable (a ladder, which reads {@link Cell#EDGE}, or a vine, which
+ * reads open) and has no {@link Cell#SOLID} floor below settles down the
+ * climbable column to its foot (the first block with a solid floor below, or
+ * where the column stops), then takes the usual drop of up to {@link #MAX_DROP}
+ * blocks from there.
  *
  * <h2>Costs</h2>
  *
