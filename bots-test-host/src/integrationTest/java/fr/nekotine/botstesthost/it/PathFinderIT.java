@@ -873,8 +873,7 @@ class PathFinderIT {
 	}
 
 	@Test
-	void sneakHeightGapsArePathedWithSneakHints() throws Exception {
-		// Top slabs over the platform: 1.5 blocks of room.
+	void sneakHeightGapsArePathedWithSneakHints() throws Exception { // Top slabs over the platform: 1.5 blocks of room.
 		var slabs = sneakSearch(sneakCorridor(Bukkit.createBlockData("minecraft:stone_slab[type=top]"), null, false),
 				FEET_Y, Pace.FASTEST);
 		assertTrue(slabs.path().canReachFinalPoint(), "no path under the top slabs: " + slabs.points());
@@ -909,5 +908,47 @@ class PathFinderIT {
 		// Full blocks over the platform: no room.
 		var full = sneakSearch(sneakCorridor(Material.STONE.createBlockData(), null, false), FEET_Y, Pace.FASTEST);
 		assertFalse(full.path().canReachFinalPoint(), "a path under full blocks: " + full.points());
+	}
+
+	/**
+	 * A climbable ladder column at {@code dx, dz} from {@code FEET_Y} to
+	 * {@code height - 1} up.
+	 */
+	private static Consumer<Structure> ladderColumn(int dx, int dz, int height) {
+		return structure -> {
+			for (int i = 0; i < height; i++) {
+				var block = structure.world.getBlockAt(structure.cx + dx, FEET_Y + i, structure.cz + dz);
+				block.setBlockData(ladder(false), false);
+				structure.placed.add(block);
+			}
+		};
+	}
+
+	@Test
+	void aStartOnALadderIsSettledToItsFoot() throws Exception {
+		var structure = structure();
+		try {
+			var search = find(structure, ladderColumn(0, -6, 6), 0, FEET_Y + 5, -6, 0, FEET_Y, 6, PathRule.ANY, s -> {
+			});
+			var path = search.result();
+			assertTrue(path.canReachFinalPoint(), "a ladder start is not reached: " + points(path));
+			assertEquals(point(structure, 0, FEET_Y, -6), points(path).getFirst(), "start not the ladder's foot");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aGoalOnALadderIsSettledToItsFoot() throws Exception {
+		var structure = structure();
+		try {
+			var search = find(structure, ladderColumn(0, 6, 6), 0, FEET_Y, -6, 0, FEET_Y + 5, 6, PathRule.ANY, s -> {
+			});
+			var path = search.result();
+			assertTrue(path.canReachFinalPoint(), "a ladder goal is not reached: " + points(path));
+			assertEquals(point(structure, 0, FEET_Y, 6), Point.of(path.getFinalPoint()), "goal not the ladder's foot");
+		} finally {
+			clear(structure);
+		}
 	}
 }

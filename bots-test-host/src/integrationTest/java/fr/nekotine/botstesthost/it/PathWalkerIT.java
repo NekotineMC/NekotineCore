@@ -283,6 +283,69 @@ class PathWalkerIT {
 	}
 
 	@Test
+	void theBotSlidesDownALadderItStartsOn() throws Exception {
+		ladderSlideWalk("minecraft:ladder[facing=west]");
+	}
+
+	@Test
+	void theBotSlidesDownVinesItStartsOn() throws Exception {
+		ladderSlideWalk("minecraft:vine[east=true]");
+	}
+
+	/**
+	 * A 1-wide shaft against a stone wall with a 6-high climbable column (the given
+	 * block) at dx 0, dz 0, from {@code FEET_Y} up: the bot is spawned in the top
+	 * block, finds a path along the floor to (0, {@code FEET_Y}, 6) and walks it at
+	 * the fastest pace. Asserts the path starts at the column's foot, the bot
+	 * arrives on the floor with no stuck, no {@code PlayerFailMoveEvent} and its
+	 * health unchanged (it slid, so it took no fall damage).
+	 */
+	private static void ladderSlideWalk(String climbableBlock) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var data = Bukkit.createBlockData(climbableBlock);
+			PaperServer.onMain(() -> {
+				structure.platform();
+				// The wall the column hangs on, from dz 0 to 6.
+				structure.fill(1, FEET_Y, 0, 1, FEET_Y + 5, 6);
+				for (int dy = 0; dy <= 5; dy++) {
+					place(structure, 0, FEET_Y + dy, 0, data);
+				}
+				return null;
+			});
+			var bot = PaperServer.onMain(() -> roster.spawn(NAME, at(structure, 0, FEET_Y + 5, 0)));
+			double start = PaperServer.onMain(() -> bot.player().getHealth());
+			PaperServer.awaitTicks(10);
+			register(events);
+			var goal = at(structure, 0, FEET_Y, 6);
+			var path = find(bot, goal, Pace.FASTEST);
+			assertTrue(path.canReachFinalPoint(), "the goal is not reached from the column: " + path.getPoints());
+			assertEquals(new Point(structure.cx, FEET_Y, structure.cz), Point.of(path.getPoints().getFirst()),
+					"the path does not start at the foot: " + path.getPoints());
+			walk = start(bot, w -> {
+				w.setPace(Pace.FASTEST);
+				w.follow(path);
+			});
+			awaitDone(walk);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					"not a clean slide and walk: " + run.phases());
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					"arrived away from the goal");
+			assertEquals(start, PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					"took fall damage sliding down the column");
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
 	void theCourseIsWalkedTheSameWayThreeTimes() throws Exception {
 		var first = walkCourse(false);
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), first.phases());

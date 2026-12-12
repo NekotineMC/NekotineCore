@@ -44,7 +44,9 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@code null}); once stopped, it then writes nothing until it gets a new path
  * or goal. It holds sneak through sneak points (see Paths), with sprint and
  * jump released there. The walker never swims, climbs, closes doors, teleports
- * or sets velocity: the body's own physics move it.
+ * or sets velocity; on a climbable block it starts on (a ladder or vine) above
+ * its own path it releases its keys and the body slides down: the body's own
+ * physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -310,6 +312,11 @@ public final class PathWalker {
 		/** @return whether the block at that position is a door, open or closed */
 		boolean door(World world, int x, int y, int z);
 
+		/** @return whether a body in the block at that position slides down it */
+		default boolean climbable(World world, int x, int y, int z) {
+			return false;
+		}
+
 		/**
 		 * @return what the block at that position is to the body, as A* reads it
 		 *         ({@link BlockModel#read}), before any rule override;
@@ -332,6 +339,12 @@ public final class PathWalker {
 		@Override
 		public boolean door(World world, int x, int y, int z) {
 			return Tag.DOORS.isTagged(world.getBlockAt(x, y, z).getType());
+		}
+
+		@Override
+		public boolean climbable(World world, int x, int y, int z) {
+			var data = data(world, x, y, z);
+			return data != null && Tag.CLIMBABLE.isTagged(data.getMaterial());
 		}
 
 		@Override
@@ -674,10 +687,42 @@ public final class PathWalker {
 		} else if (++stall >= stuckTicks) {
 			return finish(WalkStatus.STUCK);
 		}
-		drive(location, level, onGround);
-		openDoor(location);
+		if (descending(level, onGround, location)) {
+			// Off the ground, on a ladder above its own path: release the keys and let
+			// the body slide down the column before walking.
+			neutral();
+		} else {
+			drive(location, level, onGround);
+			openDoor(location);
+		}
 		searchIfMoved();
 		return status;
+	}
+
+	/**
+	 * Whether the body is a falling climber: off the ground, feet in a climbable
+	 * block, and the cursor or the point before it below it in the same column, so
+	 * its own physics slide it down the ladder to the path before it walks.
+	 */
+	private boolean descending(int level, boolean onGround, Location location) {
+		if (onGround) {
+			return false;
+		}
+		var world = track.world();
+		int x = location.getBlockX();
+		int z = location.getBlockZ();
+		if (!clearance.climbable(world, x, level, z)) {
+			return false;
+		}
+		var xs = track.xs();
+		var ys = track.ys();
+		var zs = track.zs();
+		for (int j = cursor; j >= cursor - 1; j--) {
+			if (j >= 0 && xs[j] == x && zs[j] == z && ys[j] < level) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

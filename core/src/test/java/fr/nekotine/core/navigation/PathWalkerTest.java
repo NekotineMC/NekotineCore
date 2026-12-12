@@ -292,6 +292,11 @@ class PathWalkerTest {
 	private final Set<String> anyDoors = new HashSet<>();
 
 	/**
+	 * Blocks of the fake world a body slides down, as a ladder or vine, by "x y z".
+	 */
+	private final Set<String> climbable = new HashSet<>();
+
+	/**
 	 * Blocks of the fake world that are neither floors nor passable, by "x y z".
 	 */
 	private final Set<String> blocked = new HashSet<>();
@@ -325,6 +330,11 @@ class PathWalkerTest {
 		@Override
 		public boolean door(World w, int x, int y, int z) {
 			return anyDoors.contains(x + " " + y + " " + z);
+		}
+
+		@Override
+		public boolean climbable(World w, int x, int y, int z) {
+			return climbable.contains(x + " " + y + " " + z);
 		}
 
 		@Override
@@ -2124,5 +2134,39 @@ class PathWalkerTest {
 		walker.tick();
 		var applied = movement(body.applied());
 		assertEquals(sneaking(yawTo(9, 5)), applied, "took a line out of the sneak point");
+	}
+
+	// Story 7.10: the walker releases its keys while a body slides down a ladder
+	// its path starts on, then walks it once landed.
+
+	@Test
+	void aBodySlidingDownALadderReleasesItsKeys() {
+		// The path starts at a ladder's foot at level 1; the body begins off the
+		// ground two blocks up that ladder's column, with no key pressed.
+		climbable.add("0 2 0");
+		climbable.add("0 3 0");
+		var walker = walker();
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		body.onGround = false;
+		body.at(0.5, 3.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove instead of sliding down the ladder");
+		// Once landed on the ground at the foot, it walks the path.
+		body.onGround = true;
+		body.at(0.5, 1.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "did not walk once landed");
+	}
+
+	@Test
+	void aBodyInAirNotOnALadderStillDrives() {
+		// Off the ground, feet block not climbable: the walker keeps steering, not
+		// releasing its keys, so the body is not left hanging.
+		var walker = walker();
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		body.onGround = false;
+		body.at(0.5, 3.0, 0.5);
+		walker.tick();
+		assertTrue(movement(body.applied()).contains("forward true"), "held keys in the air off a ladder");
 	}
 }
