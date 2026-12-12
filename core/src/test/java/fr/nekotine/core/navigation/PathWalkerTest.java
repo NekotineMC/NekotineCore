@@ -2254,4 +2254,29 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, walker.tick());
 		assertEquals(walking(0f, false), movement(body.applied()), "held keys in the air off a ladder");
 	}
+
+	@Test
+	void aReusedWalkerSlidesDownTheLadderItsNewWalkStartsOn() {
+		// A reused walker that landed on its first walk starts a new one while
+		// airborne up a ladder: starting the walk re-arms the descent rule, so it
+		// slides again. Without the reset, its landed flag would stay true and it
+		// would drive (as RoamingBrain's leave-walk after a landed roam would).
+		climbable.add("0 2 0");
+		climbable.add("0 3 0");
+		var walker = walker();
+		// First walk: a grounded tick lands it, then the walker is stopped.
+		body.onGround = true;
+		body.at(0.5, 1.0, 0.5);
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "not walking before it landed");
+		walker.stop();
+		body.applied();
+		// New walk on the same path, the body again two blocks up the ladder column.
+		walker.follow(path(0, 1, 0, 0, 1, 1, 0, 1, 2));
+		body.onGround = false;
+		body.at(0.5, 3.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "the reused walker drove instead of sliding");
+	}
 }

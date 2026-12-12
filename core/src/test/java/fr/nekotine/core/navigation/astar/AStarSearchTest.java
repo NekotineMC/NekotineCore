@@ -1477,7 +1477,10 @@ class AStarSearchTest {
 
 	@Test
 	void aStartOnALadderOrVineSettlesToItsFoot() {
-		// A ladder 5 high, then a vine 6 high: the feet land on the floor at the foot.
+		// The same generic climbable column at heights 5 and 6, mirroring the
+		// matrix's ladder- and vine-start rows: the feet land on the floor at the
+		// foot. The fake grid cannot tell materials apart; the ladder-vs-vine
+		// reading is covered by PathFinderIT and PathWalkerIT's vine slide IT.
 		for (int height : new int[]{5, 6}) {
 			var result = search(ladderColumn(height), PathRule.ANY, new Point(0, height, 0), new Point(5, 1, 5));
 			assertTrue(result.reached(), height + "-high column: not reached: " + points(result));
