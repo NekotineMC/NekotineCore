@@ -14,8 +14,10 @@ import fr.nekotine.core.navigation.Passage;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
 import org.junit.jupiter.api.Test;
@@ -76,6 +78,7 @@ class AStarSearchTest {
 		final int maxY;
 		final Map<Long, Cell> cells = new HashMap<>();
 		final Map<Long, BlockModel.Reading> readings = new HashMap<>();
+		final Set<Long> climbable = new HashSet<>();
 
 		Grid(int minX, int minZ, int floorY, int maxX, int maxZ) {
 			this.minX = minX;
@@ -117,6 +120,23 @@ class AStarSearchTest {
 				readings.put(AStarSearch.key(x, level, z), reading);
 			}
 			return this;
+		}
+
+		/** Marks a box of cells climbable, as a ladder or vine column: a slide. */
+		Grid climb(int x1, int y1, int z1, int x2, int y2, int z2) {
+			for (int x = x1; x <= x2; x++) {
+				for (int y = y1; y <= y2; y++) {
+					for (int z = z1; z <= z2; z++) {
+						climbable.add(AStarSearch.key(x, y, z));
+					}
+				}
+			}
+			return this;
+		}
+
+		@Override
+		public boolean climbable(int x, int y, int z) {
+			return climbable.contains(AStarSearch.key(x, y, z));
 		}
 
 		@Override
@@ -1443,5 +1463,62 @@ class AStarSearchTest {
 			assertEquals(PathMove.WALK, out.moves()[1]);
 			assertCrossedOnlyThrough(out, cell, 0);
 		}
+	}
+
+	// Story 7.10: a start or goal in a climbable column settles to its foot.
+
+	/**
+	 * A field with a full floor and a climbable column at (0, 0) from y 1 to
+	 * {@code height}.
+	 */
+	private static Grid ladderColumn(int height) {
+		return new Grid(5, 5).climb(0, 1, 0, 0, height, 0);
+	}
+
+	@Test
+	void aStartOnALadderOrVineSettlesToItsFoot() {
+		// The same generic climbable column at heights 5 and 6, mirroring the
+		// matrix's ladder- and vine-start rows: the feet land on the floor at the
+		// foot. The fake grid cannot tell materials apart; the ladder-vs-vine
+		// reading is covered by PathFinderIT and PathWalkerIT's vine slide IT.
+		for (int height : new int[]{5, 6}) {
+			var result = search(ladderColumn(height), PathRule.ANY, new Point(0, height, 0), new Point(5, 1, 5));
+			assertTrue(result.reached(), height + "-high column: not reached: " + points(result));
+			assertEquals(new Point(0, 1, 0), points(result).getFirst(), height + "-high column: not at the foot");
+		}
+	}
+
+	@Test
+	void aShortColumnSettlesDownTheLadderThenDrops() {
+		// The ladder occupies y 3..6 with air at y 1 and 2 over the floor at y 0: the
+		// start at the top slides down the ladder to y 2, then drops to the floor.
+		var grid = new Grid(5, 5).climb(0, 3, 0, 0, 6, 0);
+		var result = search(grid, PathRule.ANY, new Point(0, 6, 0), new Point(5, 1, 5));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(new Point(0, 1, 0), points(result).getFirst(), "start not settled to the floor");
+	}
+
+	@Test
+	void airWithNoLadderStillSettlesNothingAndGivesAPartialPath() {
+		// Feet in air 5 above the floor, not climbable: unchanged, so unreachable.
+		var result = search(new Grid(5, 5), PathRule.ANY, new Point(0, 5, 0), new Point(5, 1, 5));
+		assertFalse(result.reached(), "the airborne start reached the goal: " + points(result));
+		assertEquals(new Point(0, 5, 0), points(result).getFirst(), "the start was settled");
+	}
+
+	@Test
+	void aGoalOnALadderIsSettledToItsFoot() {
+		var result = search(ladderColumn(5), PathRule.ANY, new Point(5, 1, 5), new Point(0, 5, 0));
+		assertTrue(result.reached(), "goal not reached: " + points(result));
+		assertEquals(new Point(0, 1, 0), last(result), "goal not settled to the foot");
+	}
+
+	@Test
+	void aRuleThatOverridesALadderIsNotClimbedDown() {
+		// The start block overridden OPEN: no longer climbable, so no settle, partial.
+		var rule = passages(Map.of(new Point(0, 5, 0), Passage.OPEN));
+		var result = search(ladderColumn(5), covering(0, 0, 0, 5, 10, 5), rule, new Point(0, 5, 0), new Point(5, 1, 5));
+		assertFalse(result.reached(), "an OPEN override was still slid down: " + points(result));
+		assertEquals(new Point(0, 5, 0), points(result).getFirst(), "the override changed the settle");
 	}
 }

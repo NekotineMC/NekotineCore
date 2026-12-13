@@ -5,6 +5,8 @@ import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.ChunkSnapshot;
+import org.bukkit.Material;
+import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 
@@ -100,6 +102,18 @@ final class SnapshotView implements BlockView, CellGrid {
 	@Override
 	public double bottom(int x, int y, int z) {
 		return reading(x, y, z).bottom();
+	}
+
+	@Override
+	public boolean climbable(int x, int y, int z) {
+		var data = getBlockData(x, y, z);
+		if (data == null) {
+			return false;
+		}
+		// Tag.CLIMBABLE holds scaffolding, but a body there only descends while
+		// sneaking: it does not slide on its own.
+		var material = data.getMaterial();
+		return material != Material.SCAFFOLDING && Tag.CLIMBABLE.isTagged(material);
 	}
 
 	/**

@@ -63,7 +63,8 @@ import org.junit.jupiter.api.Test;
  * rods, chains and a pane post, on and across trapdoor and slab floors, and up
  * a full-block step with no jump within its step height. Story 7.9: it sneaks
  * through sneak-height gaps under top slabs and over bottom slabs under full
- * blocks, on hinted and plain paths.
+ * blocks, on hinted and plain paths. Story 7.10: a bot spawned up a ladder or
+ * vines slides down to its path's foot before it walks, with no fall damage.
  */
 class PathWalkerIT {
 
@@ -207,6 +208,15 @@ class PathWalkerIT {
 	}
 
 	/**
+	 * Searches from a feet location rather than a bot's body, so the start of the
+	 * path cannot depend on how long the search takes to run; {@code pace} is what
+	 * the walk will start at.
+	 */
+	private static PathResult find(Location from, Location to, Pace pace) throws Exception {
+		return PaperServer.onMain(() -> finder().find(from, to, PathRule.ANY, pace)).get(10, TimeUnit.SECONDS);
+	}
+
+	/**
 	 * Builds a walker on the bot, gives it its first order and starts ticking it,
 	 * running {@code before} at each tick before the walker.
 	 */
@@ -276,6 +286,103 @@ class PathWalkerIT {
 					"not over both steps: " + run.feet());
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotSlidesDownALadderItStartsOn() throws Exception {
+		ladderSlideWalk("minecraft:ladder[facing=west]");
+	}
+
+	@Test
+	void theBotSlidesDownVinesItStartsOn() throws Exception {
+		ladderSlideWalk("minecraft:vine[east=true]");
+	}
+
+	/**
+	 * A 1-wide shaft against a stone wall with a 6-high climbable column (the given
+	 * block) at dx 0, dz 0, from {@code FEET_Y} up: the path along the floor to (0,
+	 * {@code FEET_Y}, 6) is searched from the column's top block, then the bot is
+	 * spawned there and starts walking it at the fastest pace in the same
+	 * main-thread step, so the walk always starts with the body still up the
+	 * column. Asserts the path starts at the column's foot, the forward key was
+	 * released down to the foot-level block, and the bot arrives on the floor with
+	 * no stuck, no {@code PlayerFailMoveEvent} and its health unchanged (it slid,
+	 * so it took no fall damage).
+	 */
+	private static void ladderSlideWalk(String climbableBlock) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		// Per walk tick, before the walker ran: whether the bot was on the ground.
+		var grounded = new ArrayList<Boolean>();
+		Walk walk = null;
+		try {
+			var data = Bukkit.createBlockData(climbableBlock);
+			PaperServer.onMain(() -> {
+				structure.platform();
+				// The wall the column hangs on, from dz 0 to 6.
+				structure.fill(1, FEET_Y, 0, 1, FEET_Y + 5, 6);
+				for (int dy = 0; dy <= 5; dy++) {
+					place(structure, 0, FEET_Y + dy, 0, data);
+				}
+				return null;
+			});
+			var goal = at(structure, 0, FEET_Y, 6);
+			// Searched from the spawn location, before the bot exists: a body already
+			// sliding down the column would make the path, and where the walk starts,
+			// depend on how long the search takes.
+			var top = at(structure, 0, FEET_Y + 5, 0);
+			var path = find(top, goal, Pace.FASTEST);
+			assertTrue(path.canReachFinalPoint(), "the goal is not reached from the column: " + path.getPoints());
+			assertEquals(new Point(structure.cx, FEET_Y, structure.cz), Point.of(path.getPoints().getFirst()),
+					"the path does not start at the foot: " + path.getPoints());
+			register(events);
+			// Spawned, its health read and its walk ordered in one main-thread step, so
+			// no tick slides the body down before the walker takes it over.
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, top);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(Pace.FASTEST);
+					w.follow(path);
+				}, w -> grounded.add(w.bot.player().isOnGround()));
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			var forward = PaperServer.onMain(() -> List.copyOf(w.forwardHeld));
+			var landed = PaperServer.onMain(() -> List.copyOf(grounded));
+			var at = PaperServer.onMain(() -> List.copyOf(w.locations));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					"not a clean slide and walk: " + run.phases());
+			// The walk must have started up the column: the walker then released the
+			// keys while the body slid down the ladder cells above the path's level, and
+			// drove only from the foot-level cell (where the matrix's "Not above" row puts
+			// it back on the ground's drive) until it landed. Without the descent rule the
+			// forward key is held from the first tick, high in the column.
+			assertTrue(run.feet().getFirst().y() > FEET_Y + 1, "the walk did not start up the column: " + run.feet());
+			int foot = -1;
+			for (int i = 0; i < at.size(); i++) {
+				if (at.get(i).getBlockY() <= FEET_Y) {
+					foot = i;
+					break;
+				}
+			}
+			assertTrue(foot > 0, "the bot never slid to the foot level: " + at);
+			assertFalse(forward.subList(0, foot).contains(true), "held forward while sliding above the foot: feet "
+					+ run.feet() + ", forward " + forward + ", landed " + landed);
+			assertTrue(landed.indexOf(true) >= foot, "the bot stood on the ground above the foot level: " + landed);
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					"arrived away from the goal");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					"took fall damage sliding down the column");
+			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 		} finally {
 			cleanUp(roster, events, walk);
 			clear(structure);

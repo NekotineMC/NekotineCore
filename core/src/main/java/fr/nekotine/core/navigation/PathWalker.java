@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -44,7 +45,9 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@code null}); once stopped, it then writes nothing until it gets a new path
  * or goal. It holds sneak through sneak points (see Paths), with sprint and
  * jump released there. The walker never swims, climbs, closes doors, teleports
- * or sets velocity: the body's own physics move it.
+ * or sets velocity; on a climbable block it starts a walk on (a ladder or vine)
+ * above its own path it releases its keys and the body slides down until it
+ * first lands: the body's own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -311,6 +314,14 @@ public final class PathWalker {
 		boolean door(World world, int x, int y, int z);
 
 		/**
+		 * @return whether a body in the block at that position slides down it; not
+		 *         scaffolding, which a body only descends while sneaking
+		 */
+		default boolean climbable(World world, int x, int y, int z) {
+			return false;
+		}
+
+		/**
 		 * @return what the block at that position is to the body, as A* reads it
 		 *         ({@link BlockModel#read}), before any rule override;
 		 *         {@link Kind#BLOCKED} where it is not known
@@ -332,6 +343,18 @@ public final class PathWalker {
 		@Override
 		public boolean door(World world, int x, int y, int z) {
 			return Tag.DOORS.isTagged(world.getBlockAt(x, y, z).getType());
+		}
+
+		@Override
+		public boolean climbable(World world, int x, int y, int z) {
+			var data = data(world, x, y, z);
+			if (data == null) {
+				return false;
+			}
+			// Tag.CLIMBABLE holds scaffolding, but a body there only descends while
+			// sneaking: it does not slide on its own.
+			var material = data.getMaterial();
+			return material != Material.SCAFFOLDING && Tag.CLIMBABLE.isTagged(material);
 		}
 
 		@Override
@@ -478,7 +501,13 @@ public final class PathWalker {
 	private int generation;
 
 	/** A search result waiting for the next tick. */
-	private Landed landed;
+	private Landed pending;
+
+	/**
+	 * Whether the body has stood on the ground since this walk started: a walk that
+	 * starts up a climbable column slides down it until the first such tick.
+	 */
+	private boolean landed;
 
 	private record Landed(PathResult path, Throwable error, Location goal) {
 	}
@@ -538,9 +567,14 @@ public final class PathWalker {
 			throw new IllegalArgumentException("path is null");
 		}
 		var copy = copy(path, body.getLocation().getWorld());
+		var starting = status != WalkStatus.WALKING;
 		leaveGoalMode();
 		adopt(copy, null);
 		stall = 0;
+		if (starting) {
+			// A new walk: its descent rule is armed until the body first lands.
+			landed = false;
+		}
 		status = WalkStatus.WALKING;
 	}
 
@@ -574,6 +608,8 @@ public final class PathWalker {
 			cursor = 0;
 			stall = 0;
 			best = Double.POSITIVE_INFINITY;
+			// A new walk: its descent rule is armed until the body first lands.
+			landed = false;
 			status = WalkStatus.WALKING;
 		}
 		this.goal = goal.clone();
@@ -616,9 +652,15 @@ public final class PathWalker {
 			return status;
 		}
 		var location = body.getLocation();
-		if (landed != null) {
-			var result = landed;
-			landed = null;
+		boolean onGround = body.isOnGround();
+		if (onGround) {
+			// From the first tick with the body on the ground, the walk has landed: the
+			// descent rule is done, a later jump through a ladder keeps driving.
+			landed = true;
+		}
+		if (pending != null) {
+			var result = pending;
+			pending = null;
 			if (!take(result, location) && track == null) {
 				return finish(WalkStatus.STUCK);
 			}
@@ -634,7 +676,6 @@ public final class PathWalker {
 		if (!track.world().equals(location.getWorld())) {
 			return finish(WalkStatus.STUCK);
 		}
-		boolean onGround = body.isOnGround();
 		int level = level(location, onGround);
 		int last = track.size() - 1;
 		int start = cursor;
@@ -674,10 +715,45 @@ public final class PathWalker {
 		} else if (++stall >= stuckTicks) {
 			return finish(WalkStatus.STUCK);
 		}
-		drive(location, level, onGround);
-		openDoor(location);
+		if (descending(level, onGround, location)) {
+			// Off the ground, on a ladder above its own path: release the keys and let
+			// the body slide down the column before walking.
+			neutral();
+		} else {
+			drive(location, level, onGround);
+			openDoor(location);
+		}
 		searchIfMoved();
 		return status;
+	}
+
+	/**
+	 * Whether the body is a falling climber: this walk has not landed yet, the body
+	 * is off the ground, feet in a climbable block, and the cursor or the point
+	 * before it below it in the same column, so its own physics slide it down the
+	 * ladder to the path before it walks. Once the body has stood on the ground in
+	 * this walk, the rule never fires again: a jump rising through a ladder keeps
+	 * driving.
+	 */
+	private boolean descending(int level, boolean onGround, Location location) {
+		if (landed || onGround) {
+			return false;
+		}
+		var world = track.world();
+		int x = location.getBlockX();
+		int z = location.getBlockZ();
+		if (!clearance.climbable(world, x, level, z)) {
+			return false;
+		}
+		var xs = track.xs();
+		var ys = track.ys();
+		var zs = track.zs();
+		for (int j = cursor; j >= cursor - 1; j--) {
+			if (j >= 0 && xs[j] == x && zs[j] == z && ys[j] < level) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -818,7 +894,7 @@ public final class PathWalker {
 		searchedGoal = null;
 		trackGoal = null;
 		searching = false;
-		landed = null;
+		pending = null;
 	}
 
 	/** Starts a search to the current goal. */
@@ -840,7 +916,7 @@ public final class PathWalker {
 				return;
 			}
 			searching = false;
-			landed = new Landed(path, error, target);
+			pending = new Landed(path, error, target);
 		});
 	}
 

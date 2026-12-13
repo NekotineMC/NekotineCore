@@ -82,7 +82,12 @@ import java.util.Arrays;
  * a full floor next to a bottom-slab sneak cell under a full block is no move).
  * No diagonal, step one level up, drop, gap jump or door move enters or leaves
  * one (a sneaking body backs off edges, so it would never walk off one); a
- * start or goal in one is settled as any other.
+ * start or goal in one is settled as any other. A start or goal whose feet
+ * block is climbable (a ladder, which reads {@link Cell#EDGE}, or a vine, which
+ * reads open) and has no {@link Cell#SOLID} floor below settles down the
+ * climbable column to its foot (the first block with a solid floor below, or
+ * where the column stops), then takes the usual drop of up to {@link #MAX_DROP}
+ * blocks from there.
  *
  * <h2>Costs</h2>
  *
@@ -286,7 +291,8 @@ final class AStarSearch {
 	 * a non-passable block whose two blocks above are passable (e.g. standing on a
 	 * slab or a dirt path) moves up one block first; one with no solid floor below
 	 * (e.g. mid-jump) moves down to the first standable block within
-	 * {@link #MAX_DROP} blocks, if any.
+	 * {@link #MAX_DROP} blocks, if any. One whose feet block is climbable (a ladder
+	 * or vine) settles down its column first, then drops as before.
 	 *
 	 * @param pace
 	 *            the pace the path is for: which gap jumps it may take, and the
@@ -320,6 +326,11 @@ final class AStarSearch {
 
 	/** @return the feet y a body at that block stands at, see {@link #search}. */
 	private static int settle(CellGrid grid, int x, int y, int z) {
+		// A body in a climbable block with no floor below (a ladder or vine) slides
+		// to the foot of the column before the usual checks drop it further.
+		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && grid.cell(x, y - 1, z) != Cell.SOLID) {
+			y--;
+		}
 		if (!grid.cell(x, y, z).passable()) {
 			return grid.cell(x, y + 1, z).passable() && grid.cell(x, y + 2, z).passable() ? y + 1 : y;
 		}
@@ -945,6 +956,9 @@ final class AStarSearch {
 
 		private static final int BLOCKED = pack(Cell.BLOCKED, 0, 1, 1, 0);
 
+		/** The packed cell's climbable flag: a block the body slides down. */
+		private static final int CLIMBABLE = 1 << 28;
+
 		private final CellGrid grid;
 
 		private final BlockView view;
@@ -982,6 +996,11 @@ final class AStarSearch {
 		@Override
 		public double bottom(int x, int y, int z) {
 			return ((packed(x, y, z) >> 21) & 127) / 64.0;
+		}
+
+		@Override
+		public boolean climbable(int x, int y, int z) {
+			return (packed(x, y, z) & CLIMBABLE) != 0;
 		}
 
 		private int packed(int x, int y, int z) {
@@ -1023,11 +1042,14 @@ final class AStarSearch {
 				}
 			}
 			var cell = grid.cell(x, y, z);
-			return switch (cell) {
+			int packed = switch (cell) {
 				case SOLID -> pack(cell, 0, grid.low(x, y, z), grid.high(x, y, z), grid.bottom(x, y, z));
 				case DOOR, EDGE -> pack(cell, grid.faces(x, y, z), 1, 1, 0);
 				default -> pack(cell, 0, 1, 1, 0);
 			};
+			// Climbable only where the rule leaves the block's own reading standing; an
+			// override (OPEN, FLOOR, BLOCKED) returned above is never a ladder.
+			return grid.climbable(x, y, z) ? packed | CLIMBABLE : packed;
 		}
 	}
 

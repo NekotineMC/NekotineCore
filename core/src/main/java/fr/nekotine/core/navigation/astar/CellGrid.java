@@ -42,4 +42,13 @@ interface CellGrid {
 	default double bottom(int x, int y, int z) {
 		return 0;
 	}
+
+	/**
+	 * @return whether a body whose feet are in this block slides down it, and a
+	 *         start or goal there settles to its foot; not scaffolding, which a
+	 *         body only descends while sneaking; {@code false} by default
+	 */
+	default boolean climbable(int x, int y, int z) {
+		return false;
+	}
 }
