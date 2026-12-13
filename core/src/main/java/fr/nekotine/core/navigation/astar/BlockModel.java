@@ -18,13 +18,17 @@ import org.bukkit.util.BoundingBox;
  * <h2>Shapes</h2>
  *
  * <p>
- * Tags and materials come first: wooden doors are {@link Kind#DOOR}s; fences,
- * walls and fence gates, liquids and hazards (fire, campfires, magma, cactus,
- * cobweb, powder snow, berry bushes, wither roses, dripstone, sulfur spikes)
- * are {@link Kind#BLOCKED}; carpets are {@link Kind#OPEN}. The blocks whose
- * collision shape depends on their position are classified by material too
- * (moving pistons and bamboo block, scaffolding is a full floor, firefly bushes
- * are open). Every other block is read from its collision shape, the boxes of
+ * Tags and materials come first: wooden doors are {@link Kind#DOOR}s; fence
+ * gates, liquids and hazards (fire, campfires, magma, cactus, cobweb, powder
+ * snow, berry bushes, wither roses, dripstone, sulfur spikes) are
+ * {@link Kind#BLOCKED}; fences and walls are {@link Kind#POST}s, thin posts
+ * that a body passes beside (see {@link #postGap}) through their collision
+ * {@link Footprint}; carpets are {@link Kind#OPEN}. A waterlogged fence or wall
+ * blocks. Glass panes, iron bars and chains are no posts: they keep the reading
+ * of their collision shape. The blocks whose collision shape depends on their
+ * position are classified by material too (moving pistons and bamboo block,
+ * scaffolding is a full floor, firefly bushes are open). Every other block is
+ * read from its collision shape, the boxes of
  * {@link BlockData#getCollisionShape}, in block coordinates:
  * <ul>
  * <li>no box: {@link Kind#OPEN};</li>
@@ -72,6 +76,21 @@ public final class BlockModel {
 	 */
 	public static final double SNEAK_ROOM = 1.5;
 
+	/**
+	 * Half the body's width, in blocks: its box spans this much on either side of
+	 * its centre.
+	 */
+	public static final double BODY_HALF_WIDTH = 0.3;
+
+	/**
+	 * How far the body's box must still overlap its floor when passing a post, in
+	 * blocks.
+	 */
+	public static final double FLOOR_OVERLAP = 0.05;
+
+	/** The narrowest gap between posts a body fits through, in blocks. */
+	public static final double POST_SLACK = 0.1;
+
 	/** The body's centred footprint on x and z, in block coordinates. */
 	private static final double FOOT_MIN = 0.2;
 
@@ -99,9 +118,34 @@ public final class BlockModel {
 
 		/**
 		 * Neither a floor nor passable: no data (outside the world or an unloaded
-		 * chunk), liquids, fences, walls, hazards.
+		 * chunk), liquids, fence gates, hazards.
 		 */
-		BLOCKED
+		BLOCKED,
+
+		/**
+		 * A fence or a wall: a thin post, neither a floor nor passable; the body passes
+		 * it beside, never through it or on top of it.
+		 */
+		POST
+	}
+
+	/**
+	 * The area a block's collision boxes cover on the horizontal plane, in block
+	 * coordinates, see {@link #footprint(Collection)}.
+	 *
+	 * @param minX
+	 *            the lowest x its boxes reach
+	 * @param maxX
+	 *            the highest x its boxes reach
+	 * @param minZ
+	 *            the lowest z its boxes reach
+	 * @param maxZ
+	 *            the highest z its boxes reach
+	 */
+	public record Footprint(double minX, double maxX, double minZ, double maxZ) {
+
+		/** A block whose boxes cover all of it: most solid blocks. */
+		public static final Footprint FULL = new Footprint(0, 1, 0, 1);
 	}
 
 	/**
@@ -182,8 +226,14 @@ public final class BlockModel {
 			var shape = ofShape(open.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes());
 			return new Reading(Kind.DOOR, 1, 1, shape.kind() == Kind.EDGE ? shape.faces() : 0);
 		}
-		if (Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material) || Tag.FENCE_GATES.isTagged(material)) {
+		if (Tag.FENCE_GATES.isTagged(material)) {
 			return Reading.BLOCKED;
+		}
+		if (Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material)) {
+			if (data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()) {
+				return Reading.BLOCKED;
+			}
+			return new Reading(Kind.POST, 1, 1, 0);
 		}
 		switch (material) {
 			case WATER, LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
@@ -266,5 +316,86 @@ public final class BlockModel {
 	/** Whether {@code [min, max]} overlaps the open interval {@code (from, to)}. */
 	private static boolean meets(double min, double max, double from, double to) {
 		return min < to - EPSILON && max > from + EPSILON;
+	}
+
+	/**
+	 * @param boxes
+	 *            a block's collision boxes, in block coordinates
+	 * @return the area they cover on the horizontal plane, clamped to the block, or
+	 *         {@code null} when none of them is a real box (the same ones
+	 *         {@link #ofShape} skips)
+	 */
+	public static Footprint footprint(Collection<BoundingBox> boxes) {
+		double minX = Double.POSITIVE_INFINITY;
+		double maxX = Double.NEGATIVE_INFINITY;
+		double minZ = Double.POSITIVE_INFINITY;
+		double maxZ = Double.NEGATIVE_INFINITY;
+		boolean any = false;
+		for (var box : boxes) {
+			if (box.getMaxY() - box.getMinY() <= EPSILON || box.getMaxX() - box.getMinX() <= EPSILON
+					|| box.getMaxZ() - box.getMinZ() <= EPSILON) {
+				continue;
+			}
+			any = true;
+			minX = Math.min(minX, box.getMinX());
+			maxX = Math.max(maxX, box.getMaxX());
+			minZ = Math.min(minZ, box.getMinZ());
+			maxZ = Math.max(maxZ, box.getMaxZ());
+		}
+		return any
+				? new Footprint(Math.clamp(minX, 0, 1), Math.clamp(maxX, 0, 1), Math.clamp(minZ, 0, 1),
+						Math.clamp(maxZ, 0, 1))
+				: null;
+	}
+
+	/**
+	 * @param data
+	 *            the block, or {@code null} when it is not known
+	 * @param world
+	 *            the world the block is in, for its collision shape
+	 * @return the area of its collision boxes on the horizontal plane, or
+	 *         {@code null} when there is no data or no box
+	 */
+	public static Footprint footprint(BlockData data, World world) {
+		return data == null ? null : footprint(data.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes());
+	}
+
+	/**
+	 * Where the centre of a body passing a post cell may stand on the axis across
+	 * the move: clear of the posts, still overlapping the floor, see the class
+	 * Javadoc.
+	 *
+	 * @param feet
+	 *            the feet block's footprint when it is a {@link Kind#POST}, else
+	 *            {@code null}
+	 * @param head
+	 *            the head block's footprint when it is a {@link Kind#POST}, else
+	 *            {@code null}
+	 * @param floor
+	 *            the floor block's footprint
+	 * @param alongX
+	 *            whether the body moves along x: the axis across the move is then
+	 *            z, else it is x
+	 * @param side
+	 *            {@code +1} to pass the posts toward the high end of that axis,
+	 *            {@code -1} toward its low end
+	 * @return the {@code {lo, hi}} the body's centre may span on that axis, in the
+	 *         block's coordinates, or {@code null} when they leave less than
+	 *         {@link #POST_SLACK} of gap
+	 */
+	public static double[] postGap(Footprint feet, Footprint head, Footprint floor, boolean alongX, int side) {
+		double lo = (alongX ? floor.minZ() : floor.minX()) - BODY_HALF_WIDTH + FLOOR_OVERLAP;
+		double hi = (alongX ? floor.maxZ() : floor.maxX()) + BODY_HALF_WIDTH - FLOOR_OVERLAP;
+		for (var post : new Footprint[]{feet, head}) {
+			if (post == null) {
+				continue;
+			}
+			if (side > 0) {
+				lo = Math.max(lo, (alongX ? post.maxZ() : post.maxX()) + BODY_HALF_WIDTH);
+			} else {
+				hi = Math.min(hi, (alongX ? post.minZ() : post.minX()) - BODY_HALF_WIDTH);
+			}
+		}
+		return hi - lo < POST_SLACK ? null : new double[]{lo, hi};
 	}
 }

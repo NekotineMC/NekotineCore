@@ -126,7 +126,19 @@ import org.bukkit.inventory.EquipmentSlot;
  * point is a sneak point until its box, at the point's level, no longer
  * overlaps a sneak point among the current one and the two before it. A
  * {@link HintedPathResult}'s other hints name the same moves the walker infers,
- * so the walker needs none. Points are aimed at their block centre.
+ * so the walker needs none. Points are aimed at their block centre, except past
+ * a post: the points of the move through a cell whose feet or head block is a
+ * {@link Kind#POST} — that cell and the neighbours one step away along its
+ * axis, a path that turns at a post not being aimed — are aimed at the middle
+ * of the band they share on the axis across the move, and reached only with the
+ * body inside it. The band is the overlap of the {@link BlockModel#postGap}s of
+ * all those points, on the side, {@code +1} tried first, that is open and
+ * allowed by the rule at their feet and holds no post one below, and at least
+ * {@link BlockModel#POST_SLACK} wide; posts aiming one point together intersect
+ * their bands, and a point whose bands share too little takes the later post's.
+ * The blocks are read as a line reads them, through the walk's rule, and the
+ * aim is frozen with the path. How the body moves there is unchanged: the pace
+ * still sprints, and jumps where a jump is allowed.
  *
  * <h2>Lines</h2>
  *
@@ -136,31 +148,31 @@ import org.bukkit.inventory.EquipmentSlot;
  * line from the body to the furthest point it can reach, its line's end, and
  * its cursor jumps to that point. A line goes to a point P at most
  * {@value #LOOKAHEAD} points past the current one, and replaces only walks and
- * 1-block steps up: a drop, a gap jump, a sneak point, or a door (open or
- * closed) in a point's feet or head block ends the lines before that point; no
- * line is taken while the body sneaks. It is only taken from the ground, when
- * shorter than the path stretch it replaces, and when it holds against the
- * blocks: the body's box, widened by {@value #LINE_MARGIN} block on each side,
- * swept along it, overlaps only columns with a floor and open feet and head
- * blocks (doors excluded) at their level, as {@code AStarPathFinder} reads
- * blocks ({@link BlockModel}), at every point over a column of the line's level
- * there; the level rises by one block at a time, never falls, and the column
- * the body passes over above its own level (after a rise, or while it may jump
- * one) has its blocks open up to the body's head. In {@link #walkTo}, the
- * walker's rule applies as in a search: its {@link PathRule#passage} overrides
- * the blocks (read through a {@link BlockView} of the live world),
- * {@link PathRule#allows} must hold for each swept column at its level (and at
- * each level the body crosses above it), and {@link PathRule#cost} must be 0
- * there unless it is one of the points the lines replace, from the one before
- * the point the body walked to when it left the path; on a path given to
- * {@link #follow}, {@link PathRule#ANY}. Lines to later points are looked for
- * each tick on the ground, from the furthest point down, at most
- * {@value #MAX_LINE_CHECKS} lines checked per tick (the next tick goes on from
- * there); a longer line found while on one replaces it. Floors may be partial:
- * the floors of one level spread at most the body's step height, and a rise is
- * walked when it lifts the body by at most its step height, jumped up to
- * {@link BlockModel#JUMP_RISE}, and refused above it. On a line, the body jumps
- * a rise it does not walk when it stands on the ground within
+ * 1-block steps up: a drop, a gap jump, a sneak point, a point aimed past a
+ * post, or a door (open or closed) in a point's feet or head block ends the
+ * lines before that point; no line is taken while the body sneaks or heads for
+ * an aimed point. It is only taken from the ground, when shorter than the path
+ * stretch it replaces, and when it holds against the blocks: the body's box,
+ * widened by {@value #LINE_MARGIN} block on each side, swept along it, overlaps
+ * only columns with a floor and open feet and head blocks (doors excluded) at
+ * their level, as {@code AStarPathFinder} reads blocks ({@link BlockModel}), at
+ * every point over a column of the line's level there; the level rises by one
+ * block at a time, never falls, and the column the body passes over above its
+ * own level (after a rise, or while it may jump one) has its blocks open up to
+ * the body's head. In {@link #walkTo}, the walker's rule applies as in a
+ * search: its {@link PathRule#passage} overrides the blocks (read through a
+ * {@link BlockView} of the live world), {@link PathRule#allows} must hold for
+ * each swept column at its level (and at each level the body crosses above it),
+ * and {@link PathRule#cost} must be 0 there unless it is one of the points the
+ * lines replace, from the one before the point the body walked to when it left
+ * the path; on a path given to {@link #follow}, {@link PathRule#ANY}. Lines to
+ * later points are looked for each tick on the ground, from the furthest point
+ * down, at most {@value #MAX_LINE_CHECKS} lines checked per tick (the next tick
+ * goes on from there); a longer line found while on one replaces it. Floors may
+ * be partial: the floors of one level spread at most the body's step height,
+ * and a rise is walked when it lifts the body by at most its step height,
+ * jumped up to {@link BlockModel#JUMP_RISE}, and refused above it. On a line,
+ * the body jumps a rise it does not walk when it stands on the ground within
  * {@value #RISE_REACH} block of it along the line ({@value #SPRINT_RISE_REACH}
  * when sprinting), from where its widened box first overlaps the higher column.
  * A body more than {@value #LINE_MARGIN} block from its line (pushed, or off a
@@ -328,6 +340,16 @@ public final class PathWalker {
 		 */
 		Reading read(World world, int x, int y, int z);
 
+		/**
+		 * @return the area of the block's collision boxes on the horizontal plane, in
+		 *         block coordinates, as A* reads it
+		 *         ({@link BlockModel#footprint(org.bukkit.block.data.BlockData, org.bukkit.World)});
+		 *         the full block where it is not known or has no box
+		 */
+		default BlockModel.Footprint footprint(World world, int x, int y, int z) {
+			return BlockModel.Footprint.FULL;
+		}
+
 		/** @return the world's blocks, as a rule reads them */
 		BlockView view(World world);
 	}
@@ -363,6 +385,12 @@ public final class PathWalker {
 		}
 
 		@Override
+		public BlockModel.Footprint footprint(World world, int x, int y, int z) {
+			var footprint = BlockModel.footprint(data(world, x, y, z), world);
+			return footprint == null ? BlockModel.Footprint.FULL : footprint;
+		}
+
+		@Override
 		public BlockView view(World world) {
 			return (x, y, z) -> data(world, x, y, z);
 		}
@@ -384,11 +412,12 @@ public final class PathWalker {
 	}
 
 	/**
-	 * A copied path: feet block positions, read-only, and which points are sneak
-	 * points.
+	 * A copied path: feet block positions, read-only, which points are sneak
+	 * points, and which are aimed off their block centre because they pass a post
+	 * (their aim, the move's axis and the lateral band they must stay in).
 	 */
-	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
-			boolean reaches) {
+	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks, double[] ax,
+			double[] az, boolean[] aimed, boolean[] alongX, double[] gapLo, double[] gapHi, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -566,7 +595,7 @@ public final class PathWalker {
 		if (path == null) {
 			throw new IllegalArgumentException("path is null");
 		}
-		var copy = copy(path, body.getLocation().getWorld());
+		var copy = copy(path, body.getLocation().getWorld(), PathRule.ANY);
 		var starting = status != WalkStatus.WALKING;
 		leaveGoalMode();
 		adopt(copy, null);
@@ -807,10 +836,10 @@ public final class PathWalker {
 	}
 
 	/**
-	 * Copies {@code path}'s points, checking they are all in {@code world}, and
-	 * marks its sneak points.
+	 * Copies {@code path}'s points, checking they are all in {@code world}, marks
+	 * its sneak points, and aims the ones that pass a post under {@code walkRule}.
 	 */
-	private Track copy(PathResult path, World world) {
+	private Track copy(PathResult path, World world, PathRule walkRule) {
 		var points = path.getPoints();
 		if (points == null || points.isEmpty()) {
 			throw new IllegalArgumentException("path has no points");
@@ -836,7 +865,166 @@ public final class PathWalker {
 			sneaks[i] = hinted != null && hinted.getMove(i) == PathMove.SNEAK
 					|| clearance.read(world, xs[i], ys[i] + 1, zs[i]).kind() == Kind.FLOOR;
 		}
-		return new Track(path, world, xs, ys, zs, sneaks, path.canReachFinalPoint());
+		var ax = new double[n];
+		var az = new double[n];
+		var aimed = new boolean[n];
+		var alongX = new boolean[n];
+		var gapLo = new double[n];
+		var gapHi = new double[n];
+		for (int i = 0; i < n; i++) {
+			ax[i] = xs[i] + 0.5;
+			az[i] = zs[i] + 0.5;
+		}
+		aimPosts(new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule), xs, ys, zs, ax, az, aimed, alongX,
+				gapLo, gapHi);
+		return new Track(path, world, xs, ys, zs, sneaks, ax, az, aimed, alongX, gapLo, gapHi,
+				path.canReachFinalPoint());
+	}
+
+	/**
+	 * Marks the points walking past a post cell, and aims them, reading the blocks
+	 * through the rule of the walk that adopts the path. A point is a post point
+	 * when its floor block reads {@link Kind#FLOOR}, its feet and head blocks each
+	 * read {@link Kind#OPEN} or {@link Kind#POST} and one of them is a post. It is
+	 * aimed, with the points of its move, only when that move runs along one axis:
+	 * the steps to the point before and the one after, when both are one step away
+	 * on the same level, must run along the same axis, so a path turning at a post
+	 * leaves it unaimed. The ends of the move are the post point and each of those
+	 * two neighbours that is one step away along that axis. The side the body
+	 * passes is the first of {@code +1} and {@code -1} where, at every end, the
+	 * side column reads {@link Kind#OPEN} at the feet and head and not
+	 * {@link Kind#POST} one below (a lower fence or wall pokes half a block into
+	 * the feet layer), the rule allows the side column's feet block, and
+	 * {@link BlockModel#postGap} of that end's own posts and floor leaves a range,
+	 * and where the ranges of all the ends overlap by at least
+	 * {@link BlockModel#POST_SLACK}: that intersection is their band, in world
+	 * coordinates on the axis across the move. A point an earlier post already aims
+	 * keeps the intersection of the two bands when they run along the same axis and
+	 * it is wide enough, and takes this post's band and axis otherwise. With no
+	 * such side, nothing around the post is aimed, and the body walks to the block
+	 * centres as to any other point.
+	 */
+	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, double[] ax, double[] az, boolean[] aimed,
+			boolean[] alongX, double[] gapLo, double[] gapHi) {
+		int n = xs.length;
+		var feet = new Shape[n];
+		var head = new Shape[n];
+		var below = new Shape[n];
+		for (int i = 0; i < n; i++) {
+			feet[i] = blocks.shape(xs[i], ys[i], zs[i]);
+			head[i] = blocks.shape(xs[i], ys[i] + 1, zs[i]);
+			below[i] = blocks.shape(xs[i], ys[i] - 1, zs[i]);
+		}
+		for (int i = 0; i < n; i++) {
+			if (!holdsPost(feet[i].reading().kind(), head[i].reading().kind(), below[i].reading().kind())) {
+				continue;
+			}
+			// The move through the post: a path turning at the post has no axis.
+			int in = i > 0 ? stepAxis(xs, ys, zs, i, i - 1) : -1;
+			int out = i + 1 < n ? stepAxis(xs, ys, zs, i, i + 1) : -1;
+			if (in >= 0 && out >= 0 && in != out) {
+				continue;
+			}
+			int axis = in >= 0 ? in : out;
+			if (axis < 0) {
+				continue;
+			}
+			boolean along = axis == 1;
+			int lateral = along ? zs[i] : xs[i];
+			double[] band = null;
+			for (int s = 0; s < 2 && band == null; s++) {
+				int side = s == 0 ? 1 : -1;
+				int ox = along ? 0 : side;
+				int oz = along ? side : 0;
+				double lo = Double.NEGATIVE_INFINITY;
+				double hi = Double.POSITIVE_INFINITY;
+				boolean holds = true;
+				for (int e = i - 1; e <= i + 1; e++) {
+					if ((e == i - 1 && in < 0) || (e == i + 1 && out < 0)) {
+						continue;
+					}
+					if (!passesSide(blocks, xs[e] + ox, ys[e], zs[e] + oz)) {
+						holds = false;
+						break;
+					}
+					var gap = BlockModel.postGap(feet[e].reading().kind() == Kind.POST ? feet[e].footprint() : null,
+							head[e].reading().kind() == Kind.POST ? head[e].footprint() : null, below[e].footprint(),
+							along, side);
+					if (gap == null) {
+						holds = false;
+						break;
+					}
+					lo = Math.max(lo, lateral + gap[0]);
+					hi = Math.min(hi, lateral + gap[1]);
+				}
+				if (holds && hi - lo >= BlockModel.POST_SLACK) {
+					band = new double[]{lo, hi};
+				}
+			}
+			if (band == null) {
+				continue;
+			}
+			for (int e = i - 1; e <= i + 1; e++) {
+				if ((e == i - 1 && in < 0) || (e == i + 1 && out < 0)) {
+					continue;
+				}
+				if (aimed[e] && alongX[e] == along
+						&& Math.min(gapHi[e], band[1]) - Math.max(gapLo[e], band[0]) >= BlockModel.POST_SLACK) {
+					gapLo[e] = Math.max(gapLo[e], band[0]);
+					gapHi[e] = Math.min(gapHi[e], band[1]);
+				} else {
+					aimed[e] = true;
+					alongX[e] = along;
+					gapLo[e] = band[0];
+					gapHi[e] = band[1];
+				}
+			}
+		}
+		for (int j = 0; j < n; j++) {
+			if (aimed[j]) {
+				double mid = (gapLo[j] + gapHi[j]) / 2;
+				ax[j] = alongX[j] ? xs[j] + 0.5 : mid;
+				az[j] = alongX[j] ? mid : zs[j] + 0.5;
+			}
+		}
+	}
+
+	/**
+	 * @return whether a body passing the cell between these blocks walks past a
+	 *         post: a floor below, feet and head each open or a post, one of them a
+	 *         post
+	 */
+	private static boolean holdsPost(Kind feet, Kind head, Kind floor) {
+		return floor == Kind.FLOOR && openOrPost(feet) && openOrPost(head) && (feet == Kind.POST || head == Kind.POST);
+	}
+
+	/** @return whether a body passes through a block on its way past a post */
+	private static boolean openOrPost(Kind kind) {
+		return kind == Kind.OPEN || kind == Kind.POST;
+	}
+
+	/**
+	 * @return the axis a step from point {@code i} to point {@code j} runs along:
+	 *         {@code 1} for x, {@code 0} for z, or {@code -1} when {@code j} is not
+	 *         one step away from {@code i} on the same level
+	 */
+	private static int stepAxis(int[] xs, int[] ys, int[] zs, int i, int j) {
+		if (j < 0 || j >= xs.length || ys[j] != ys[i]) {
+			return -1;
+		}
+		int dx = Math.abs(xs[i] - xs[j]);
+		int dz = Math.abs(zs[i] - zs[j]);
+		return dx + dz == 1 ? dx : -1;
+	}
+
+	/**
+	 * @return whether a body passes the side column of a post move: open at its
+	 *         feet and head, no post one below, and allowed by the rule at its feet
+	 */
+	private static boolean passesSide(LineBlocks blocks, int x, int y, int z) {
+		return blocks.shape(x, y, z).reading().kind() == Kind.OPEN
+				&& blocks.shape(x, y + 1, z).reading().kind() == Kind.OPEN
+				&& blocks.shape(x, y - 1, z).reading().kind() != Kind.POST && blocks.allows(x, y, z);
 	}
 
 	/**
@@ -877,7 +1065,7 @@ public final class PathWalker {
 		}
 		Track copy;
 		try {
-			copy = copy(result.path(), location.getWorld());
+			copy = copy(result.path(), location.getWorld(), rule);
 		} catch (IllegalArgumentException e) {
 			// An empty path, or the body changed world since the search.
 			return false;
@@ -994,24 +1182,33 @@ public final class PathWalker {
 	}
 
 	private double distanceTo(int i, Location location) {
-		double dx = track.xs()[i] + 0.5 - location.getX();
+		double dx = track.ax()[i] - location.getX();
 		double dy = track.ys()[i] - location.getY();
-		double dz = track.zs()[i] + 0.5 - location.getZ();
+		double dz = track.az()[i] - location.getZ();
 		return Math.sqrt(dx * dx + dy * dy + dz * dz);
 	}
 
 	private double horizontalDistanceTo(int i, Location location) {
-		double dx = track.xs()[i] + 0.5 - location.getX();
-		double dz = track.zs()[i] + 0.5 - location.getZ();
+		double dx = track.ax()[i] - location.getX();
+		double dz = track.az()[i] - location.getZ();
 		return Math.sqrt(dx * dx + dz * dz);
 	}
 
 	/**
 	 * Whether the body stands in point {@code i}'s block (landed, for a drop), or
-	 * is in the air one block above it, for a flat point.
+	 * is in the air one block above it, for a flat point. An aimed point is reached
+	 * with the body beside its post: on the move's axis in the point's block, and
+	 * within the point's gap band across it.
 	 */
 	private boolean reached(int i, Location location, int level, boolean onGround) {
-		if (location.getBlockX() != track.xs()[i] || location.getBlockZ() != track.zs()[i]) {
+		if (track.aimed()[i]) {
+			double along = track.alongX()[i] ? location.getX() : location.getZ();
+			double lateral = track.alongX()[i] ? location.getZ() : location.getX();
+			if ((int) Math.floor(along) != (track.alongX()[i] ? track.xs()[i] : track.zs()[i])
+					|| lateral < track.gapLo()[i] || lateral > track.gapHi()[i]) {
+				return false;
+			}
+		} else if (location.getBlockX() != track.xs()[i] || location.getBlockZ() != track.zs()[i]) {
 			return false;
 		}
 		if (level == track.ys()[i]) {
@@ -1028,8 +1225,8 @@ public final class PathWalker {
 	}
 
 	private void drive(Location location, int level, boolean onGround) {
-		double dx = track.xs()[cursor] + 0.5 - location.getX();
-		double dz = track.zs()[cursor] + 0.5 - location.getZ();
+		double dx = track.ax()[cursor] - location.getX();
+		double dz = track.az()[cursor] - location.getZ();
 		double horizontal = Math.sqrt(dx * dx + dz * dz);
 		// + 0f turns -0.0 into 0.0.
 		float yaw = horizontal > 1e-6 ? (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f : body.getLookYaw();
@@ -1142,8 +1339,10 @@ public final class PathWalker {
 				&& zs[end + 1] - zs[end] == dz) {
 			end++;
 		}
-		double ox = location.getX() - (xs[from] + 0.5);
-		double oz = location.getZ() - (zs[from] + 0.5);
+		// The offset from the aim of the point before the cursor, which a post run
+		// shifts off the block centres.
+		double ox = location.getX() - track.ax()[from];
+		double oz = location.getZ() - track.az()[from];
 		if (Math.abs(ox * dz - oz * dx) / Math.hypot(dx, dz) > LINE_TOLERANCE) {
 			return false;
 		}
@@ -1234,14 +1433,15 @@ public final class PathWalker {
 			return;
 		}
 		var ys = track.ys();
-		if (line == null && (!walkOrStep(cursor) || hasDoor(cursor) || track.sneaks()[cursor]
+		if (line == null && (!walkOrStep(cursor) || hasDoor(cursor) || track.sneaks()[cursor] || track.aimed()[cursor]
 				|| (level != ys[cursor - 1] && level != ys[cursor]))) {
-			// The body is not walking or stepping to the current point.
+			// The body is not walking or stepping to the current point, or aims past a
+			// post.
 			return;
 		}
 		int limit = cursor;
 		while (limit < last && limit - cursor < LOOKAHEAD && walkOrStep(limit + 1) && !track.sneaks()[limit + 1]
-				&& !hasDoor(limit + 1)) {
+				&& !track.aimed()[limit + 1] && !hasDoor(limit + 1)) {
 			limit++;
 		}
 		if (limit == cursor) {
@@ -1311,6 +1511,10 @@ public final class PathWalker {
 		return clearance.door(world, x, y, z) || clearance.door(world, x, y + 1, z);
 	}
 
+	/** A block as a walk's rule reads it: what it is, and the area it covers. */
+	private record Shape(Reading reading, BlockModel.Footprint footprint) {
+	}
+
 	/**
 	 * The blocks a line reads: the world through the clearance seam, with the
 	 * rule's passage overrides where the view covers a block, and the rule.
@@ -1335,8 +1539,12 @@ public final class PathWalker {
 			this.view = clearance.view(world);
 		}
 
-		@Override
-		public Reading read(int x, int y, int z) {
+		/**
+		 * @return what the block at that position is to the body and the area of its
+		 *         collision boxes: where the rule overrides the block, its reading and
+		 *         the full block, as a search reads an overridden cell
+		 */
+		Shape shape(int x, int y, int z) {
 			if (lineRule != PathRule.ANY && view.getBlockData(x, y, z) != null) {
 				var passage = lineRule.passage(view, x, y, z);
 				if (passage == null) {
@@ -1345,16 +1553,21 @@ public final class PathWalker {
 				}
 				switch (passage) {
 					case OPEN :
-						return Reading.OPEN;
+						return new Shape(Reading.OPEN, BlockModel.Footprint.FULL);
 					case FLOOR :
-						return Reading.FULL_FLOOR;
+						return new Shape(Reading.FULL_FLOOR, BlockModel.Footprint.FULL);
 					case BLOCKED :
-						return Reading.BLOCKED;
+						return new Shape(Reading.BLOCKED, BlockModel.Footprint.FULL);
 					case DEFAULT :
 						break;
 				}
 			}
-			return clearance.read(world, x, y, z);
+			return new Shape(clearance.read(world, x, y, z), clearance.footprint(world, x, y, z));
+		}
+
+		@Override
+		public Reading read(int x, int y, int z) {
+			return shape(x, y, z).reading();
 		}
 
 		@Override

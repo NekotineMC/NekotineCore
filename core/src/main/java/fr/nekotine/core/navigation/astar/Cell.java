@@ -17,7 +17,7 @@ enum Cell {
 
 	/**
 	 * Neither a floor nor passable: outside the snapshot or in an unloaded chunk,
-	 * liquids, fences, walls, hazards.
+	 * liquids, fence gates, hazards.
 	 */
 	BLOCKED,
 
@@ -25,7 +25,12 @@ enum Cell {
 	 * The body passes through, only through its free faces (an open trapdoor, a
 	 * ladder, an iron door); not a floor.
 	 */
-	EDGE;
+	EDGE,
+
+	/**
+	 * A fence or a wall: not passable, not a floor; only a post move enters it.
+	 */
+	POST;
 
 	/** @return whether the body passes this block only through some faces. */
 	boolean faced() {

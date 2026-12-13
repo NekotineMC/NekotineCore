@@ -33,6 +33,8 @@ final class SnapshotView implements BlockView, CellGrid {
 	private final ChunkSnapshot[] chunks;
 	private final ConcurrentHashMap<BlockData, Reading> readings = new ConcurrentHashMap<>();
 
+	private final ConcurrentHashMap<BlockData, BlockModel.Footprint> footprints = new ConcurrentHashMap<>();
+
 	private SnapshotView(World world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
 			ChunkSnapshot[] chunks, int chunksAlongX) {
 		this.world = world;
@@ -105,6 +107,18 @@ final class SnapshotView implements BlockView, CellGrid {
 	}
 
 	@Override
+	public BlockModel.Footprint footprint(int x, int y, int z) {
+		var data = getBlockData(x, y, z);
+		if (data == null) {
+			return BlockModel.Footprint.FULL;
+		}
+		return footprints.computeIfAbsent(data, d -> {
+			var footprint = BlockModel.footprint(d, world);
+			return footprint == null ? BlockModel.Footprint.FULL : footprint;
+		});
+	}
+
+	@Override
 	public boolean climbable(int x, int y, int z) {
 		var data = getBlockData(x, y, z);
 		if (data == null) {
@@ -136,6 +150,7 @@ final class SnapshotView implements BlockView, CellGrid {
 			case DOOR -> Cell.DOOR;
 			case EDGE -> Cell.EDGE;
 			case BLOCKED -> Cell.BLOCKED;
+			case POST -> Cell.POST;
 		};
 	}
 }

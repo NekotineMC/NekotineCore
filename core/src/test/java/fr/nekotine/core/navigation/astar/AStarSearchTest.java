@@ -27,7 +27,8 @@ import org.junit.jupiter.api.Test;
  * walking model, hints, the caller's rule, unreachable goals, the node budget
  * and determinism. Story 5.4: the rule's passage overrides. Story 7.2: diagonal
  * steps up and drops. Story 7.4: gap jumps and costs at the search's pace.
- * Story 7.13: the expanded-node count and path cost a search reports.
+ * Story 7.13: the expanded-node count and path cost a search reports. Story
+ * 7.18: post cells and post moves, fences and walls passed beside.
  */
 class AStarSearchTest {
 
@@ -78,6 +79,7 @@ class AStarSearchTest {
 		final int maxY;
 		final Map<Long, Cell> cells = new HashMap<>();
 		final Map<Long, BlockModel.Reading> readings = new HashMap<>();
+		final Map<Long, BlockModel.Footprint> footprints = new HashMap<>();
 		final Set<Long> climbable = new HashSet<>();
 
 		Grid(int minX, int minZ, int floorY, int maxX, int maxZ) {
@@ -109,6 +111,17 @@ class AStarSearchTest {
 			var reading = BlockModel.ofShape(boxes);
 			cells.put(AStarSearch.key(x, y, z), SnapshotView.cellOf(reading.kind()));
 			readings.put(AStarSearch.key(x, y, z), reading);
+			var footprint = BlockModel.footprint(boxes);
+			if (footprint != null) {
+				footprints.put(AStarSearch.key(x, y, z), footprint);
+			}
+			return this;
+		}
+
+		/** Sets a post cell (a fence or a wall) with the footprint of its boxes. */
+		Grid post(int x, int y, int z, BlockModel.Footprint footprint) {
+			cells.put(AStarSearch.key(x, y, z), Cell.POST);
+			footprints.put(AStarSearch.key(x, y, z), footprint);
 			return this;
 		}
 
@@ -137,6 +150,11 @@ class AStarSearchTest {
 		@Override
 		public boolean climbable(int x, int y, int z) {
 			return climbable.contains(AStarSearch.key(x, y, z));
+		}
+
+		@Override
+		public BlockModel.Footprint footprint(int x, int y, int z) {
+			return footprints.getOrDefault(AStarSearch.key(x, y, z), BlockModel.Footprint.FULL);
 		}
 
 		@Override
@@ -189,6 +207,17 @@ class AStarSearchTest {
 
 	private static AStarSearch.Result search(CellGrid grid, BlockView view, PathRule rule, Point from, Point to) {
 		return AStarSearch.search(grid, view, rule, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
+	}
+
+	/** Searches from an exact start position. */
+	private static AStarSearch.Result search(CellGrid grid, PathRule rule, double sx, double sy, double sz, Point to) {
+		return AStarSearch.search(grid, NO_BLOCKS, rule, sx, sy, sz, to.x, to.y, to.z, BUDGET);
+	}
+
+	/** Searches to an exact goal position. */
+	private static AStarSearch.Result search(CellGrid grid, PathRule rule, Point from, double gx, double gy,
+			double gz) {
+		return AStarSearch.search(grid, NO_BLOCKS, rule, from.x, from.y, from.z, gx, gy, gz, BUDGET);
 	}
 
 	private static List<Point> points(AStarSearch.Result result) {
@@ -1520,5 +1549,315 @@ class AStarSearchTest {
 		var result = search(ladderColumn(5), covering(0, 0, 0, 5, 10, 5), rule, new Point(0, 5, 0), new Point(5, 1, 5));
 		assertFalse(result.reached(), "an OPEN override was still slid down: " + points(result));
 		assertEquals(new Point(0, 5, 0), points(result).getFirst(), "the override changed the settle");
+	}
+
+	// Story 7.18: post cells and post moves.
+
+	/** A fence post's footprint: 6/16 to 10/16 of the block, full height. */
+	private static final BlockModel.Footprint FENCE = new BlockModel.Footprint(6 / 16.0, 10 / 16.0, 6 / 16.0,
+			10 / 16.0);
+
+	/**
+	 * The Camion's wall to the waist: post and arm from the block's z 0 to 12/16.
+	 */
+	private static final BlockModel.Footprint WALL_FEET = new BlockModel.Footprint(0.25, 0.75, 0, 12 / 16.0);
+
+	/** Its arm above: from the block's z 6/16 to 12/16. */
+	private static final BlockModel.Footprint WALL_HEAD = new BlockModel.Footprint(0.25, 0.75, 6 / 16.0, 12 / 16.0);
+
+	@Test
+	void aBodyPassesWallPostsLeaningOverTheVoid() {
+		// A 1-wide ledge along x at z 0, void beyond; the wall's posts stand on it.
+		var ledge = voidLedge();
+		var from = new Point(0, 1, 0);
+		var to = new Point(2, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(ledge, pace, 0.6, from, to);
+			assertTrue(result.reached(), pace + ": not reached: " + points(result));
+			assertEquals(List.of(from, new Point(1, 1, 0), to), points(result), pace.toString());
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK), List.of(result.moves()),
+					pace.toString());
+			double walk = pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+			assertEquals(2 * walk, result.cost(), 1e-9, pace + ": not two walks at the pace");
+		}
+	}
+
+	@Test
+	void aBodyPassesALoneFencePostBesideIt() {
+		// A 1-high fence post in an open field: walked through, never stood on.
+		var grid = new Grid(4, 1).post(2, 1, 0, FENCE);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertAdjacent(result);
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		assertEquals(4, result.cost(), 1e-9, "post moves are not walks at the pace");
+		assertFalse(search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(2, 2, 0)).reached(),
+				"stood on top of a fence post");
+	}
+
+	@Test
+	void theBodyPassesTheOpenCellBetweenTwoPosts() {
+		// Two 2-high fence posts a block apart: through them, and the open cell.
+		var grid = new Grid(4, 1).post(1, 1, 0, FENCE).post(1, 2, 0, FENCE).post(3, 1, 0, FENCE).post(3, 2, 0, FENCE);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertEquals(4, result.cost(), 1e-9);
+	}
+
+	@Test
+	void aPostWithNoRoomBesideItStillBlocks() {
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 2);
+		// A 1-wide corridor along z: no side column to lean into past the fence.
+		var corridor = new Grid(0, 2).post(0, 1, 1, FENCE).post(0, 2, 1, FENCE);
+		assertFalse(search(corridor, PathRule.ANY, from, to).reached(), "passed a fence in a 1-wide corridor");
+		// A blocked column (a fence gate) blocks the same way.
+		assertFalse(search(new Grid(0, 2).set(Cell.BLOCKED, 0, 1, 1, 0, 2, 1), PathRule.ANY, from, to).reached());
+		// Neither: walked.
+		assertTrue(search(new Grid(0, 2), PathRule.ANY, from, to).reached());
+	}
+
+	@Test
+	void aPostMoveNeedsRoomTheRuleAllows() {
+		// The post beside void: the body leans over it, only if the rule allows.
+		var grid = new Grid(4, 1).set(Cell.OPEN, 0, 0, 1, 4, 0, 1).post(2, 1, 0, FENCE).post(2, 2, 0, FENCE);
+		var from = new Point(0, 1, 0);
+		var to = new Point(4, 1, 0);
+		assertTrue(search(grid, PathRule.ANY, from, to).reached(), "not reached with the void open");
+		var refused = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return !(x == 2 && y == 1 && z == 1);
+			}
+		};
+		assertFalse(search(grid, refused, from, to).reached(), "leaned into a cell the rule refuses");
+	}
+
+	@Test
+	void aFloorOverrideIsAFullFootprintPastAPost() {
+		// The ledge, but the post's floor block is a thin pane post: its own
+		// footprint is too narrow for the body to keep the floor beside the wall.
+		var grid = new Grid(6, 1).set(Cell.OPEN, 0, 0, 1, 6, 0, 1).shape(BlockModelTest.PANE_POST, 1, 0, 0)
+				.post(1, 1, 0, WALL_FEET).post(1, 2, 0, WALL_HEAD);
+		var from = new Point(0, 1, 0);
+		var to = new Point(1, 1, 0);
+		assertFalse(search(grid, covering(6, 1), PathRule.ANY, from, to).reached(), "balanced on a pane post's floor");
+		var floored = search(grid, covering(6, 1), passages(Map.of(new Point(1, 0, 0), Passage.FLOOR)), from, to);
+		assertTrue(floored.reached(), "the FLOOR override left no gap: " + points(floored));
+		assertEquals(List.of(from, to), points(floored));
+	}
+
+	@Test
+	void theBodyPassesTwoLedgePostsOneApart() {
+		// The void ledge, posts at x 2 and x 4 and the open cell x 3 between:
+		// the path runs straight through all three, every move a walk.
+		var ledge = new Grid(6, 2).set(Cell.OPEN, 0, 0, 1, 6, 0, 2);
+		for (int x : new int[]{2, 4}) {
+			ledge.post(x, 1, 0, WALL_FEET).post(x, 2, 0, WALL_HEAD);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(6, 1, 0);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not reached between two posts: " + points(result));
+		assertEquals(List.of(from, new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0), new Point(4, 1, 0),
+				new Point(5, 1, 0), to), points(result));
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK,
+				PathMove.WALK), List.of(result.moves()));
+		assertEquals(6, result.cost(), 1e-9, "post moves are not walks at the pace");
+	}
+
+	@Test
+	void theBodyPassesAMirroredLedgePostOnSideMinusOne() {
+		// The Camion ledge mirrored: the void to the north (z -1, -2) and the
+		// wall's arms to the south, so only side -1 is open and the pass holds.
+		var feet = new BlockModel.Footprint(0.25, 0.75, 4 / 16.0, 1);
+		var head = new BlockModel.Footprint(0.25, 0.75, 4 / 16.0, 10 / 16.0);
+		var ledge = new Grid(0, -2, 0, 6, 0).set(Cell.OPEN, 0, 0, -2, 6, 0, -1);
+		for (int x : new int[]{1, 2}) {
+			ledge.post(x, 1, 0, feet).post(x, 2, 0, head);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(2, 1, 0);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not passed on side -1: " + points(result));
+		assertEquals(List.of(from, new Point(1, 1, 0), to), points(result));
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK), List.of(result.moves()));
+		assertEquals(2, result.cost(), 1e-9);
+	}
+
+	@Test
+	void theBodyPassesLedgePostsOnARunAlongZ() {
+		// The same ledge along z at x 0, void to the east: the run passes the
+		// posts leaning west over it, the move never turning at one.
+		var ledge = new Grid(2, 6).set(Cell.OPEN, 1, 0, 0, 2, 0, 6);
+		for (int z : new int[]{1, 2}) {
+			ledge.post(0, 1, z, new BlockModel.Footprint(0, 12 / 16.0, 0.25, 0.75)).post(0, 2, z,
+					new BlockModel.Footprint(0, 12 / 16.0, 6 / 16.0, 10 / 16.0));
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 3);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not passed on a run along z: " + points(result));
+		assertEquals(List.of(from, new Point(0, 1, 1), new Point(0, 1, 2), to), points(result));
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK), List.of(result.moves()));
+		assertEquals(3, result.cost(), 1e-9);
+	}
+
+	@Test
+	void aStartAndAGoalOnALowFenceStayAtTheirLevel() {
+		// A 1-high fence is a post cell with an open head: settled at its own
+		// level, never lifted on top nor dropped, and reached from the field.
+		var grid = new Grid(4, 1).post(2, 1, 0, FENCE);
+		var on = new Point(2, 1, 0);
+		var out = search(grid, PathRule.ANY, on, new Point(4, 1, 0));
+		assertTrue(out.reached(), "a start on a fence reached nothing: " + points(out));
+		assertEquals(List.of(on, new Point(3, 1, 0), new Point(4, 1, 0)), points(out));
+		var in = search(grid, PathRule.ANY, new Point(0, 1, 0), on);
+		assertTrue(in.reached(), "a fence as a goal was not reached: " + points(in));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), on), points(in));
+	}
+
+	@Test
+	void noDiagonalMoveEntersAPostCell() {
+		// A fence at x 1, z 1, its four straight neighbours blocked: the only
+		// move that would reach it from (0, 1, 0) is a diagonal, which never takes it.
+		var grid = new Grid(2, 2).solid(0, 1, 1, 0, 2, 1).solid(2, 1, 1, 2, 2, 1).set(Cell.BLOCKED, 1, 1, 0, 1, 1, 0)
+				.set(Cell.BLOCKED, 1, 1, 2, 1, 2, 2).post(1, 1, 1, FENCE);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(1, 1, 1));
+		assertFalse(result.reached(), "a diagonal entered a post cell: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0)), points(result));
+	}
+
+	@Test
+	void noStepUpEntersAPostCell() {
+		// A post cell one block above the body, on a single block the step would
+		// cross: the plain block is stepped onto, the post never is.
+		var stepped = new Grid(0, 4).solid(0, 1, 2, 0, 1, 2);
+		var control = search(stepped, PathRule.ANY, new Point(0, 1, 1), new Point(0, 2, 2));
+		assertTrue(control.reached(), "the plain step is not taken: " + points(control));
+		assertEquals(List.of(new Point(0, 1, 1), new Point(0, 2, 2)), points(control));
+		stepped.post(0, 2, 2, FENCE);
+		var result = search(stepped, PathRule.ANY, new Point(0, 1, 1), new Point(0, 2, 2));
+		assertFalse(result.reached(), "stepped up into a post cell: " + points(result));
+		assertFalse(points(result).contains(new Point(0, 2, 2)), "stepped up into a post cell: " + points(result));
+	}
+
+	@Test
+	void noDropEntersAPostCell() {
+		// A post cell one below the ledge's edge, over its own floor: the plain
+		// drop is taken, the one landing on the post is not.
+		var drop = new Grid(0, 4).solid(0, 1, 0, 0, 1, 2);
+		var control = search(drop, PathRule.ANY, new Point(0, 2, 2), new Point(0, 1, 3));
+		assertTrue(control.reached(), "the plain drop is not taken: " + points(control));
+		assertEquals(List.of(new Point(0, 2, 2), new Point(0, 1, 3)), points(control));
+		assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(control.moves()));
+		drop.post(0, 1, 3, FENCE);
+		var result = search(drop, PathRule.ANY, new Point(0, 2, 2), new Point(0, 1, 3));
+		assertFalse(result.reached(), "dropped into a post cell: " + points(result));
+		assertFalse(points(result).contains(new Point(0, 1, 3)), "dropped into a post cell: " + points(result));
+	}
+
+	@Test
+	void noGapJumpEntersAPostCell() {
+		// A post cell landing one block past a 1-block gap: the plain gap is
+		// jumped, the post is not landed on.
+		var gap = new Grid(0, 4).set(Cell.OPEN, 0, 0, 2, 0, 0, 2);
+		var control = search(gap, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3));
+		assertTrue(control.reached(), "the plain gap is not jumped: " + points(control));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(0, 1, 1), new Point(0, 1, 3)), points(control));
+		assertEquals(PathMove.GAP_JUMP, control.moves()[2]);
+		gap.post(0, 1, 3, FENCE);
+		var result = search(gap, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3));
+		assertFalse(result.reached(), "gap-jumped into a post cell: " + points(result));
+		assertFalse(points(result).contains(new Point(0, 1, 3)), "gap-jumped into a post cell: " + points(result));
+	}
+
+	@Test
+	void aPostUnderTheSideColumnRefusesTheMove() {
+		// The void ledge, but a fence stands in the side column one below it:
+		// 1.5 high, it pokes into the feet layer the body leans through.
+		var ledge = new Grid(6, 2).set(Cell.OPEN, 0, 0, 1, 6, 0, 2);
+		for (int x : new int[]{1, 2}) {
+			ledge.post(x, 1, 0, WALL_FEET).post(x, 2, 0, WALL_HEAD);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(2, 1, 0);
+		assertTrue(search(ledge, PathRule.ANY, from, to).reached(), "the plain ledge is not passed");
+		assertFalse(search(ledge.post(2, 0, 1, FENCE), PathRule.ANY, from, to).reached(),
+				"passed with a post under the side column");
+	}
+
+	@Test
+	void aPathDoesNotTurnAtAPostCell() {
+		// A fence at (1, 1, 1) with a legal side on both its axes: walked into
+		// along x, (1, 1, 2) is only reachable by turning at it, which never happens.
+		var grid = new Grid(0, 1, 0, 1, 2).set(Cell.OPEN, 0, 0, 2, 0, 0, 2).post(1, 1, 1, FENCE);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 1), new Point(1, 1, 2));
+		assertFalse(result.reached(), "the path turned at a post cell: " + points(result));
+		assertFalse(points(result).contains(new Point(1, 1, 2)), "the path turned at a post cell: " + points(result));
+	}
+
+	@Test
+	void aPostMoveKeepsTheSideTheBodyCameInOn() {
+		// A 1-wide ledge along x, a post at x 4, a wall in the void column beside the
+		// cell before it (on -1) and one beside the post itself (on +1). The body
+		// enters the post on +1; -1 is the only side the next cell offers, and a path
+		// does not switch sides inside a post cell, so the ledge ends at the post.
+		var ledge = new Grid(0, -1, 0, 6, 1).set(Cell.OPEN, 0, 0, -1, 6, 0, -1).set(Cell.OPEN, 0, 0, 1, 6, 0, 1)
+				.post(4, 1, 0, FENCE).post(3, 1, -1, FENCE).post(5, 1, 1, FENCE);
+		var from = new Point(0, 1, 0);
+		var to = new Point(6, 1, 0);
+		var switched = search(ledge, PathRule.ANY, from, to);
+		assertFalse(switched.reached(), "the path switched sides inside the post: " + points(switched));
+		// The wall beside the post taken away: the whole run is walked past it, on +1.
+		var result = search(ledge.set(Cell.OPEN, 5, 1, 1, 5, 1, 1), PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not passed with one side left open: " + points(result));
+		assertEquals(List.of(from, new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0), new Point(4, 1, 0),
+				new Point(5, 1, 0), to), points(result));
+		assertEquals(6, result.cost(), 1e-9, "post moves are not walks at the pace");
+	}
+
+	/**
+	 * The Camion's ledge: 1 wide along x at z 0, void north (z 1 and 2), a wall
+	 * post 2 high at x 1 and x 2 leaning over it, its gap 1.05 to 1.25 on z.
+	 */
+	private static Grid voidLedge() {
+		var ledge = new Grid(6, 2).set(Cell.OPEN, 0, 0, 1, 6, 0, 2);
+		for (int x : new int[]{1, 2}) {
+			ledge.post(x, 1, 0, WALL_FEET).post(x, 2, 0, WALL_HEAD);
+		}
+		return ledge;
+	}
+
+	@Test
+	void aBodyStandingInTheGapBesideAPostStartsOnTheLedge() {
+		// The body's centre stands in the void column, 0.15 past the ledge's face, on
+		// its floor top: its box still rests on the ledge beside the post, so the path
+		// starts there, not over the void it leans on.
+		var result = search(voidLedge(), PathRule.ANY, 1.5, 1.0, 1.15, new Point(3, 1, 0));
+		assertTrue(result.reached(), "the gap start reached nothing: " + points(result));
+		assertEquals(List.of(new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0)), points(result));
+	}
+
+	@Test
+	void aGoalInTheGapBesideAPostEndsOnTheLedge() {
+		// The same position as a goal: the path ends on the ledge, in the post cell the
+		// body leans against.
+		var result = search(voidLedge(), PathRule.ANY, new Point(0, 1, 0), 1.5, 1.0, 1.15);
+		assertTrue(result.reached(), "the gap goal was not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0)), points(result));
+	}
+
+	@Test
+	void aBodyFallingInTheGapBesideAPostStillDrops() {
+		// The same x and z, half a block under the ledge's floor top: the body stands
+		// on nothing, so its own column stays the start, and the void leaves nowhere.
+		var result = search(voidLedge(), PathRule.ANY, 1.5, 0.5, 1.15, new Point(3, 1, 0));
+		assertFalse(result.reached(), "a falling body was stood on the ledge: " + points(result));
+		assertEquals(List.of(new Point(1, 0, 1)), points(result));
 	}
 }

@@ -1,6 +1,8 @@
 package fr.nekotine.core.navigation.astar;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
@@ -10,7 +12,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Story 7.8: blocks read by their collision shape, from hand-built boxes (the
- * vanilla shapes, in block coordinates), with no server.
+ * vanilla shapes, in block coordinates), with no server. Story 7.18: the
+ * horizontal footprint of those boxes, and the gap left past a post.
  */
 class BlockModelTest {
 
@@ -132,5 +135,68 @@ class BlockModelTest {
 		assertEquals(BlockModel.EAST, BlockModel.face(1, 0));
 		assertEquals(BlockModel.SOUTH, BlockModel.face(0, 1));
 		assertEquals(BlockModel.WEST, BlockModel.face(-1, 0));
+	}
+
+	// Story 7.18: collision footprints and the gap past a post.
+
+	@Test
+	void footprintsCoverTheirBoxesOnThePlane() {
+		assertEquals(BlockModel.Footprint.FULL, BlockModel.footprint(FULL));
+		assertEquals(new BlockModel.Footprint(6 / 16.0, 10 / 16.0, 6 / 16.0, 10 / 16.0),
+				BlockModel.footprint(FENCE_POST));
+		// The union of the boxes, the lantern's over its neck.
+		assertEquals(new BlockModel.Footprint(5 / 16.0, 11 / 16.0, 5 / 16.0, 11 / 16.0),
+				BlockModel.footprint(STANDING_LANTERN));
+		// Clamped to the block.
+		assertEquals(BlockModel.Footprint.FULL, BlockModel.footprint(List.of(box(-1, 0, -1, 2, 1, 2))));
+		// Degenerate boxes are skipped, as ofShape does.
+		assertEquals(new BlockModel.Footprint(0, 1, 0, 0.5),
+				BlockModel.footprint(List.of(box(0, 0, 0, 1, 0, 1), box(0, 0, 0, 1, 1, 0.5))));
+		assertNull(BlockModel.footprint(List.of(box(0.5, 0, 0, 0.5, 1, 1))));
+		assertNull(BlockModel.footprint(List.of()));
+	}
+
+	@Test
+	void gapsPassPostsOverTheirFloor() {
+		// The Camion's wall: post and arm from the block's z 0 to 12/16.
+		var wall = new BlockModel.Footprint(6 / 16.0, 10 / 16.0, 0, 12 / 16.0);
+		assertArrayEquals(new double[]{1.05, 1.25}, BlockModel.postGap(wall, wall, BlockModel.Footprint.FULL, true, 1));
+		assertNull(BlockModel.postGap(wall, wall, BlockModel.Footprint.FULL, true, -1), "room inside the wall");
+		// A fence post: a gap on either side of it.
+		var fence = BlockModel.footprint(FENCE_POST);
+		assertArrayEquals(new double[]{0.925, 1.25},
+				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, true, 1));
+		assertArrayEquals(new double[]{-0.25, 0.075},
+				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, true, -1), 1e-9);
+		// Only the head is a post: the floor alone bounds the feet's gap.
+		assertArrayEquals(new double[]{-0.25, 0.075},
+				BlockModel.postGap(null, fence, BlockModel.Footprint.FULL, true, -1), 1e-9);
+		// No post at all: the body may lean a quarter-block over either floor edge.
+		assertArrayEquals(new double[]{-0.25, 1.25},
+				BlockModel.postGap(null, null, BlockModel.Footprint.FULL, true, 1));
+		// A full-width post leaves no room on either side.
+		assertNull(BlockModel.postGap(BlockModel.Footprint.FULL, null, BlockModel.Footprint.FULL, true, 1));
+		assertNull(BlockModel.postGap(null, BlockModel.Footprint.FULL, BlockModel.Footprint.FULL, true, -1));
+		// A post leaving less than the slack: no gap.
+		assertNull(
+				BlockModel.postGap(new BlockModel.Footprint(0, 1, 0, 0.9), null, BlockModel.Footprint.FULL, true, 1));
+		// A floor narrower than its block moves both ends of the gap.
+		assertArrayEquals(new double[]{-0.05, 1.05},
+				BlockModel.postGap(null, null, new BlockModel.Footprint(0.2, 0.8, 0.2, 0.8), true, 1), 1e-9);
+		// Along x: the axis across the move is z; along z it is x.
+		assertArrayEquals(new double[]{1.05, 1.25},
+				BlockModel.postGap(new BlockModel.Footprint(0, 12 / 16.0, 6 / 16.0, 10 / 16.0), null,
+						BlockModel.Footprint.FULL, false, 1));
+		// Along z, the mirrored Camion: post and arm from the block's x 4/16 to 1,
+		// passed on side -1, never on side +1.
+		var armed = new BlockModel.Footprint(4 / 16.0, 1, 6 / 16.0, 10 / 16.0);
+		assertArrayEquals(new double[]{-0.25, -0.05},
+				BlockModel.postGap(armed, armed, BlockModel.Footprint.FULL, false, -1), 1e-9);
+		assertNull(BlockModel.postGap(armed, armed, BlockModel.Footprint.FULL, false, 1), "room inside the wall");
+		// A fence post along z too: a gap on either side of it.
+		assertArrayEquals(new double[]{0.925, 1.25},
+				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, 1));
+		assertArrayEquals(new double[]{-0.25, 0.075},
+				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, -1), 1e-9);
 	}
 }

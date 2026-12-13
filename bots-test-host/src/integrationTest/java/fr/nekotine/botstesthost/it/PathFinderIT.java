@@ -39,10 +39,12 @@ import org.bukkit.World;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Ladder;
 import org.bukkit.block.data.type.TrapDoor;
+import org.bukkit.block.data.type.Wall;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -57,7 +59,10 @@ import org.junit.jupiter.api.Test;
  * along its free faces, and a step walked within the step height. Story 7.9:
  * sneak-height gaps under top slabs and over bottom slabs, hinted
  * {@link PathMove#SNEAK}, and none under full blocks. Story 7.10: a start or a
- * goal on a ladder settles to the ladder's foot.
+ * goal on a ladder settles to the ladder's foot. Story 7.18: fences and walls
+ * are thin posts, passed beside on the open side, and still block where there
+ * is no room to pass; on an open ledge a fence gate, open or shut, and a
+ * waterlogged post still block.
  */
 class PathFinderIT {
 
@@ -949,6 +954,107 @@ class PathFinderIT {
 			var path = search.result();
 			assertTrue(path.canReachFinalPoint(), "a ladder goal is not reached: " + points(path));
 			assertEquals(point(structure, 0, FEET_Y, 6), Point.of(path.getFinalPoint()), "goal not the ladder's foot");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	// Story 7.18: thin posts.
+
+	@Test
+	void aBodyWalksPastAThinWallPost() throws Exception {
+		var structure = structure();
+		try {
+			// The Camion ledge: a 1-wide stone ledge, its wall north, a drop
+			// south and no side route. A 2-high andesite wall [up, north=low]
+			// stands on it: the body passes through the post cell, leaning south.
+			var armed = (Wall) Bukkit.createBlockData(Material.ANDESITE_WALL);
+			armed.setUp(true);
+			armed.setHeight(BlockFace.NORTH, Wall.Height.LOW);
+			var path = findAt(structure, s -> {
+				s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
+				s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);
+				place(s, 0, FEET_Y, 0, armed);
+				place(s, 0, FEET_Y + 1, 0, armed);
+			}, -5, 0, 5, FEET_Y, 0, Pace.WALK);
+			assertTrue(path.canReachFinalPoint(), "not reached past a wall post: " + points(path));
+			assertTrue(points(path).contains(point(structure, 0, FEET_Y, 0)), "not through the post: " + points(path));
+			assertFalse(points(path).contains(point(structure, 0, FEET_Y + 1, 0)),
+					"stood on the post: " + points(path));
+			assertAdjacent(path);
+			assertEquals(10, ((SearchStats) path).getCost(), 1e-9, "post moves are not walks at the pace");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aWaterloggedPostOnALedgeStillBlocks() throws Exception {
+		// The same ledge, where a dry post is passed: a waterlogged wall or
+		// fence reads blocked, not a post, and stops the body short.
+		for (var material : List.of(Material.ANDESITE_WALL, Material.OAK_FENCE)) {
+			var structure = structure();
+			try {
+				var wet = material.createBlockData();
+				((Waterlogged) wet).setWaterlogged(true);
+				var path = findAt(structure, s -> {
+					s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
+					s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);
+					place(s, 0, FEET_Y, 0, wet);
+					place(s, 0, FEET_Y + 1, 0, wet);
+				}, -5, 0, 5, FEET_Y, 0, Pace.WALK);
+				assertFalse(path.canReachFinalPoint(),
+						"passed the waterlogged " + material + " on the ledge: " + points(path));
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
+	void aFenceGateOnALedgeStillBlocks() throws Exception {
+		// The same ledge, its stone wall north and its drop south open, so a post
+		// there is passed: a fence gate is not, open or shut.
+		for (boolean open : new boolean[]{false, true}) {
+			var structure = structure();
+			try {
+				var path = findAt(structure, s -> {
+					s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
+					s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);
+					place(s, 0, FEET_Y, 0, fenceGate(open));
+					place(s, 0, FEET_Y + 1, 0, fenceGate(open));
+				}, -5, 0, 5, FEET_Y, 0, Pace.WALK);
+				assertFalse(path.canReachFinalPoint(),
+						"passed the " + (open ? "open" : "closed") + " gate on the ledge: " + points(path));
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	/** An oak fence gate, closed or open: the search never reads its shape. */
+	private static BlockData fenceGate(boolean open) {
+		return Material.OAK_FENCE_GATE.createBlockData(d -> ((Openable) d).setOpen(open));
+	}
+
+	@Test
+	void aFenceInAOneWideCorridorStillBlocks() throws Exception {
+		var structure = structure();
+		try {
+			Consumer<Structure> corridor = s -> {
+				s.fill(-1, FEET_Y, -8, -1, FEET_Y + 2, 8);
+				s.fill(1, FEET_Y, -8, 1, FEET_Y + 2, 8);
+				s.fill(-1, FEET_Y, -7, 1, FEET_Y + 2, -7);
+				s.fill(-1, FEET_Y, 7, 1, FEET_Y + 2, 7);
+			};
+			assertTrue(find(structure, corridor, 0, -4, 0, 4, PathRule.ANY).result().canReachFinalPoint(),
+					"the bare corridor is not walked");
+			var fenced = find(structure, s -> {
+				corridor.accept(s);
+				place(s, 0, FEET_Y, 0, Material.OAK_FENCE.createBlockData());
+				place(s, 0, FEET_Y + 1, 0, Material.OAK_FENCE.createBlockData());
+			}, 0, -4, 0, 4, PathRule.ANY).result();
+			assertFalse(fenced.canReachFinalPoint(), "the fence in the corridor was passed: " + points(fenced));
 		} finally {
 			clear(structure);
 		}
