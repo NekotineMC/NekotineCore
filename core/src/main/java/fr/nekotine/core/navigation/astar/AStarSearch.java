@@ -87,7 +87,28 @@ import java.util.Arrays;
  * reads open) and has no {@link Cell#SOLID} floor below settles down the
  * climbable column to its foot (the first block with a solid floor below, or
  * where the column stops), then takes the usual drop of up to {@link #MAX_DROP}
- * blocks from there.
+ * blocks from there. Given an exact position, one with no floor below its feet
+ * moves to the neighbouring column its box overlaps and stands on first (see
+ * {@link #search}): a body leaning in the gap beside a post starts and ends on
+ * the ledge it leans back to, not over the void.
+ *
+ * <p>
+ * A body may also pass a post cell: a {@link Cell#SOLID} floor below with feet
+ * and head each {@link Cell#OPEN} or {@link Cell#POST} (a fence or a wall, see
+ * {@link BlockModel}), one of them a post. Post cells are entered and left only
+ * by straight post moves on the same level, costed a walk at the pace
+ * ({@link #postCost()}): the target is a standable or post cell, both ends hold
+ * the body with only open or post blocks, the rise onto it is walked, and on
+ * one side (tried {@code +1} first) both ends' side columns are
+ * {@link Cell#OPEN} at the feet and head, no post one below the feet, and
+ * allowed at their feet, and the gap {@link BlockModel#postGap} leaves past
+ * both ends' posts is at least {@link BlockModel#POST_SLACK} wide. Leaving a
+ * post cell the body came to on a step, the cell before it is a third end of
+ * that window (the one the walker aims, p-1, p and p+1), so its side must hold
+ * there too and a path never switches sides inside a post cell. A move out of a
+ * post cell keeps the axis the body came on: no path turns at a post cell. No
+ * diagonal, step up, drop, gap jump or door move enters or leaves one, and no
+ * body stands on top of a post (a post is never a floor).
  *
  * <h2>Costs</h2>
  *
@@ -173,6 +194,12 @@ final class AStarSearch {
 	private static final int JUMPED = 2;
 
 	private static final double EPSILON = 1e-6;
+
+	/**
+	 * How close to a neighbouring column's floor top a start or goal must be to
+	 * move to that column, in blocks (a body standing in the gap beside a post).
+	 */
+	private static final double FLOOR_TOP_TOLERANCE = 0.01;
 
 	private static final byte CLOSED = 1;
 
@@ -291,8 +318,9 @@ final class AStarSearch {
 	 * a non-passable block whose two blocks above are passable (e.g. standing on a
 	 * slab or a dirt path) moves up one block first; one with no solid floor below
 	 * (e.g. mid-jump) moves down to the first standable block within
-	 * {@link #MAX_DROP} blocks, if any. One whose feet block is climbable (a ladder
-	 * or vine) settles down its column first, then drops as before.
+	 * {@link #MAX_DROP} blocks, if any; one whose feet block is climbable (a ladder
+	 * or vine) settles down its column first, then drops as before. One whose feet
+	 * or head block is a post over a solid floor (passing a post) keeps its level.
 	 *
 	 * @param pace
 	 *            the pace the path is for: which gap jumps it may take, and the
@@ -310,6 +338,45 @@ final class AStarSearch {
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int sx, int sy,
 			int sz, int gx, int gy, int gz, int budget) {
+		check(budget, pace, stepHeight);
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
+		var cells = search.grid;
+		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
+	}
+
+	/**
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, int, int, int, int, int, int, int)}
+	 * from and to exact positions, whose feet block is the one holding them. A
+	 * start or goal with no solid floor below its feet block, and which is not
+	 * falling (its feet are within {@link #FLOOR_TOP_TOLERANCE} of a neighbouring
+	 * column's floor top), moves to that column first: the one the body's box,
+	 * {@link BlockModel#BODY_HALF_WIDTH} blocks wide on each side of its centre,
+	 * overlaps, that it may enter (standable or a post cell), the largest overlap,
+	 * x before z on a tie. A body leaning in the gap beside a post therefore starts
+	 * and ends on the ledge it leans back to, not over the void, and a path planned
+	 * from there agrees with the one it came on.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double sx,
+			double sy, double sz, double gx, double gy, double gz, int budget) {
+		check(budget, pace, stepHeight);
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
+		var cells = search.grid;
+		int[] start = search.stoodOn(sx, sy, sz);
+		int[] goal = search.stoodOn(gx, gy, gz);
+		return search.run(start[0], settle(cells, start[0], start[1], start[2]), start[2], goal[0],
+				settle(cells, goal[0], goal[1], goal[2]), goal[2], budget);
+	}
+
+	/**
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, double, double, double, double, double, int)}
+	 * at {@link Pace#WALK} and {@link AStarPathFinder#VANILLA_STEP_HEIGHT}.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, double sx, double sy, double sz, double gx,
+			double gy, double gz, int budget) {
+		return search(grid, view, rule, Pace.WALK, AStarPathFinder.VANILLA_STEP_HEIGHT, sx, sy, sz, gx, gy, gz, budget);
+	}
+
+	private static void check(int budget, Pace pace, double stepHeight) {
 		if (budget < 1) {
 			throw new IllegalArgumentException("node budget must be at least 1, got " + budget);
 		}
@@ -319,13 +386,73 @@ final class AStarSearch {
 		if (!(stepHeight >= 0) || Double.isInfinite(stepHeight)) {
 			throw new IllegalArgumentException("step height must be finite and >= 0, got " + stepHeight);
 		}
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
-		var cells = search.grid;
-		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
+	}
+
+	/**
+	 * @return the block a body at that exact position stands on, for
+	 *         {@link #settle}: its feet block when a solid floor holds it, else the
+	 *         neighbouring column on its feet level it stands on (see
+	 *         {@link #search}), or its own feet block when it stands on none of
+	 *         them, and falls as it does
+	 */
+	private int[] stoodOn(double x, double y, double z) {
+		int fx = (int) Math.floor(x);
+		int fy = (int) Math.floor(y);
+		int fz = (int) Math.floor(z);
+		if (grid.cell(fx, fy - 1, fz) == Cell.SOLID) {
+			return new int[]{fx, fy, fz};
+		}
+		double half = BlockModel.BODY_HALF_WIDTH;
+		// The body's box reaches half a block past its centre, so it overlaps a
+		// neighbour column when it stands within that of the face between them.
+		double west = half - (x - fx);
+		double east = (x - fx) - (1 - half);
+		double north = half - (z - fz);
+		double south = (z - fz) - (1 - half);
+		int bx = fx;
+		int bz = fz;
+		double best = 0;
+		// The overlaps are tried x before z, and a larger one alone replaces the best:
+		// x wins a tie, and at most one column per axis overlaps the box.
+		for (int s = 0; s < 4; s++) {
+			double overlap = s == 0 ? west : s == 1 ? east : s == 2 ? north : south;
+			if (overlap <= best) {
+				continue;
+			}
+			int nx = s == 0 ? fx - 1 : s == 1 ? fx + 1 : fx;
+			int nz = s < 2 ? fz : s == 2 ? fz - 1 : fz + 1;
+			if (standsOn(y, fy, nx, nz, overlap) > 0) {
+				best = overlap;
+				bx = nx;
+				bz = nz;
+			}
+		}
+		return new int[]{bx, fy, bz};
+	}
+
+	/**
+	 * @param overlap
+	 *            how far the body's box reaches into the column (nx, nz) on its
+	 *            feet level
+	 * @return that overlap when the body stands on that column, 0 when it does not
+	 */
+	private double standsOn(double y, int ny, int nx, int nz, double overlap) {
+		if (standable(nx, ny, nz) || postCell(nx, ny, nz)) {
+			// The floor's top in world coordinates, which the body's feet are on.
+			double top = ny - 1 + grid.high(nx, ny - 1, nz);
+			return Math.abs(y - top) <= FLOOR_TOP_TOLERANCE ? overlap : 0;
+		}
+		return 0;
 	}
 
 	/** @return the feet y a body at that block stands at, see {@link #search}. */
 	private static int settle(CellGrid grid, int x, int y, int z) {
+		// A body whose feet or head is in a post cell over a floor (in the gap by a
+		// post) keeps that cell: a post move enters and leaves it.
+		if (grid.cell(x, y - 1, z) == Cell.SOLID
+				&& (grid.cell(x, y, z) == Cell.POST || grid.cell(x, y + 1, z) == Cell.POST)) {
+			return y;
+		}
 		// A body in a climbable block with no floor below (a ladder or vine) slides
 		// to the foot of the column before the usual checks drop it further.
 		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && grid.cell(x, y - 1, z) != Cell.SOLID) {
@@ -394,6 +521,13 @@ final class AStarSearch {
 			}
 			return;
 		}
+		if (postCell(x, y, z)) {
+			// Out of a post cell: only straight post moves on the same level.
+			for (int i = 0; i < 4; i++) {
+				postMove(current, x, y, z, i, top);
+			}
+			return;
+		}
 		for (int i = 0; i < 4; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
@@ -411,6 +545,8 @@ final class AStarSearch {
 				}
 			} else if (sneakable(nx, y, nz)) {
 				sneakMove(current, x, y, z, i, top);
+			} else if (postCell(nx, y, nz)) {
+				postMove(current, x, y, z, i, top);
 			} else if (standable(nx, y + 1, nz)) {
 				int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
 				if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
@@ -502,6 +638,157 @@ final class AStarSearch {
 		return grid.cell(x, y - 1, z) == Cell.SOLID && grid.cell(x, y, z) == Cell.OPEN
 				&& grid.cell(x, y + 1, z) == Cell.SOLID
 				&& 2 + grid.bottom(x, y + 1, z) - grid.high(x, y - 1, z) >= BlockModel.SNEAK_ROOM - EPSILON;
+	}
+
+	/**
+	 * Whether a body passing there uses a post move: a {@link Cell#SOLID} floor
+	 * below, feet and head each {@link Cell#OPEN} or {@link Cell#POST}, one of the
+	 * two a {@link Cell#POST}.
+	 */
+	private boolean postCell(int x, int y, int z) {
+		var feet = grid.cell(x, y, z);
+		var head = grid.cell(x, y + 1, z);
+		return grid.cell(x, y - 1, z) == Cell.SOLID && (feet == Cell.OPEN || feet == Cell.POST)
+				&& (head == Cell.OPEN || head == Cell.POST) && (feet == Cell.POST || head == Cell.POST);
+	}
+
+	/**
+	 * @return whether the body's feet and head blocks there are each open or a
+	 *         post.
+	 */
+	private boolean postEnd(int x, int y, int z) {
+		var feet = grid.cell(x, y, z);
+		var head = grid.cell(x, y + 1, z);
+		return (feet == Cell.OPEN || feet == Cell.POST) && (head == Cell.OPEN || head == Cell.POST);
+	}
+
+	/**
+	 * A straight move on the same level into, out of or between post cells along
+	 * direction {@code i}: both ends hold the body with only open or post blocks,
+	 * the target is standable or a post cell, the rise onto it is walked, and on
+	 * one side, tried {@code +1} first, every end's side column is
+	 * {@link Cell#OPEN} at the feet and head, not {@link Cell#POST} one below (a
+	 * lower fence or wall pokes half a block into the feet layer), and allowed by
+	 * the rule at its feet, and the gaps the ends' posts leave intersect over at
+	 * least {@link BlockModel#POST_SLACK}. The ends are both cells, plus the cell
+	 * the body came from when this move leaves a post cell: that is the window the
+	 * walker aims, so a path never switches sides inside a post cell. A path never
+	 * turns at one either: out of a post cell whose parent sits one step away on
+	 * the same level, only a move along the parent's axis is tried.
+	 */
+	private void postMove(int current, int x, int y, int z, int i, double top) {
+		int nx = x + DX[i];
+		int nz = z + DZ[i];
+		if (!postEnd(x, y, z) || !postEnd(nx, y, nz) || !standable(nx, y, nz) && !postCell(nx, y, nz)) {
+			return;
+		}
+		double rise = grid.low(nx, y - 1, nz) - top;
+		if (rise < -step - EPSILON || rise(rise, inner(nx, y - 1, nz)) != WALKED) {
+			return;
+		}
+		boolean alongX = DX[i] != 0;
+		boolean leaving = postCell(x, y, z);
+		if (leaving && !keepsTheParentAxis(current, x, y, z, alongX)) {
+			return;
+		}
+		// Leaving a post cell, the cell before it is the third end of the window: its
+		// side must hold there too, and no start or non-adjacent parent is one.
+		int before = leaving ? parentBefore(current, x, y, z, i) : -1;
+		int px = before >= 0 ? xs[before] : x;
+		int pz = before >= 0 ? zs[before] : z;
+		int ends = before >= 0 ? 3 : 2;
+		for (int s = 0; s < 2; s++) {
+			int side = s == 0 ? 1 : -1;
+			int ox = alongX ? 0 : side;
+			int oz = alongX ? side : 0;
+			double lo = Double.NEGATIVE_INFINITY;
+			double hi = Double.POSITIVE_INFINITY;
+			boolean fits = true;
+			for (int e = 0; e < ends && fits; e++) {
+				int ex = e == 0 ? x : e == 1 ? nx : px;
+				int ez = e == 0 ? z : e == 1 ? nz : pz;
+				if (!passesSide(ex, y, ez, ox, oz)) {
+					fits = false;
+					break;
+				}
+				var gap = gapOf(ex, y, ez, alongX, side);
+				if (gap == null) {
+					fits = false;
+					break;
+				}
+				lo = Math.max(lo, gap[0]);
+				hi = Math.min(hi, gap[1]);
+			}
+			if (fits && hi - lo >= BlockModel.POST_SLACK) {
+				relax(current, nx, y, nz, PathMove.WALK, postCost());
+				return;
+			}
+		}
+	}
+
+	/**
+	 * @return whether a body passing the cell (x, y, z) beside its posts fits on
+	 *         the side (ox, oz) of the move: the column there is {@link Cell#OPEN}
+	 *         at its feet and head, holds no {@link Cell#POST} one below, and the
+	 *         rule allows it at its feet
+	 */
+	private boolean passesSide(int x, int y, int z, int ox, int oz) {
+		return grid.cell(x + ox, y, z + oz) == Cell.OPEN && grid.cell(x + ox, y + 1, z + oz) == Cell.OPEN
+				&& grid.cell(x + ox, y - 1, z + oz) != Cell.POST && allowed(x + ox, y, z + oz);
+	}
+
+	/**
+	 * @return the node a body leaving the post cell (x, y, z) in direction
+	 *         {@code i} came from, when it sits one step back along that axis on
+	 *         the same level, else {@code -1} (a start, or a parent reached by a
+	 *         move that is not a step: no cell before the post to keep on the same
+	 *         side)
+	 */
+	private int parentBefore(int current, int x, int y, int z, int i) {
+		int p = parent[current];
+		if (p < 0 || ys[p] != y || xs[p] != x - DX[i] || zs[p] != z - DZ[i]) {
+			return -1;
+		}
+		return p;
+	}
+
+	/**
+	 * @param alongX
+	 *            whether the post move runs along x
+	 * @return whether the move out of this post cell keeps the axis its parent came
+	 *         on: true unless the parent sits one step away on the same level along
+	 *         the other axis (a path does not turn at a post cell).
+	 */
+	private boolean keepsTheParentAxis(int current, int x, int y, int z, boolean alongX) {
+		int p = parent[current];
+		if (p < 0 || ys[p] != y || Math.abs(xs[p] - x) + Math.abs(zs[p] - z) != 1) {
+			return true;
+		}
+		return alongX == (xs[p] != x);
+	}
+
+	/**
+	 * @param alongX
+	 *            whether the body moves along x: the axis across the move is then z
+	 * @param side
+	 *            {@code +1} or {@code -1} on that axis
+	 * @return the range of the body's centre on the axis across the move that
+	 *         passes this cell's posts, still over its floor
+	 *         ({@link BlockModel#postGap}), or {@code null} when too narrow
+	 */
+	private double[] gapOf(int x, int y, int z, boolean alongX, int side) {
+		var feet = grid.cell(x, y, z);
+		var head = grid.cell(x, y + 1, z);
+		return BlockModel.postGap(feet == Cell.POST ? grid.footprint(x, y, z) : null,
+				head == Cell.POST ? grid.footprint(x, y + 1, z) : null, grid.footprint(x, y - 1, z), alongX, side);
+	}
+
+	/**
+	 * @return the cost of a post move: a walk at the search's pace (the walker
+	 *         sprints or walks past posts)
+	 */
+	double postCost() {
+		return WALK_COST * scale;
 	}
 
 	/**
@@ -944,17 +1231,24 @@ final class AStarSearch {
 	 * block. A cell is cached packed: its ordinal, its faces, and its floor's low
 	 * and high tops and lowest bottom in 1/64 of a block. {@link Passage#OPEN}
 	 * reads as an open cell with no face, {@link Passage#FLOOR} as a full block
-	 * (bottom 0).
+	 * (bottom 0). An overridden block also reads as a full
+	 * {@link BlockModel.Footprint}: its own shape is not seen.
 	 */
 	private static final class PassageGrid implements CellGrid {
 
 		private static final Cell[] CELLS = Cell.values();
 
-		private static final int FULL = pack(Cell.SOLID, 0, 1, 1, 0);
+		/**
+		 * The packed cell's override flag: the rule's passage, not the block's own
+		 * reading.
+		 */
+		private static final int OVERRIDDEN = 1 << 29;
 
-		private static final int OPEN = pack(Cell.OPEN, 0, 1, 1, 0);
+		private static final int FULL = pack(Cell.SOLID, 0, 1, 1, 0) | OVERRIDDEN;
 
-		private static final int BLOCKED = pack(Cell.BLOCKED, 0, 1, 1, 0);
+		private static final int OPEN = pack(Cell.OPEN, 0, 1, 1, 0) | OVERRIDDEN;
+
+		private static final int BLOCKED = pack(Cell.BLOCKED, 0, 1, 1, 0) | OVERRIDDEN;
 
 		/** The packed cell's climbable flag: a block the body slides down. */
 		private static final int CLIMBABLE = 1 << 28;
@@ -1001,6 +1295,11 @@ final class AStarSearch {
 		@Override
 		public boolean climbable(int x, int y, int z) {
 			return (packed(x, y, z) & CLIMBABLE) != 0;
+		}
+
+		@Override
+		public BlockModel.Footprint footprint(int x, int y, int z) {
+			return (packed(x, y, z) & OVERRIDDEN) != 0 ? BlockModel.Footprint.FULL : grid.footprint(x, y, z);
 		}
 
 		private int packed(int x, int y, int z) {

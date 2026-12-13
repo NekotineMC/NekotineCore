@@ -51,4 +51,12 @@ interface CellGrid {
 	default boolean climbable(int x, int y, int z) {
 		return false;
 	}
+
+	/**
+	 * @return the area the block's collision boxes cover on the horizontal plane,
+	 *         in block coordinates; {@link BlockModel.Footprint#FULL} by default
+	 */
+	default BlockModel.Footprint footprint(int x, int y, int z) {
+		return BlockModel.Footprint.FULL;
+	}
 }

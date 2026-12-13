@@ -37,13 +37,17 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Door;
+import org.bukkit.block.data.type.Wall;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -65,6 +69,8 @@ import org.junit.jupiter.api.Test;
  * through sneak-height gaps under top slabs and over bottom slabs under full
  * blocks, on hinted and plain paths. Story 7.10: a bot spawned up a ladder or
  * vines slides down to its path's foot before it walks, with no fall damage.
+ * Story 7.18: it walks past fence and wall posts standing on a 1-wide ledge,
+ * aimed into the gap beside them and never touching one.
  */
 class PathWalkerIT {
 
@@ -1554,5 +1560,118 @@ class PathWalkerIT {
 		assertTrue(run.toggles().contains(true), what + ": never sneaked: " + run.toggles());
 		assertFalse(run.sneakingAtEnd(), what + ": still sneaking at the goal: " + run.toggles());
 		assertTrue(run.toGoal() <= 1, what + ": ended " + run.toGoal() + " from the goal");
+	}
+
+	// Story 7.18: thin posts.
+
+	/** Ledge feet level: 4 above the platform. */
+	private static final int LEDGE_Y = FEET_Y + 4;
+
+	/**
+	 * The ledges of the post walk, relative to the centre column: start, posts,
+	 * end.
+	 */
+	private static final int LEDGE_FROM = -6;
+
+	private static final int LEDGE_TO = 6;
+
+	private static final int[] POST_DX = {-3, 0, 2, 4};
+
+	/**
+	 * A 1-wide stone ledge {@code LEDGE_TO - LEDGE_FROM + 1} blocks long, feet 4
+	 * above the platform, its floor at {@code LEDGE_Y - 1}: a stone wall along it
+	 * one block north, from the ledge's feet to 2 above, air south. A cobblestone
+	 * wall {@code [up=true,north=low]} 2 high 3 in from the start, a cobblestone
+	 * wall {@code [up=true]} 2 high 6 in, oak fences (no connections) 2 high 8 and
+	 * 10 in, all placed without physics so their states stay. Searches a path along
+	 * the ledge from its start to its end at {@code pace}, spawns the bot on the
+	 * start and follows it at that pace. Asserts the path passes the post cells,
+	 * the walk arrives with no stuck and no {@code PlayerFailMoveEvent}, the bot
+	 * never fell below the ledge and its health is unchanged, and on no recorded
+	 * tick does the body box (centre ±0.3, feet to feet + 1.8) intersect a post
+	 * block's collision box.
+	 */
+	private static void postLedgeWalk(Pace pace) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		var posts = new ArrayList<Block>();
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				// A Camion post: up, and a low arm to the north, the building's side.
+				var armed = (Wall) Bukkit.createBlockData(Material.COBBLESTONE_WALL);
+				armed.setHeight(BlockFace.NORTH, Wall.Height.LOW);
+				// A lone post: up, no arm.
+				var tall = Bukkit.createBlockData(Material.COBBLESTONE_WALL);
+				// A fence: no connections, its post column only.
+				var fence = Bukkit.createBlockData(Material.OAK_FENCE);
+				structure.platform();
+				structure.fill(LEDGE_FROM, LEDGE_Y - 1, 0, LEDGE_TO, LEDGE_Y - 1, 0);
+				structure.fill(LEDGE_FROM, LEDGE_Y, -1, LEDGE_TO, LEDGE_Y + 2, -1);
+				for (int dx : POST_DX) {
+					var data = dx == POST_DX[0] ? armed : dx == POST_DX[1] ? tall : fence;
+					for (int dy = 0; dy <= 1; dy++) {
+						place(structure, dx, LEDGE_Y + dy, 0, data);
+						posts.add(structure.world.getBlockAt(structure.cx + dx, LEDGE_Y + dy, structure.cz));
+					}
+				}
+				return null;
+			});
+			var start = at(structure, LEDGE_FROM, LEDGE_Y, 0);
+			var goal = at(structure, LEDGE_TO, LEDGE_Y, 0);
+			// Searched before the bot exists, so the path cannot depend on how long the
+			// search takes to run.
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), pace + ": no path past the posts: " + path.getPoints());
+			var points = path.getPoints().stream().map(Point::of).toList();
+			for (int dx : POST_DX) {
+				assertTrue(points.contains(new Point(structure.cx + dx, LEDGE_Y, structure.cz)),
+						pace + ": the path does not pass the post at dx " + dx + ": " + points);
+			}
+			register(events);
+			// Spawned, its health read and its walk ordered in one main-thread step.
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					pace + ": not a clean walk: " + run.phases() + ", feet " + run.feet());
+			var locations = PaperServer.onMain(() -> List.copyOf(w.locations));
+			assertTrue(locations.stream().mapToDouble(Location::getY).min().orElseThrow() >= LEDGE_Y - 0.01,
+					pace + ": fell off the ledge: " + locations);
+			assertEquals(List.of(), List.copyOf(events.fails), pace + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					pace + ": health changed");
+			var touched = PaperServer.onMain(() -> {
+				var boxes = posts.stream().map(Block::getBoundingBox).toList();
+				return locations.stream().filter(l -> {
+					var body = new BoundingBox(l.getX() - 0.3, l.getY(), l.getZ() - 0.3, l.getX() + 0.3, l.getY() + 1.8,
+							l.getZ() + 0.3);
+					return boxes.stream().anyMatch(body::overlaps);
+				}).toList();
+			});
+			assertEquals(List.of(), touched, pace + ": body box intersected a post block");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotWalksPastThinPostsOnALedge() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			postLedgeWalk(pace);
+		}
 	}
 }

@@ -57,15 +57,17 @@ import org.bukkit.plugin.Plugin;
  * no diagonal gap jumps, no jumps off ladders or under a head-hitter; liquids,
  * fences, walls and hazards block. A start or goal inside a non-passable block
  * (a slab, a dirt path) counts from the block above; one in the air, from the
- * first floor up to 3 blocks below; one whose feet block is climbable (a ladder
- * or vine) settles down its column to the first block with a floor below, then
- * drops as in the air. The snapshot reaches only {@link Math#max(int, int)
- * max}(margin, 4) blocks below the lower end, so a ladder taller than that
- * leaves the path partial. The rule's {@link PathRule#passage} overrides are
- * honoured inside the snapshot (outside it, blocks stay impassable and the rule
- * is not asked). Results are {@link HintedPathResult}s and {@link SearchStats}
- * (the nodes the search expanded and the cost of the returned path). Each
- * search is for a {@link Pace} ({@link Pace#WALK} for
+ * first floor up to 3 blocks below; one standing in the gap beside a post, from
+ * the column its box reaches beside it; one whose feet block is climbable (a
+ * ladder or vine) settles down its column to the first block with a floor
+ * below, then drops as in the air. The snapshot reaches only
+ * {@link Math#max(int, int) max}(margin, 4) blocks below the lower end, so a
+ * ladder taller than that leaves the path partial. The rule's
+ * {@link PathRule#passage} overrides are honoured inside the snapshot (outside
+ * it, blocks stay impassable and the rule is not asked). Results are
+ * {@link HintedPathResult}s and {@link SearchStats} (the nodes the search
+ * expanded and the cost of the returned path). Each search is for a
+ * {@link Pace} ({@link Pace#WALK} for
  * {@link #find(Location, Location, PathRule)}): at {@link Pace#WALK} it only
  * jumps 1-block gaps, which need no sprint, and at the other paces every gap;
  * move costs are travel times at that pace (walking one block costs 1), so the
@@ -189,8 +191,8 @@ public final class AStarPathFinder implements PathFinder {
 			PathResult result = null;
 			Throwable error = null;
 			try {
-				result = new AStarPath(world,
-						AStarSearch.search(view, view, rule, pace, stepHeight, fx, fy, fz, tx, ty, tz, nodeBudget));
+				result = new AStarPath(world, AStarSearch.search(view, view, rule, pace, stepHeight, from.getX(),
+						from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), nodeBudget));
 			} catch (Throwable t) {
 				error = t;
 				plugin.getLogger().log(Level.WARNING, "path search from " + fx + " " + fy + " " + fz + " to " + tx + " "

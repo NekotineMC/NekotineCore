@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
+import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import java.lang.reflect.Proxy;
@@ -301,6 +302,12 @@ class PathWalkerTest {
 	 */
 	private final Set<String> blocked = new HashSet<>();
 
+	/**
+	 * Posts of the fake world, as a fence or a wall, by "x y z", with the footprint
+	 * their boxes cover in the block.
+	 */
+	private final Map<String, BlockModel.Footprint> posts = new HashMap<>();
+
 	/** Partial floors of the fake world among {@link #solid}, by "x y z". */
 	private final Map<String, Reading> floors = new HashMap<>();
 
@@ -318,7 +325,8 @@ class PathWalkerTest {
 
 	/**
 	 * The fake world: {@link #solid} blocks are floors, {@link #anyDoors} doors,
-	 * {@link #blocked} blocked, the rest open (so with no floor, no line holds).
+	 * {@link #blocked} blocked, {@link #posts} posts, the rest open (so with no
+	 * floor, no line holds).
 	 */
 	private final PathWalker.Clearance clearance = new PathWalker.Clearance() {
 
@@ -341,6 +349,9 @@ class PathWalkerTest {
 		public Reading read(World w, int x, int y, int z) {
 			lineReads++;
 			var key = x + " " + y + " " + z;
+			if (posts.containsKey(key)) {
+				return new Reading(Kind.POST, 1, 1, 0);
+			}
 			if (solid.contains(key)) {
 				return floors.getOrDefault(key, Reading.FULL_FLOOR);
 			}
@@ -348,6 +359,12 @@ class PathWalkerTest {
 				return new Reading(Kind.DOOR, 1, 1, 0);
 			}
 			return blocked.contains(key) ? Reading.BLOCKED : Reading.OPEN;
+		}
+
+		@Override
+		public BlockModel.Footprint footprint(World w, int x, int y, int z) {
+			var post = posts.get(x + " " + y + " " + z);
+			return post == null ? BlockModel.Footprint.FULL : post;
 		}
 
 		@Override
@@ -2278,5 +2295,325 @@ class PathWalkerTest {
 		body.at(0.5, 3.0, 0.5);
 		assertEquals(WalkStatus.WALKING, walker.tick());
 		assertEquals(NEUTRAL, movement(body.applied()), "the reused walker drove instead of sliding");
+	}
+
+	// Story 7.18: thin posts. The walker aims the points around a post into the gap
+	// beside it, reaches them only from that gap, and keeps its movement level
+	// there.
+
+	/** A fence post's footprint: its 4/16-wide column, centred in the block. */
+	private static final BlockModel.Footprint FENCE = new BlockModel.Footprint(0.375, 0.625, 0.375, 0.625);
+
+	/** A Camion wall's footprint: its column and low arm, over z 0 to 0.75. */
+	private static final BlockModel.Footprint WALL = new BlockModel.Footprint(0, 1, 0, 0.75);
+
+	/**
+	 * The middle of the gap beside a {@link #FENCE} post, in the block to its +Z
+	 * side: {@code BlockModel.postGap} gives {0.925, 1.25} for it, walked past
+	 * along +X, passing the post to the high end of Z.
+	 */
+	private static final double FENCE_GAP = 1.0875;
+
+	/**
+	 * The middle of the gap beside a {@link #FENCE} post, in the block to its -Z
+	 * side: {@code BlockModel.postGap} gives {-0.25, 0.075} for it.
+	 */
+	private static final double FENCE_GAP_MINUS = -0.0875;
+
+	/**
+	 * The middle of the gap beside a {@link #WALL} post, in the block to its +Z
+	 * side: {@code BlockModel.postGap} gives {1.05, 1.25} for it.
+	 */
+	private static final double WALL_GAP = 1.15;
+
+	/**
+	 * Floors the fake world along a 1-wide run at feet level 0, from (0, 0) to (9,
+	 * 0), with the posts already in {@link #posts} standing in its columns.
+	 *
+	 * @return the A* path straight along the run
+	 */
+	private Path postsRun() {
+		floor(-1, -1, 10, 2);
+		var xyz = new int[10 * 3];
+		for (int i = 0; i < 10; i++) {
+			xyz[i * 3] = i;
+		}
+		return path(xyz);
+	}
+
+	/**
+	 * Floors the fake world along a 1-wide run at feet level 0, from (0, 0) to (9,
+	 * 0), with a {@link #FENCE} post in point {@code p}'s column and air on its +Z
+	 * side.
+	 *
+	 * @param p
+	 *            the index of the point standing in the post's column
+	 * @return the A* path straight along the run
+	 */
+	private Path postRun(int p) {
+		posts.put(p + " 0 0", FENCE);
+		return postsRun();
+	}
+
+	/**
+	 * Floors the fake world along a 1-wide run at feet level 0, from (0, 0) to (0,
+	 * 9), with a {@link #FENCE} post in point {@code p}'s column and air on its +X
+	 * side.
+	 *
+	 * @param p
+	 *            the index of the point standing in the post's column
+	 * @return the A* path straight along the run
+	 */
+	private Path postRunZ(int p) {
+		floor(-1, -1, 2, 10);
+		posts.put("0 0 " + p, FENCE);
+		var xyz = new int[10 * 3];
+		for (int i = 0; i < 10; i++) {
+			xyz[i * 3 + 2] = i;
+		}
+		return path(xyz);
+	}
+
+	/** The walker's yaw from the body toward an aim off the block centres. */
+	private float yawToAim(double x, double z) {
+		return (float) Math.toDegrees(Math.atan2(-(x - body.x), z - body.z)) + 0f;
+	}
+
+	@Test
+	void thePointsAroundAPostAreAimedIntoItsGap() {
+		var walker = walker();
+		body.at(0.5, 0, 0.5);
+		walker.follow(postRun(4));
+		walker.tick();
+		assertEquals(walking(yawTo(1, 0), false), movement(body.applied()), "the first point was not a centre");
+		// Point 2 is a centre: the aimed run starts with the point before the post.
+		body.at(1.5, 0, 0.5);
+		walker.tick();
+		assertEquals(walking(yawTo(2, 0), false), movement(body.applied()), "aimed before the post run");
+		// The point before the post, the post's own, and the one after it: the gap.
+		body.at(2.5, 0, 0.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP), false), movement(body.applied()),
+				"the point before the post was not aimed into its gap");
+		body.at(3.5, 0, FENCE_GAP);
+		walker.tick();
+		assertEquals(walking(yawToAim(4.5, FENCE_GAP), false), movement(body.applied()),
+				"the post's own point was not aimed into its gap");
+		body.at(4.5, 0, FENCE_GAP);
+		walker.tick();
+		assertEquals(walking(yawToAim(5.5, FENCE_GAP), false), movement(body.applied()),
+				"the point after the post was not aimed into its gap");
+		// Past the run: centres again, and the line to the last point is taken.
+		body.at(5.5, 0, FENCE_GAP);
+		walker.tick();
+		assertEquals(walking(yawTo(9, 0), false), movement(body.applied()), "the run past the post never ended");
+	}
+
+	@Test
+	void anAimedPointIsReachedOnlyFromInsideItsGap() {
+		var walker = walker();
+		body.at(2.5, 0, 0.5);
+		walker.follow(postRun(4));
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP), false), movement(body.applied()), "not aimed from the start");
+		// In the aimed point's block, but on the post's side of the gap: the cursor
+		// stays on it, still driving into the gap.
+		body.at(3.2, 0, 0.4);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP), false), movement(body.applied()),
+				"an aimed point on the post's side was passed");
+		// Inside the gap: reached, and the cursor moves to the post's own point.
+		body.at(3.5, 0, FENCE_GAP);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(yawToAim(4.5, FENCE_GAP), false), movement(body.applied()),
+				"an aimed point inside its gap was not reached");
+	}
+
+	@Test
+	void theKeptMovementLevelSprintsAndJumpsThroughAPostGap() {
+		// Past a post the movement is the pace's own: the aimed run changes where the
+		// body aims, never how it moves, so the fastest pace still sprints and
+		// sprint-jumps into the gap.
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		body.at(2.5, 0, 0.5);
+		walker.follow(postRun(4));
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP), true, true), movement(body.applied()),
+				"not sprint-jumping into the gap past a post");
+		body.at(3.5, 0, FENCE_GAP);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(yawToAim(4.5, FENCE_GAP), true, true), movement(body.applied()),
+				"not sprint-jumping in the gap past a post");
+	}
+
+	@Test
+	void aPostIsAimedOnItsMinusOneSideWhenTheOtherIsBlocked() {
+		// The +Z column of the post is blocked: the only side the body passes is -1.
+		var walker = walker();
+		body.at(2.5, 0, 0.5);
+		blocked.add("4 0 1");
+		blocked.add("4 1 1");
+		walker.follow(postRun(4));
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP_MINUS), false), movement(body.applied()),
+				"the point before the post was not aimed on the open side");
+		body.at(3.5, 0, FENCE_GAP_MINUS);
+		walker.tick();
+		assertEquals(walking(yawToAim(4.5, FENCE_GAP_MINUS), false), movement(body.applied()),
+				"the post's own point was not aimed on the open side");
+	}
+
+	@Test
+	void aPostIsAimedOnTheSideItsNeighbourPointLeavesOpen() {
+		// A wall stands beside the point before the post, on +1: A* passes on -1, so
+		// the walker aims the whole run, that point included, on -1.
+		var walker = walker();
+		body.at(2.5, 0, 0.5);
+		posts.put("3 0 1", WALL);
+		walker.follow(postRun(4));
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP_MINUS), false), movement(body.applied()),
+				"the run was aimed into the wall beside the point before the post");
+	}
+
+	@Test
+	void aRuleRefusingThePlusOneSideAimsThePostOnTheOther() {
+		// The walk's rule, not only the blocks, picks the side.
+		var path = postRun(4);
+		body.at(2.5, 0, 0.5);
+		PathRule refusesPlusOne = (view, x, y, z) -> z != 1;
+		var walker = walkWith(refusesPlusOne, path);
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP_MINUS), false), movement(body.applied()),
+				"a column the rule refuses was aimed through");
+	}
+
+	@Test
+	void aRuleBlockingThePlusOneSideAimsThePostOnTheOther() {
+		// The same run, blocked by the rule's passage rather than its allows: only the
+		// override differs from the test above, and it picks the side the same way.
+		var path = postRun(4);
+		body.at(2.5, 0, 0.5);
+		PathRule blocksPlusOne = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return true;
+			}
+
+			@Override
+			public Passage passage(BlockView view, int x, int y, int z) {
+				return z == 1 ? Passage.BLOCKED : Passage.DEFAULT;
+			}
+		};
+		var walker = walkWith(blocksPlusOne, path);
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, FENCE_GAP_MINUS), false), movement(body.applied()),
+				"a column the rule blocks was aimed through");
+	}
+
+	@Test
+	void aPathTurningAtAPostLeavesItUnaimed() {
+		// The same fence as the straight run's, but the path turns in its column: A*
+		// never turns at a post, so no move has an axis to aim, and the body walks the
+		// block centres. A wall along the corner keeps it from lining past them.
+		floor(-1, -1, 10, 5);
+		posts.put("4 0 0", FENCE);
+		solid.add("3 0 1");
+		solid.add("3 0 2");
+		var walker = walker();
+		body.at(2.5, 0, 0.5);
+		walker.follow(path(2, 0, 0, 3, 0, 0, 4, 0, 0, 4, 0, 1, 4, 0, 2, 4, 0, 3));
+		walker.tick();
+		assertEquals(walking(yawTo(3, 0), false), movement(body.applied()), "a post the path turns at was aimed aside");
+	}
+
+	@Test
+	void aRunAlongZAimsThePointsAroundAPostAside() {
+		// The move runs along z: the band is the x gap, and the aim keeps the centre on
+		// z.
+		var walker = walker();
+		body.at(0.5, 0, 2.5);
+		walker.follow(postRunZ(4));
+		walker.tick();
+		assertEquals(walking(yawToAim(FENCE_GAP, 3.5), false), movement(body.applied()),
+				"the point before the post was not aimed across the z run");
+		body.at(0.95, 0, 3.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(FENCE_GAP, 4.5), false), movement(body.applied()),
+				"the post's own point was not aimed across the z run");
+	}
+
+	@Test
+	void twoPostsOneApartShareTheMiddlePointsBand() {
+		// A wall at 4 and a fence at 6 both aim point 5: its band is their overlap, the
+		// wall's narrower one, and the centres come back after the run.
+		posts.put("4 0 0", WALL);
+		posts.put("6 0 0", FENCE);
+		var walker = walker();
+		body.at(4.5, 0, 0.5);
+		walker.follow(postsRun());
+		walker.tick();
+		assertEquals(walking(yawToAim(5.5, WALL_GAP), false), movement(body.applied()),
+				"the point between two posts did not keep their overlap");
+		body.at(5.5, 0, WALL_GAP);
+		walker.tick();
+		assertEquals(walking(yawToAim(6.5, FENCE_GAP), false), movement(body.applied()),
+				"the fence was not aimed in its own gap");
+		body.at(6.5, 0, FENCE_GAP);
+		walker.tick();
+		assertEquals(walking(yawToAim(7.5, FENCE_GAP), false), movement(body.applied()),
+				"the point after the fence was not aimed");
+		body.at(7.5, 0, FENCE_GAP);
+		walker.tick();
+		assertEquals(walking(yawTo(9, 0), false), movement(body.applied()),
+				"the centres did not come back after the run");
+	}
+
+	@Test
+	void aBandOnAnotherAxisIsReplacedByTheLaterPost() {
+		// A fence at (4, 0, 2) aims the run along x into the z gap, then the path turns
+		// south at (5, 0, 2) past a fence at (5, 0, 1): the point both posts aim takes
+		// the later one's band and axis.
+		floor(-1, -1, 10, 5);
+		posts.put("4 0 2", FENCE);
+		posts.put("5 0 1", FENCE);
+		var walker = walker();
+		body.at(4.5, 0, 2.5);
+		walker.follow(path(0, 0, 2, 1, 0, 2, 2, 0, 2, 3, 0, 2, 4, 0, 2, 5, 0, 2, 5, 0, 1, 5, 0, 0));
+		walker.tick();
+		assertEquals(walking(yawToAim(5 + FENCE_GAP, 2.5), false), movement(body.applied()),
+				"a point aimed on another axis kept the first post's band");
+	}
+
+	@Test
+	void aBandTooNarrowToPassIsReplacedByTheLaterPost() {
+		// A wall beside (6, 0, 1) sends the second post's run to its -1 side, across
+		// the first post's +1 band: no room to stand in both, so point 5 takes the
+		// later post's band.
+		posts.put("4 0 0", FENCE);
+		posts.put("6 0 0", FENCE);
+		blocked.add("6 0 1");
+		var walker = walker();
+		body.at(4.5, 0, 0.5);
+		walker.follow(postsRun());
+		walker.tick();
+		assertEquals(walking(yawToAim(5.5, FENCE_GAP_MINUS), false), movement(body.applied()),
+				"bands with no room to pass were intersected anyway");
+	}
+
+	@Test
+	void noLineEndsAtOrCrossesAnAimedPoint() {
+		room();
+		posts.put("9 0 5", FENCE);
+		var walker = walker();
+		body.at(0.5, 0, 0.5);
+		walker.follow(roomPath());
+		assertEquals(yawTo(7, 5), headingAfterTick(walker), 1e-3, "the line ran to or past the aimed points");
+		// On the point before the post: no line, the body walks into the gap.
+		body.at(7.5, 0, 5.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(8.5, 5 + FENCE_GAP), false), movement(body.applied()),
+				"a line was taken from an aimed point");
 	}
 }
