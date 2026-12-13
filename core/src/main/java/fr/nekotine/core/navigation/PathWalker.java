@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -312,7 +313,10 @@ public final class PathWalker {
 		/** @return whether the block at that position is a door, open or closed */
 		boolean door(World world, int x, int y, int z);
 
-		/** @return whether a body in the block at that position slides down it */
+		/**
+		 * @return whether a body in the block at that position slides down it; not
+		 *         scaffolding, which a body only descends while sneaking
+		 */
 		default boolean climbable(World world, int x, int y, int z) {
 			return false;
 		}
@@ -344,7 +348,13 @@ public final class PathWalker {
 		@Override
 		public boolean climbable(World world, int x, int y, int z) {
 			var data = data(world, x, y, z);
-			return data != null && Tag.CLIMBABLE.isTagged(data.getMaterial());
+			if (data == null) {
+				return false;
+			}
+			// Tag.CLIMBABLE holds scaffolding, but a body there only descends while
+			// sneaking: it does not slide on its own.
+			var material = data.getMaterial();
+			return material != Material.SCAFFOLDING && Tag.CLIMBABLE.isTagged(material);
 		}
 
 		@Override
