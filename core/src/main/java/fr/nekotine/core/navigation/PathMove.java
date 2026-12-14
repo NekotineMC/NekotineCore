@@ -34,5 +34,15 @@ public enum PathMove {
 	 * A straight walk on one level, within the body's step height (no jump), into
 	 * or inside a block only a sneaking body fits under: the body sneaks there.
 	 */
-	SNEAK
+	SNEAK,
+
+	/**
+	 * Up or down a ladder or vine column, or into one from beside, from below or
+	 * above it, or diagonally into the foot of one hung over a shaft. A column ends
+	 * on a climb too: onto its top floor, onto a floor standing higher than the
+	 * climb leaves the body at the top (the body has to jump there), or onto the
+	 * floor under its last rung (the body slides off that rung, as under a ladder
+	 * hung above the floor).
+	 */
+	CLIMB
 }

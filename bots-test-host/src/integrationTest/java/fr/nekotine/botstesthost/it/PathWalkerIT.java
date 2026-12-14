@@ -69,8 +69,16 @@ import org.junit.jupiter.api.Test;
  * through sneak-height gaps under top slabs and over bottom slabs under full
  * blocks, on hinted and plain paths. Story 7.10: a bot spawned up a ladder or
  * vines slides down to its path's foot before it walks, with no fall damage.
- * Story 7.18: it walks past fence and wall posts standing on a 1-wide ledge,
- * aimed into the gap beside them and never touching one.
+ * Story 7.14: it climbs a 5-high ladder or vine column against a wall up to the
+ * wall top, and slides its path's own descent back down to the floor, from the
+ * floor beside the column or from where it stands in the column's own foot, at
+ * the walking and fastest paces; it edges along a capped wall to the exit
+ * around its corner, jumps up into a column whose lowest rung hangs over the
+ * floor, slides back off that same rung onto the floor under it, leaps across
+ * the corner into a column over a shaft, and leaves the rungs for a slab floor
+ * a block and a half above them. Story 7.18: it walks past fence and wall posts
+ * standing on a 1-wide ledge, aimed into the gap beside them and never touching
+ * one.
  */
 class PathWalkerIT {
 
@@ -1672,6 +1680,567 @@ class PathWalkerIT {
 	void theBotWalksPastThinPostsOnALedge() throws Exception {
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			postLedgeWalk(pace);
+		}
+	}
+
+	// Story 7.14: climbing. A bot walks into a column of ladders or vines against a
+	// wall, presses into it up to the wall top, and back down its path's own
+	// descent, sliding without a jump or a fall. A bot standing at the foot of a
+	// column, feet inside the climb, starts its climb from the ground the same way.
+
+	/**
+	 * A 5-high stone wall along dz 0 (x -3 to 3, {@code FEET_Y} to
+	 * {@code FEET_Y + 4}) with a 5-cell column of the given climbable block against
+	 * it at (0, {@code FEET_Y..+4}, -1): up, a bot spawned on the floor at dz -5 is
+	 * walked to the wall top at (0, {@code FEET_Y + 5}, 0) over a path entered at
+	 * the column's foot; down, a bot spawned on the wall top is walked back to the
+	 * floor at dz -5 through the top entry. With {@code atFoot} (an ascent) the bot
+	 * is instead spawned <em>in</em> the column's foot cell, standing on the floor
+	 * under it with its feet in the climb, and climbed from there. Both along the
+	 * A* path of {@code pace}. Asserts a clean walk (phases
+	 * {@code WALKING, ARRIVED}), that the bot's feet passed every column level on
+	 * the way, that it arrived at the goal, and that it took no
+	 * {@code PlayerFailMoveEvent} and no damage (it climbed and slid, never fell).
+	 * <p>
+	 * A press is steered, so an ascent's feet must be <em>in</em> the column. A
+	 * descent releases every key, and a body that stepped into the column still
+	 * moving off the wall carries on past it to the far side, then finds the climb
+	 * again as it nears the floor. Driving a descent instead, pressing into the
+	 * wall to hold the bot in the column, only makes it climb back up: a ladder's
+	 * bot bounces between two levels until the walk gives it up as stuck. A descent
+	 * is therefore required to pass each level only within a column of the climb.
+	 */
+	private static void climbWalk(String climbableBlock, boolean up, boolean atFoot, Pace pace) throws Exception {
+		var where = climbableBlock + (atFoot ? " from the foot" : up ? " up" : " down") + " at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var data = Bukkit.createBlockData(climbableBlock);
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(-3, FEET_Y, 0, 3, FEET_Y + 4, 0);
+				for (int dy = 0; dy <= 4; dy++) {
+					place(structure, 0, FEET_Y + dy, -1, data);
+				}
+				return null;
+			});
+			var start = atFoot
+					? at(structure, 0, FEET_Y, -1)
+					: up ? at(structure, 0, FEET_Y, -5) : at(structure, 0, FEET_Y + 5, 0);
+			var goal = up ? at(structure, 0, FEET_Y + 5, 0) : at(structure, 0, FEET_Y, -5);
+			// Searched from the spawn location before the bot exists, so the path cannot
+			// depend on how long the search takes to run.
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the column is not reached: " + path.getPoints());
+			var points = path.getPoints().stream().map(Point::of).toList();
+			for (int dy = 0; dy <= 4; dy++) {
+				assertTrue(points.contains(new Point(structure.cx, FEET_Y + dy, structure.cz - 1)),
+						where + ": the path misses column level " + dy + ": " + points);
+			}
+			register(events);
+			// Spawned, its health read and its walk ordered in one main-thread step, so
+			// physics cannot start before the walker. A foot start is the exception: the
+			// bot is left to stand in the column's foot cell, with nothing driving it,
+			// and only then ordered to climb.
+			var health = new double[1];
+			if (atFoot) {
+				var spawned = PaperServer.onMain(() -> roster.spawn(NAME, start));
+				PaperServer.awaitTicks(20);
+				assertEquals(new Point(structure.cx, FEET_Y, structure.cz - 1),
+						PaperServer.onMain(() -> Point.of(spawned.body().getLocation())), where + ": did not stand");
+				health[0] = PaperServer.onMain(() -> spawned.player().getHealth());
+				walk = start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			} else {
+				walk = PaperServer.onMain(() -> {
+					var spawned = roster.spawn(NAME, start);
+					health[0] = spawned.player().getHealth();
+					return start(spawned, w -> {
+						w.setPace(pace);
+						w.follow(path);
+					});
+				});
+			}
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean climb: " + run.phases() + ", feet " + run.feet());
+			int columnZ = structure.cz - 1;
+			// A press is steered, a slide lets the body drift off the wall.
+			int slack = up ? 0 : 1;
+			for (int dy = 0; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream().anyMatch(
+								p -> p.x() == structure.cx && p.y() == feetY && Math.abs(p.z() - columnZ) <= slack),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotClimbsALadderUpAndBackDown() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			climbWalk("minecraft:ladder[facing=north]", true, false, pace);
+			climbWalk("minecraft:ladder[facing=north]", false, false, pace);
+		}
+	}
+
+	@Test
+	void theBotClimbsVinesUpAndBackDown() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			climbWalk("minecraft:vine[south=true]", true, false, pace);
+			climbWalk("minecraft:vine[south=true]", false, false, pace);
+		}
+	}
+
+	@Test
+	void theBotClimbsFromWhereItStandsAtTheColumnFoot() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			climbWalk("minecraft:ladder[facing=north]", true, true, pace);
+			climbWalk("minecraft:vine[south=true]", true, true, pace);
+		}
+	}
+
+	/**
+	 * A vine column on a wall whose top is capped by slabs leaving a body only 1.5
+	 * blocks, and the wall's one exit around the corner: up the column, one cell
+	 * sideways along the wall, a step up onto its top. The Camion's climb. A body
+	 * aimed straight at the sideways cell lets go of the wall it was pressing, and
+	 * a vine has no box of its own to hold it: it sinks out of the column and
+	 * falls. Asserts the path turns the corner, the walk arrives with no stuck and
+	 * no failed move, every column level and the sideways cell were stood in, and
+	 * the bot took no fall damage.
+	 */
+	private static void cornerClimbWalk(Pace pace) throws Exception {
+		var where = "corner climb at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var vine = Bukkit.createBlockData("minecraft:vine[west=true]");
+			var slab = Bukkit.createBlockData("minecraft:stone_slab[type=top]");
+			PaperServer.onMain(() -> {
+				structure.platform();
+				// The wall, dx -2, its top surface at FEET_Y + 5.
+				structure.fill(-2, FEET_Y, 0, -2, FEET_Y + 4, 1);
+				for (int dy = 0; dy <= 4; dy++) {
+					place(structure, -1, FEET_Y + dy, 0, vine);
+				}
+				// The sideways vine at the wall's top level, dz 1, and the slabs closing
+				// every other way out: over the climb column and over the wall's top.
+				place(structure, -1, FEET_Y + 4, 1, vine);
+				place(structure, -1, FEET_Y + 6, 0, slab);
+				place(structure, -2, FEET_Y + 6, 0, slab);
+				return null;
+			});
+			var start = at(structure, -1, FEET_Y, 0);
+			var goal = at(structure, -2, FEET_Y + 5, 1);
+			// Searched before the bot exists, as in climbWalk.
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the goal is not reachable: " + path.getPoints());
+			assertTrue(
+					path.getPoints().stream()
+							.anyMatch(p -> p.getBlockX() == structure.cx - 1 && p.getBlockY() == FEET_Y + 4
+									&& p.getBlockZ() == structure.cz + 1),
+					where + ": the path does not turn the corner: " + path.getPoints());
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean climb: " + run.phases() + ", feet " + run.feet());
+			for (int dy = 1; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream()
+								.anyMatch(p -> p.x() == structure.cx - 1 && p.y() == feetY && p.z() == structure.cz),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			assertTrue(
+					run.feet().stream().anyMatch(
+							p -> p.x() == structure.cx - 1 && p.y() == FEET_Y + 4 && p.z() == structure.cz + 1),
+					where + ": the feet never reached the sideways vine: " + run.feet());
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": fell off the wall on the way");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotEdgesAlongTheWallToItsTopExit() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			cornerClimbWalk(pace);
+		}
+	}
+
+	/**
+	 * A wall along dz 0 whose top surface is {@code FEET_Y + 5} with a ladder
+	 * column against it at (0, {@code FEET_Y + 1..+4}, -1) whose <em>lowest rung is
+	 * a block over the floor</em>: the foot cell is the head block of a body
+	 * standing on the floor beside it, so no walk reaches the column. The bot walks
+	 * under the rung, jumps at it held into the wall, climbs the column and steps
+	 * onto the wall top. Asserts the path takes the column at a CLIMB point, that
+	 * the feet passed every column level, and a clean walk (phases
+	 * {@code WALKING, ARRIVED}, no {@code PlayerFailMoveEvent}, no damage). The
+	 * Hangar's ladder over its shaft and the Camion's under its roof both start
+	 * this way.
+	 */
+	private static void rungOverFloorWalk(Pace pace) throws Exception {
+		var where = "rung over the floor at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var ladder = Bukkit.createBlockData("minecraft:ladder[facing=north]");
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(-3, FEET_Y, 0, 3, FEET_Y + 4, 0);
+				for (int dy = 1; dy <= 4; dy++) {
+					place(structure, 0, FEET_Y + dy, -1, ladder);
+				}
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y, -5);
+			var goal = at(structure, 0, FEET_Y + 5, 0);
+			// Searched before the bot exists, as in climbWalk.
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the column is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			int foot = points.indexOf(new Point(structure.cx, FEET_Y + 1, structure.cz - 1));
+			assertTrue(foot > 0, where + ": the path does not jump into the column: " + points);
+			assertEquals(PathMove.CLIMB, hinted.getMove(foot), where + ": the entry is not a climb: " + points);
+			assertEquals(new Point(structure.cx, FEET_Y, structure.cz - 1), points.get(foot - 1),
+					where + ": the body does not jump from under the rung: " + points);
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean climb: " + run.phases() + ", feet " + run.feet());
+			for (int dy = 1; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream()
+								.anyMatch(p -> p.x() == structure.cx && p.y() == feetY && p.z() == structure.cz - 1),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotJumpsUpIntoARungOverItsHead() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			rungOverFloorWalk(pace);
+		}
+	}
+
+	/**
+	 * The same column the other way, which is how the Camion's ladder hands a body
+	 * back to the floor: the rungs hang a block over it, so no cell of the column
+	 * is left to walk out of. Asserts the path leaves the lowest rung with a
+	 * {@link PathMove#CLIMB} into the floor under it and never a
+	 * {@link PathMove#DROP}, that the feet stood in every rung cell and on that
+	 * floor, and a clean walk with no {@code PlayerFailMoveEvent} and no damage.
+	 */
+	private static void rungToFloorSlideWalk(Pace pace) throws Exception {
+		var where = "rung slid down to the floor at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var ladder = Bukkit.createBlockData("minecraft:ladder[facing=north]");
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(-3, FEET_Y, 0, 3, FEET_Y + 4, 0);
+				for (int dy = 1; dy <= 4; dy++) {
+					place(structure, 0, FEET_Y + dy, -1, ladder);
+				}
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y + 5, 0);
+			var goal = at(structure, 0, FEET_Y, -5);
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the floor is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			int floor = points.indexOf(new Point(structure.cx, FEET_Y, structure.cz - 1));
+			assertTrue(floor > 0, where + ": the path does not leave the rungs: " + points);
+			assertEquals(PathMove.CLIMB, hinted.getMove(floor),
+					where + ": the last rung is not slid off by a climb: " + points);
+			assertEquals(new Point(structure.cx, FEET_Y + 1, structure.cz - 1), points.get(floor - 1),
+					where + ": the slide does not start at the lowest rung: " + points);
+			for (int i = 1; i < points.size(); i++) {
+				assertFalse(hinted.getMove(i) == PathMove.DROP,
+						where + ": the column was fallen off rather than slid: " + points);
+			}
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean descent: " + run.phases() + ", feet " + run.feet());
+			for (int dy = 1; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream()
+								.anyMatch(p -> p.x() == structure.cx && p.y() == feetY && p.z() == structure.cz - 1),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			assertTrue(
+					run.feet().stream()
+							.anyMatch(p -> p.x() == structure.cx && p.y() == FEET_Y && p.z() == structure.cz - 1),
+					where + ": the feet never stood on the floor under the rungs: " + run.feet());
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotSlidesOffARungOverTheFloorOntoTheGround() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			rungToFloorSlideWalk(pace);
+		}
+	}
+
+	/**
+	 * The Hangar's second ladder: a 2-cell column at (-1, {@code FEET_Y + 3..+4},
+	 * 1) nailed to a wall stub at dx -2, its foot hung over a shaft (nothing to
+	 * stand on under it), the top of the wall the bot climbs first one corner away
+	 * at (0, {@code FEET_Y + 3}, 0). No cell straight beside the foot is in
+	 * standing reach: the stub holds one side, the leaf the other and the shaft
+	 * every other way, so the column is entered only by a leap across the corner.
+	 * Asserts the path enters it with a CLIMB move from that corner, that the feet
+	 * stood in both rung cells and on the stub, and a clean walk with no
+	 * {@code PlayerFailMoveEvent} and no damage (it took the column, never the
+	 * shaft).
+	 */
+	private static void columnOverShaftWalk(Pace pace) throws Exception {
+		var where = "column over a shaft at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var stone = Bukkit.createBlockData("minecraft:stone");
+			var ladder = Bukkit.createBlockData("minecraft:ladder[facing=east]");
+			PaperServer.onMain(() -> {
+				structure.platform();
+				// The wall the bot stands on, its top a body's height above the floor: the
+				// Hangar's ladder 1, climbed by its own column (not walked here).
+				structure.fill(0, FEET_Y, 0, 3, FEET_Y + 2, 0);
+				// The wall stub holding the ladder, nailed to its west side.
+				structure.fill(-2, FEET_Y + 3, 1, -2, FEET_Y + 4, 1);
+				// The shaft's floor, three levels under the ladder's foot: a body that
+				// misses the leap lands unhurt, but nothing above it is standable.
+				place(structure, -1, FEET_Y, 1, stone);
+				for (int dy = 3; dy <= 4; dy++) {
+					place(structure, -1, FEET_Y + dy, 1, ladder);
+				}
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y + 3, 0);
+			var goal = at(structure, -2, FEET_Y + 5, 1);
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the column is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			int foot = points.indexOf(new Point(structure.cx - 1, FEET_Y + 3, structure.cz + 1));
+			assertTrue(foot > 0, where + ": the path does not leap into the column: " + points);
+			assertEquals(PathMove.CLIMB, hinted.getMove(foot), where + ": the entry is not a climb: " + points);
+			assertEquals(new Point(structure.cx, FEET_Y + 3, structure.cz), points.get(foot - 1),
+					where + ": the leap does not start at the corner: " + points);
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean climb: " + run.phases() + ", feet " + run.feet());
+			for (int dy = 3; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream().anyMatch(
+								p -> p.x() == structure.cx - 1 && p.y() == feetY && p.z() == structure.cz + 1),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotLeapsAcrossTheCornerIntoAColumnOverAShaft() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			columnOverShaftWalk(pace);
+		}
+	}
+
+	/**
+	 * The Camion's roof: a wall along dz 0, four courses to {@code FEET_Y + 4}, its
+	 * top laid with bottom slabs whose surface stands half a block above the last
+	 * rung of the ladder column against it at (0, {@code FEET_Y..+3}, -1). Nothing
+	 * is standable beside the column at the body's own level, and the climb leaves
+	 * its feet at the top of the rung, so the exit is a block and a half over the
+	 * body: the bot has to keep pressing the wall and leap for the slabs. Asserts
+	 * the path ends on the slab top, that the feet passed every column level, and a
+	 * clean walk with no {@code PlayerFailMoveEvent} and no damage.
+	 */
+	private static void lowFloorAboveColumnWalk(Pace pace) throws Exception {
+		var where = "low floor above the column at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var ladder = Bukkit.createBlockData("minecraft:ladder[facing=north]");
+			var slab = Bukkit.createBlockData("minecraft:stone_slab[type=bottom]");
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(-3, FEET_Y, 0, 3, FEET_Y + 3, 0);
+				for (int dx = -3; dx <= 3; dx++) {
+					place(structure, dx, FEET_Y + 4, 0, slab);
+				}
+				for (int dy = 0; dy <= 3; dy++) {
+					place(structure, 0, FEET_Y + dy, -1, ladder);
+				}
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y, -5);
+			var goal = at(structure, 0, FEET_Y + 5, 0);
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the roof is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			assertEquals(new Point(structure.cx, FEET_Y + 5, structure.cz), points.get(points.size() - 1),
+					where + ": the path does not end on the slab roof: " + points);
+			assertEquals(PathMove.CLIMB, hinted.getMove(points.size() - 1), where + ": the exit is not a climb");
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean climb: " + run.phases() + ", feet " + run.feet());
+			for (int dy = 0; dy <= 3; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream()
+								.anyMatch(p -> p.x() == structure.cx && p.y() == feetY && p.z() == structure.cz - 1),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotLeapsFromTheRungsOntoALowFloorAboveThem() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			lowFloorAboveColumnWalk(pace);
 		}
 	}
 }
