@@ -53,6 +53,16 @@ interface CellGrid {
 	}
 
 	/**
+	 * @return for a {@link #climbable} block, the {@link BlockModel#NORTH},
+	 *         {@link BlockModel#EAST}, {@link BlockModel#SOUTH} or
+	 *         {@link BlockModel#WEST} faces a body in it can press into to climb (a
+	 *         ladder's leaf, a vine's attached faces); 0 by default
+	 */
+	default int climbFaces(int x, int y, int z) {
+		return 0;
+	}
+
+	/**
 	 * @return the area the block's collision boxes cover on the horizontal plane,
 	 *         in block coordinates; {@link BlockModel.Footprint#FULL} by default
 	 */

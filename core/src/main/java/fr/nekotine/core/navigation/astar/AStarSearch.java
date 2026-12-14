@@ -110,6 +110,26 @@ import java.util.Arrays;
  * diagonal, step up, drop, gap jump or door move enters or leaves one, and no
  * body stands on top of a post (a post is never a floor).
  *
+ * <p>
+ * A body may also climb a column: a {@link CellGrid#climbable climbable} feet
+ * block with a passable head and at least one {@link CellGrid#climbFaces face}
+ * to press into (a vine hanging with none is not climbed). Along it up and
+ * down, into it from a neighbour at the body's own level, from the floor
+ * straight under its foot, and out of it at either end onto a floor, are
+ * straight moves hinted {@link PathMove#CLIMB}. A climb cell holding a
+ * {@link Cell#SOLID} floor is standable, so a plain walk enters and leaves it
+ * and drops out of it; every rise out of one is a climb, never a step up or a
+ * walked rise. Out of a column's top onto a floor one level above the body (a
+ * bottom slab over a wall's top course, too low to stand in but high enough to
+ * stand on), the climb goes one block further, to the feet above that floor. No
+ * diagonal leaves a column; one enters a column diagonally only as a jump from
+ * a standable cell into a foot with no floor under it, since the shaft below it
+ * leaves no cell to walk to. And a body with no floor under it leaves the
+ * column only by climbing: no drop, no gap jump out. A column is entered
+ * through the side its press faces look out of: crossing into a ladder's own
+ * leaf stays refused, while the wall the leaf is against is free to press into
+ * (see {@link #crosses}).
+ *
  * <h2>Costs</h2>
  *
  * <p>
@@ -119,10 +139,16 @@ import java.util.Arrays;
  * ({@link #WALK_SPEED} over {@link #SPRINT_SPEED} at {@link Pace#SPRINT} and
  * {@link Pace#FASTEST}), a gap jump its horizontal distance at sprint-jump
  * speed ({@link #WALK_SPEED} over {@link #SPRINT_JUMP_SPEED} per block; at
- * {@link Pace#WALK}, 1 per block), and a move into or out of a sneak cell its
+ * {@link Pace#WALK}, 1 per block), a move into or out of a sneak cell its
  * walking cost at sneaking speed, at every pace ({@link #WALK_COST} over
- * {@link #SNEAK_SPEED}). The heuristic is the octile distance times the
- * cheapest per-block cost, so it never overestimates.
+ * {@link #SNEAK_SPEED}), and a climb its own speed at every pace: one block up
+ * costs as much as {@link #WALK_SPEED} over {@link #CLIMB_UP_SPEED} blocks of
+ * walking and one down as much as {@link #WALK_SPEED} over
+ * {@link #CLIMB_DOWN_SPEED}, while entering a column beside the body costs a
+ * walk, entering it from below or across a corner one jumped walk, and leaving
+ * it at the top one climb (onto a floor one level higher, one climb and a
+ * walk). The heuristic is the octile distance times the cheapest per-block
+ * cost, so it never overestimates.
  *
  * <h2>Determinism</h2>
  *
@@ -174,6 +200,18 @@ final class AStarSearch {
 
 	/** A player's sneaking speed, as a fraction of its walking speed. */
 	static final double SNEAK_SPEED = 0.3;
+
+	/** A player's speed climbing up a ladder or vine, in blocks per tick. */
+	static final double CLIMB_UP_SPEED = 0.1176;
+
+	/** A player's speed sliding down a ladder or vine, in blocks per tick. */
+	static final double CLIMB_DOWN_SPEED = 0.15;
+
+	/** One block climbed up costs as much as walking this many blocks. */
+	static final double CLIMB_UP_COST = WALK_COST * WALK_SPEED / CLIMB_UP_SPEED;
+
+	/** One block slid down costs as much as walking this many blocks. */
+	static final double CLIMB_DOWN_COST = WALK_COST * WALK_SPEED / CLIMB_DOWN_SPEED;
 
 	private static final int NO_LANDING = Integer.MIN_VALUE;
 
@@ -528,14 +566,47 @@ final class AStarSearch {
 			}
 			return;
 		}
+		// Out of a climb cell: up and down its column, onto the floor beside
+		// it, or off its last rung onto the floor below. A cell with no floor
+		// holds a body while it climbs, so it takes no drop, and vanilla
+		// clamps a body's horizontal speed while its feet stand in a
+		// climbable block, so no climb cell takes a gap jump either: it would
+		// leap crippled and fall short.
+		boolean climbing = climbCell(x, y, z);
+		boolean grounded = grid.cell(x, y - 1, z) == Cell.SOLID;
+		if (climbing) {
+			if (climbCell(x, y + 1, z)) {
+				relax(current, x, y + 1, z, PathMove.CLIMB, CLIMB_UP_COST);
+			}
+			if (climbCell(x, y - 1, z)) {
+				relax(current, x, y - 1, z, PathMove.CLIMB, CLIMB_DOWN_COST);
+			} else if (standable(x, y - 1, z)) {
+				// Off the bottom rung onto the floor under it: the column of a ladder
+				// hung over the floor (the Camion's) has no cell of its own to walk into,
+				// so a body climbing down its rungs leaves it by sliding off the last one.
+				relax(current, x, y - 1, z, PathMove.CLIMB, CLIMB_DOWN_COST);
+			}
+		} else if (climbCell(x, y + 1, z) && standable(x, y, z)) {
+			// Up into a column whose foot is the body's own head block: a ladder whose
+			// lowest rung is above the floor. The body jumps, held toward the leaf, and
+			// the rungs take it. Costed a jumped walk, never a walked climb.
+			relax(current, x, y + 1, z, PathMove.CLIMB, STEP_UP_COST);
+		}
 		for (int i = 0; i < 4; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
 			int exit = FACES[i];
 			int entry = FACES[(i + 2) & 3];
 			if (standable(nx, y, nz)) {
-				int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
-				if (how == WALKED
+				double rise = grid.low(nx, y - 1, nz) - top;
+				int how = rise(rise, inner(nx, y - 1, nz));
+				if (climbing && rise > EPSILON) {
+					// Onto a floor beside the column, above the body's feet: a climb,
+					// never a walked rise.
+					if (grid.cell(x, y + 2, z).passable() && crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
+						relax(current, nx, y, nz, PathMove.CLIMB, CLIMB_UP_COST);
+					}
+				} else if (how == WALKED
 						? crosses(x, z, nx, nz, exit, entry, y, y + 1)
 						: how == JUMPED && grid.cell(x, y + 2, z).passable() && grid.cell(nx, y + 2, nz).passable()
 								&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
@@ -547,16 +618,40 @@ final class AStarSearch {
 				sneakMove(current, x, y, z, i, top);
 			} else if (postCell(nx, y, nz)) {
 				postMove(current, x, y, z, i, top);
+			} else if (climbCell(nx, y, nz) && crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
+				// Into the column at the body's own level (a cell with a floor is
+				// standable: a plain walk enters it).
+				relax(current, nx, y, nz, PathMove.CLIMB, WALK_COST);
 			} else if (standable(nx, y + 1, nz)) {
-				int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
-				if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
-						&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
-					relax(current, nx, y + 1, nz, PathMove.STEP_UP, (how == WALKED ? WALK_COST : STEP_UP_COST) * scale);
+				if (climbing) {
+					// The top exit: up and off the column, never a step up. By then the
+					// body stands past its leaf: only the levels above it are crossed.
+					if (grid.cell(x, y + 2, z).passable() && crosses(x, z, nx, nz, exit, entry, y + 1, y + 2)) {
+						relax(current, nx, y + 1, nz, PathMove.CLIMB, CLIMB_UP_COST);
+					}
+				} else {
+					int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
+					if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
+							&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
+						relax(current, nx, y + 1, nz, PathMove.STEP_UP,
+								(how == WALKED ? WALK_COST : STEP_UP_COST) * scale);
+					}
 				}
-			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
+			} else if (climbing && standable(nx, y + 2, nz) && grid.high(nx, y + 1, nz) <= step + EPSILON
+					&& grid.cell(x, y + 2, z).passable() && grid.cell(x, y + 3, z).passable()
+					&& crosses(x, z, nx, nz, exit, entry, y + 1, y + 3)) {
+				// The raised top exit: the floor beside the column's top is one level
+				// above the body and no higher than its step (a bottom slab over a wall's
+				// top course): nothing to stand in at the body's own level, so it climbs
+				// to the top of its cell and steps onto the low floor. A taller floor is
+				// standable and the branch above leaves the column onto it.
+				relax(current, nx, y + 2, nz, PathMove.CLIMB, CLIMB_UP_COST + WALK_COST);
+			} else if ((!climbing || grounded) && grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
 					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				for (int drop = 1; drop <= MAX_DROP; drop++) {
-					if (!grid.cell(nx, y - drop, nz).passable()) {
+					if (!grid.cell(nx, y - drop, nz).passable() || climbCell(nx, y - drop, nz)) {
+						// A column stops the fall: the search never drops a body down or
+						// through one, it only ever hands it to a climb move of that column.
 						break;
 					}
 					if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
@@ -568,15 +663,35 @@ final class AStarSearch {
 					}
 				}
 			}
-			gapJumps(current, x, y, z, DX[i], DZ[i]);
+			// Down into the top of a column beside the floor the body stands on: its
+			// head block is the level it leaves, and the one above still has to be free.
+			if (standable(x, y, z) && climbCell(nx, y - 1, nz) && grid.cell(nx, y + 1, nz).passable()
+					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
+				relax(current, nx, y - 1, nz, PathMove.CLIMB, WALK_COST + CLIMB_DOWN_COST);
+			}
+			if (!climbing) {
+				gapJumps(current, x, y, z, DX[i], DZ[i]);
+			}
 		}
-		if (grid.cell(x, y, z) != Cell.OPEN || grid.cell(x, y + 1, z).faced()) {
-			// No diagonal out of a door or an edge cell.
+		if (climbing || grid.cell(x, y, z) != Cell.OPEN || grid.cell(x, y + 1, z).faced()) {
+			// No diagonal out of a door, an edge cell or a climb cell.
 			return;
 		}
 		for (int i = 4; i < 8; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
+			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && grid.cell(nx, y - 1, nz) != Cell.SOLID
+					&& jumpsIn(x, y, z, nx, nz, DX[i], DZ[i])) {
+				// Into a column's foot across a corner: the shaft under it leaves no cell
+				// to stand on, so the walk into it is never straight. A jumped diagonal
+				// into the rungs, and the only diagonal a column ever takes.
+				relax(current, nx, y, nz, PathMove.CLIMB, DIAGONAL_COST + (STEP_UP_COST - WALK_COST));
+				continue;
+			}
+			if (climbCell(nx, y, nz) || climbCell(nx, y + 1, nz)) {
+				// Nor into one.
+				continue;
+			}
 			if (standable(nx, y, nz)) {
 				if (clear(nx, y, nz) && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z) && allowed(x, y, nz)) {
 					int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
@@ -593,6 +708,18 @@ final class AStarSearch {
 				diagonalDrop(current, x, y, z, nx, nz);
 			}
 		}
+	}
+
+	/**
+	 * Whether a body passing there climbs: a {@link CellGrid#climbable} feet block
+	 * (a ladder, which reads {@link Cell#EDGE}, or a vine, which reads
+	 * {@link Cell#OPEN}), feet and head each passable, and at least one
+	 * {@link CellGrid#climbFaces face} to press into. A vine hanging with none is
+	 * no climb cell: nothing holds a body there.
+	 */
+	private boolean climbCell(int x, int y, int z) {
+		return grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && grid.cell(x, y + 1, z).passable()
+				&& grid.climbFaces(x, y, z) != 0;
 	}
 
 	/**
@@ -820,15 +947,35 @@ final class AStarSearch {
 	 *         {@code to}: the source's {@code exit} face, and the target's
 	 *         {@code entry} face and the face ahead of the body ({@code exit}): a
 	 *         body heading into an edge cell may turn there, but its momentum never
-	 *         carries it into a leaf (which a tall step height would climb)
+	 *         carries it into a leaf (which a tall step height would climb). The
+	 *         face ahead is free over a climbable block: a body climbing a ladder
+	 *         or vine presses into its own leaf, so a column is entered from the
+	 *         side its planks face; crossing into it is still refused.
 	 */
 	private boolean crosses(int x, int z, int nx, int nz, int exit, int entry, int from, int to) {
 		for (int level = from; level <= to; level++) {
-			if ((grid.faces(x, level, z) & exit) != 0 || (grid.faces(nx, level, nz) & (entry | exit)) != 0) {
+			int ahead = grid.climbable(nx, level, nz) ? entry : entry | exit;
+			if ((grid.faces(x, level, z) & exit) != 0 || (grid.faces(nx, level, nz) & ahead) != 0) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * A diagonal jump into a column's foot: the body leaves a standable cell on the
+	 * ground, so it needs room over its head, both side columns open from its feet
+	 * to above its head, the rule to allow them, and the two faces the diagonal
+	 * comes in through may be neither the cell's own leaf (which the body would
+	 * walk through) nor a leaf at the level its head lands on.
+	 */
+	private boolean jumpsIn(int x, int y, int z, int nx, int nz, int dx, int dz) {
+		// The two faces of the target the body crosses on the way in: a diagonal
+		// comes from (x, z), so along x it meets the target's face turned back.
+		int entry = (dx > 0 ? BlockModel.WEST : BlockModel.EAST) | (dz > 0 ? BlockModel.NORTH : BlockModel.SOUTH);
+		return standable(x, y, z) && grid.cell(x, y + 2, z).passable() && sidesOpen(x, z, nx, nz, y, y + 2)
+				&& sidesAllowed(x, z, nx, nz, y, y + 1)
+				&& ((grid.faces(nx, y, nz) | grid.faces(nx, y + 1, nz)) & entry) == 0;
 	}
 
 	/**
@@ -852,14 +999,19 @@ final class AStarSearch {
 	 * A diagonal walk off an edge, landing up to {@link #MAX_DROP} blocks lower:
 	 * the target column must be open (no door) from the landing feet up to y+1, and
 	 * both sides open from the landing feet up to y+1; the rule is asked about the
-	 * sides from the landing feet up to y, the edge and the levels fallen through.
+	 * sides from the landing feet up to y, the edge and the levels fallen through,
+	 * and no climb cell is fallen through or landed on (a body hangs in a column,
+	 * it does not pass one).
 	 */
 	private void diagonalDrop(int current, int x, int y, int z, int nx, int nz) {
 		if (!clear(nx, y, nz)) {
 			return;
 		}
 		for (int drop = 1; drop <= MAX_DROP; drop++) {
-			if (grid.cell(nx, y - drop, nz) != Cell.OPEN) {
+			if (grid.cell(nx, y - drop, nz) != Cell.OPEN || climbCell(nx, y - drop, nz)) {
+				// A column stops the fall, and it is asked for by name: a vine leaves its
+				// own cell OPEN and still holds a body, so the leaves of a column are
+				// neither fallen through nor landed on, as the straight drop refuses them.
 				return;
 			}
 			if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
@@ -1232,7 +1384,9 @@ final class AStarSearch {
 	 * and high tops and lowest bottom in 1/64 of a block. {@link Passage#OPEN}
 	 * reads as an open cell with no face, {@link Passage#FLOOR} as a full block
 	 * (bottom 0). An overridden block also reads as a full
-	 * {@link BlockModel.Footprint}: its own shape is not seen.
+	 * {@link BlockModel.Footprint}: its own shape is not seen. The faces a
+	 * climbable block offers to press into are cached apart (see
+	 * {@link #climbFaces}): the packed cell has no room for them.
 	 */
 	private static final class PassageGrid implements CellGrid {
 
@@ -1260,6 +1414,12 @@ final class AStarSearch {
 		private final PathRule rule;
 
 		private final IdTable cache = new IdTable();
+
+		/**
+		 * The press faces of climbable blocks only, seen as the packed cell has no
+		 * room.
+		 */
+		private final IdTable presses = new IdTable();
 
 		PassageGrid(CellGrid grid, BlockView view, PathRule rule) {
 			this.grid = grid;
@@ -1295,6 +1455,25 @@ final class AStarSearch {
 		@Override
 		public boolean climbable(int x, int y, int z) {
 			return (packed(x, y, z) & CLIMBABLE) != 0;
+		}
+
+		/**
+		 * The press faces are cached apart: the packed cell has no room for four more
+		 * bits. Only a climbable block is ever looked up, so the map stays near empty.
+		 */
+		@Override
+		public int climbFaces(int x, int y, int z) {
+			if ((packed(x, y, z) & CLIMBABLE) == 0) {
+				return 0;
+			}
+			long key = key(x, y, z);
+			int known = presses.get(key);
+			if (known >= 0) {
+				return known;
+			}
+			int faces = grid.climbFaces(x, y, z) & 15;
+			presses.put(key, faces);
+			return faces;
 		}
 
 		@Override

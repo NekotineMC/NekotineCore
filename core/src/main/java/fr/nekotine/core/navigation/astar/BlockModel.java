@@ -2,9 +2,12 @@ package fr.nekotine.core.navigation.astar;
 
 import java.util.Collection;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.util.BoundingBox;
@@ -358,6 +361,53 @@ public final class BlockModel {
 	 */
 	public static Footprint footprint(BlockData data, World world) {
 		return data == null ? null : footprint(data.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes());
+	}
+
+	/**
+	 * The faces a body in a climbable block can press into to climb it: it climbs
+	 * while it holds forward toward one of them, and stands on nothing else.
+	 * Scaffolding presses none (a body there only descends while sneaking, see
+	 * {@link CellGrid#climbable}), and a vine hanging with no horizontal face has
+	 * none to press.
+	 *
+	 * @param data
+	 *            the block, or {@code null} when it is not known
+	 * @param world
+	 *            the world the block is in, for a ladder's shape
+	 * @return the {@link #NORTH}, {@link #EAST}, {@link #SOUTH} and {@link #WEST}
+	 *         bits a body in that block presses into; 0 when it is not climbable or
+	 *         nothing there can be pressed
+	 */
+	public static int climbFaces(BlockData data, World world) {
+		if (data == null) {
+			return 0;
+		}
+		var material = data.getMaterial();
+		if (material == Material.SCAFFOLDING || !Tag.CLIMBABLE.isTagged(material)) {
+			return 0;
+		}
+		if (material == Material.LADDER) {
+			// The leaf: the one face its own box meets, the face of the wall it is
+			// mounted against.
+			return read(data, world).faces();
+		}
+		if (data instanceof MultipleFacing facing) {
+			int faces = 0;
+			if (facing.hasFace(BlockFace.NORTH)) {
+				faces |= NORTH;
+			}
+			if (facing.hasFace(BlockFace.EAST)) {
+				faces |= EAST;
+			}
+			if (facing.hasFace(BlockFace.SOUTH)) {
+				faces |= SOUTH;
+			}
+			if (facing.hasFace(BlockFace.WEST)) {
+				faces |= WEST;
+			}
+			return faces;
+		}
+		return 0;
 	}
 
 	/**

@@ -1,6 +1,7 @@
 package fr.nekotine.core.navigation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -297,6 +298,9 @@ class PathWalkerTest {
 	 */
 	private final Set<String> climbable = new HashSet<>();
 
+	/** The faces a body in {@link #climbable} blocks presses into, by "x y z". */
+	private final Map<String, Integer> climbFaces = new HashMap<>();
+
 	/**
 	 * Blocks of the fake world that are neither floors nor passable, by "x y z".
 	 */
@@ -343,6 +347,11 @@ class PathWalkerTest {
 		@Override
 		public boolean climbable(World w, int x, int y, int z) {
 			return climbable.contains(x + " " + y + " " + z);
+		}
+
+		@Override
+		public int climbFaces(World w, int x, int y, int z) {
+			return climbFaces.getOrDefault(x + " " + y + " " + z, 0);
 		}
 
 		@Override
@@ -2028,9 +2037,14 @@ class PathWalkerTest {
 	private static final Reading TOP_SLAB = new Reading(Kind.FLOOR, 1, 1, 0, 0.5);
 
 	/**
-	 * A path with hints: {@link PathMove#SNEAK} at the given indices, else walks.
+	 * A path with hints: {@link PathMove#SNEAK} and {@link PathMove#CLIMB} at the
+	 * given indices, else walks.
 	 */
-	private record Hinted(Path path, Set<Integer> sneaks) implements HintedPathResult {
+	private record Hinted(Path path, Set<Integer> sneaks, Set<Integer> climbs) implements HintedPathResult {
+
+		Hinted(Path path, Set<Integer> sneaks) {
+			this(path, sneaks, Set.of());
+		}
 
 		@Override
 		public List<Location> getPoints() {
@@ -2062,7 +2076,9 @@ class PathWalkerTest {
 			if (index < 0 || index >= path.points().size()) {
 				throw new IndexOutOfBoundsException(index);
 			}
-			return index == 0 ? PathMove.START : sneaks.contains(index) ? PathMove.SNEAK : PathMove.WALK;
+			return index == 0
+					? PathMove.START
+					: sneaks.contains(index) ? PathMove.SNEAK : climbs.contains(index) ? PathMove.CLIMB : PathMove.WALK;
 		}
 	}
 
@@ -2295,6 +2311,230 @@ class PathWalkerTest {
 		body.at(0.5, 3.0, 0.5);
 		assertEquals(WalkStatus.WALKING, walker.tick());
 		assertEquals(NEUTRAL, movement(body.applied()), "the reused walker drove instead of sliding");
+	}
+
+	// Story 7.14: climbing. A body whose feet are in a climbable block presses into
+	// one face of the column it climbs, in the air and on the ground at its foot
+	// alike, aims the exit above and beside it, or releases its keys down the
+	// path's own descent, forward held and the other keys up; a climb point is
+	// reached at its level without ground, ends the lines and sprint-jump stretches
+	// before it, and a hinted one needs no block read to count; the column straight
+	// ahead is entered on foot, never at a run, and the wall a climb runs along is
+	// still pressed on the way to the cell beside it.
+
+	@Test
+	void aClimbingBodyHoldsForwardIntoTheFirstPressFace() {
+		// A ladder column against its wall's east face: pressing east (yaw -90) keeps
+		// the body climbing, forward held, jump, sneak and sprint released.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbable.add("2 3 0");
+		climbFaces.put("2 1 0", BlockModel.EAST | BlockModel.SOUTH);
+		var walker = walker();
+		walker.follow(path(2, 1, 0, 2, 2, 0, 2, 3, 0));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()), "not pressing east, the first of the faces");
+	}
+
+	@Test
+	void aBodyPressesNorthBeforeTheOtherFaces() {
+		// The same climb, faces north and west: north wins the order.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbable.add("2 3 0");
+		climbFaces.put("2 1 0", BlockModel.NORTH | BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(2, 1, 0, 2, 2, 0, 2, 3, 0));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(180f, false), movement(body.applied()), "not pressing north, the first of the faces");
+	}
+
+	@Test
+	void aClimbableBlockWithNoFaceToPressClimbsNothing() {
+		// A vine hanging with no attached face (or a block the read names none for):
+		// nothing to press into, so the ordinary drive steers, aiming up the column.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbable.add("2 3 0");
+		var walker = walker();
+		walker.follow(path(2, 1, 0, 2, 2, 0, 2, 3, 0));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "pressed on a block with no face to press into");
+	}
+
+	@Test
+	void aBodyEdgingAlongTheWallKeepsPressingIntoIt() {
+		// The next cell of the climb is beside the body on its own level. Aiming it
+		// straight would take the body off the wall, and a vine has no box of its own
+		// to hold it: it sinks out of the column. The face and the point, half half.
+		climbable.add("2 1 0");
+		climbable.add("2 1 1");
+		climbFaces.put("2 1 0", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 1, 0, 2, 1, 1, 2, 1, 2), Set.of(), Set.of(1)));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(45f, false), movement(body.applied()),
+				"turned its back on the wall to reach the cell beside it");
+		// The same path with no climb on that point: the ordinary aim, straight at it,
+		// off the wall. Only the climb the path names beside the body is kept against.
+		var plain = walker();
+		plain.follow(path(2, 1, 0, 2, 1, 1, 2, 1, 2));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, plain.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "pressed a wall for no climb point");
+	}
+
+	@Test
+	void aClimbCellAwayFromThePressedWallIsAimedStraight() {
+		// The cell beside the body is on the far side of the wall it presses: half and
+		// half of the two leaves no press at all, so the point is aimed plain.
+		climbable.add("2 1 0");
+		climbable.add("3 1 0");
+		climbFaces.put("2 1 0", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 1, 0, 3, 1, 0, 4, 1, 0), Set.of(), Set.of(1)));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()), "pressed west away from the point east");
+	}
+
+	@Test
+	void aBodyAtATopExitHoldsForwardTowardTheFloor() {
+		// The cursor is the floor beside and above the column's top: pressing into its
+		// block climbs the body until it steps onto it, with no jump off the column
+		// and no sprint past the exit.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbFaces.put("2 1 0", BlockModel.NORTH);
+		var walker = walker();
+		walker.follow(path(2, 1, 0, 2, 2, 0, 3, 3, 0));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(180f, false), movement(body.applied()), "not up the column first");
+		// Rung 2's block has no press face: the exit aims itself.
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()), "not toward the exit east of the column's top");
+	}
+
+	@Test
+	void thePathsOwnDescentSlidesAfterTheWalkHasLanded() {
+		// A path down a ladder column, the walk already landed: the 7.10 descent rule
+		// is done, but the cursor is the path's own climb point below in the column,
+		// so the keys stay released all the way down.
+		climbable.add("2 2 0");
+		climbable.add("2 1 0");
+		var walker = walker();
+		walker.follow(path(2, 3, 0, 2, 2, 0, 2, 1, 0, 2, 0, 0));
+		body.onGround = true;
+		body.at(2.5, 3.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		body.applied();
+		body.onGround = false;
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove instead of sliding down the path's descent");
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove instead of sliding on to the last rung");
+	}
+
+	@Test
+	void aBodyOnTheGroundAtTheColumnFootPressesUp() {
+		// A vine foot the body stands in on a floor of its own (the Camion's): the
+		// cursor is the climb point above it, and only pressing a face takes it off
+		// the floor it stands on, so the press rules from the ground too, forward held
+		// and jump, sprint and sneak released.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbFaces.put("2 1 0", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 1, 0, 2, 2, 0, 2, 3, 0), Set.of(), Set.of(0, 1, 2)));
+		body.onGround = true;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(90f, false), movement(body.applied()), "not pressing west from the column's foot");
+		// A point two levels above, which no hint and no inference calls a climb, and
+		// the same walk with nothing climbable under the body: identical writes. The
+		// foot press is only ever a climb point's.
+		var plain = walker();
+		plain.follow(path(2, 1, 0, 2, 3, 0));
+		body.onGround = true;
+		body.at(2.2, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, plain.tick());
+		var pressed = List.copyOf(body.applied());
+		climbable.remove("2 1 0");
+		var ordinary = walker();
+		ordinary.follow(path(2, 1, 0, 2, 3, 0));
+		body.onGround = true;
+		body.at(2.2, 1.5, 0.5);
+		ordinary.tick();
+		assertEquals(pressed, List.copyOf(body.applied()), "a body at no climb point pressed a face");
+	}
+
+	@Test
+	void aBodyWalksIntoTheColumnInFrontOfIt() {
+		// The cursor is a climb point on the body's own level, the pace the fastest:
+		// it walks in, with neither a run's speed nor a jump, and finds the climb. A
+		// body that arrives sprinting (or leaping) passes the column by: a vine has no
+		// box to stop it, and the ladder's foot is no wall to hit.
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(new Hinted(straight(16), Set.of(), Set.of(1)));
+		walker.tick();
+		assertEquals(walking(0f, false, false), movement(body.applied()), "ran at the column's foot");
+		// The very same floor with no climb on it is run and leapt along, as any
+		// other flat line is.
+		fastest(straight(16)).tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()), "crept into plain floor");
+	}
+
+	@Test
+	void aHintedClimbNeedsNoBlockAndNoGround() {
+		// A move two levels down a column: the hintless inference sees no climb (the
+		// levels are not one apart) and no block is climbable, yet the CLIMB hint
+		// makes the point reached in the air, without landing.
+		var walker = walker();
+		walker.follow(new Hinted(path(0, 2, 0, 0, 0, 0), Set.of(), Set.of(1)));
+		body.onGround = false;
+		body.at(0.5, 0.4, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+		// The same path with no hint: a drop, reached only once landed.
+		var plain = walker();
+		plain.follow(path(0, 2, 0, 0, 0, 0));
+		assertEquals(WalkStatus.WALKING, plain.tick(), "the drop point was reached in the air with no hint");
+	}
+
+	@Test
+	void aClimbPointEndsTheSprintJumpStretch() {
+		// Far enough from the end, but 5 blocks from a climb point: no jump.
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(new Hinted(straight(16), Set.of(), Set.of(5)));
+		walker.tick();
+		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped toward a climb point");
+		// Without it, the same stretch is jumped.
+		fastest(straight(16)).tick();
+		assertEquals(walking(0f, true, true), movement(body.applied()));
+	}
+
+	@Test
+	void noLineRunsPastAClimbPoint() {
+		room();
+		var walker = walker();
+		walker.follow(new Hinted(roomPath(), Set.of(), Set.of(8)));
+		assertEquals(yawTo(7, 5), headingAfterTick(walker), 1e-3, "the line ran to or past the climb point");
 	}
 
 	// Story 7.18: thin posts. The walker aims the points around a post into the gap
@@ -2615,5 +2855,172 @@ class PathWalkerTest {
 		walker.tick();
 		assertEquals(walking(yawToAim(8.5, 5 + FENCE_GAP), false), movement(body.applied()),
 				"a line was taken from an aimed point");
+	}
+
+	// Story 7.14 Package D: the entries into a column that no move of Packages A to
+	// C reaches. The lowest rung of a ladder nailed above the floor is jumped into
+	// from the ground, held into its wall; the foot of a column hung over a shaft
+	// is leapt at across the corner, aimed plain (the body holds no wall yet); and
+	// the floor above a column's top, standing higher than the climb leaves the
+	// body, is aimed at and jumped with the wall kept pressed. A column the body
+	// walks into stays a walk.
+
+	@Test
+	void aRungOverTheFloorIsEnteredByAJumpFromBelow() {
+		// The Camion's ladder: nailed to a wall, its lowest rung a block over the
+		// floor. The body under it has the rung in its head block and no cell of the
+		// column to step into, so it jumps, held into the wall the rungs are nailed to.
+		// The path calls that rung a climb, and that flag is what the leap asks for.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbFaces.put("2 1 0", BlockModel.WEST);
+		climbFaces.put("2 2 0", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 0, 0, 2, 1, 0, 2, 2, 0), Set.of(), Set.of(1, 2)));
+		body.onGround = true;
+		body.at(2.5, 0.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(90f, true), movement(body.applied()),
+				"walked under a rung only a jump reaches, or turned its back on the wall");
+		// The jump takes the body into the rung: from there the climb is the ordinary
+		// press, and a jump held inside a column is a body thrown off it.
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(90f, false), movement(body.applied()), "jumped inside the column");
+	}
+
+	@Test
+	void noLeapIntoAColumnTheBodyWalksInto() {
+		// A column's foot standing on a floor is entered at the body's own level, on
+		// foot and straight (Story 7.14 Package A): the leap belongs to a column with
+		// nothing to stand on, and to a rung over the body's head, not beside it.
+		climbable.add("3 1 0");
+		climbFaces.put("3 1 0", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 1, 0, 3, 1, 0, 3, 2, 0), Set.of(), Set.of(1)));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()), "leapt into a column it walks into");
+	}
+
+	@Test
+	void aColumnOverAShaftIsEnteredByADiagonalLeap() {
+		// The Hangar's second ladder: its foot hangs over a shaft, so no cell beside
+		// the column is standable and the wall top stands one corner away. The body
+		// aims that corner plain: it is in no column yet, with no wall of its own to
+		// press. The path names that corner a climb, and that is all a leap needs.
+		climbable.add("3 1 1");
+		climbFaces.put("3 1 1", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 1, 0, 3, 1, 1, 3, 2, 1), Set.of(), Set.of(1, 2)));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-45f, true), movement(body.applied()),
+				"walked off the edge to a foot no floor lets a body walk in on");
+		// The rungs take the body: the press of its own block drives the climb from
+		// there, and the keys come back off the jump.
+		body.at(3.5, 1.5, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(90f, false), movement(body.applied()), "jumped inside the column");
+	}
+
+	@Test
+	void noLeapIntoAColumnThePathDoesNotClimb() {
+		// The flag is what makes a leap: a cell a body can stand in is climbable, and a
+		// vine the route only walks past is one of them, so without the hint the body
+		// would leap off the edge it stands on into leaves it never meant to take.
+		climbable.add("3 1 1");
+		climbFaces.put("3 1 1", BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(2, 1, 0, 3, 1, 1, 3, 1, 2));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertFalse(movement(body.applied()).contains("jump true"), "leapt into a column the path never calls a climb");
+	}
+
+	@Test
+	void aBodyOnTheBottomRungSlidesToTheFloorBelowIt() {
+		// The Camion's ladder coming down: the last move of the column is the floor
+		// under its lowest rung, a cell of no climb of its own. A body cannot be driven
+		// off a rung, pressing a face climbs it back up, so the descent releases every
+		// key and the floor takes the body.
+		climbable.add("0 2 0");
+		var walker = walker();
+		walker.follow(new Hinted(path(0, 2, 0, 0, 1, 0, 0, 1, 1), Set.of(), Set.of(1)));
+		body.onGround = false;
+		body.at(0.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(NEUTRAL, movement(body.applied()), "drove off the bottom rung instead of sliding to its floor");
+		// Landed on that floor, the walk goes on.
+		body.onGround = true;
+		body.at(0.5, 1.0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "not walking once landed off the column");
+	}
+
+	@Test
+	void aTopExitWalksAndNeverLeapsAtTheFastestPace() {
+		// The floor beside a column's top is a climb, not a step up, and a climb takes
+		// no sprint and no jump: at the fastest pace the body still walks the exit, or
+		// its own speed carries it past the floor and off the column.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbFaces.put("2 1 0", BlockModel.NORTH);
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(new Hinted(path(2, 1, 0, 2, 2, 0, 3, 3, 0), Set.of(), Set.of(1, 2)));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(180f, false), movement(body.applied()), "not up the column first");
+		// Rung 2's block has no press face, and a climb takes neither sprint
+		// nor jump: the exit aims itself.
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()),
+				"sprinted or leapt off the top of a column instead of taking its exit");
+	}
+
+	@Test
+	void aFloorAboveTheColumnIsLeaptForFromTheRungs() {
+		// The Camion's roof: a slab over the wall's top course, its face half a block
+		// above the rung the climb ends at. Nothing stands beside the column at the
+		// body's own level, so the exit is two up, and the body is on no ground to step
+		// from: the only rise left in it is a held jump.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbFaces.put("2 1 0", BlockModel.NORTH);
+		climbFaces.put("2 2 0", BlockModel.NORTH);
+		var walker = walker();
+		walker.follow(new Hinted(path(2, 1, 0, 2, 2, 0, 2, 4, -1), Set.of(), Set.of(1, 2)));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(180f, false), movement(body.applied()), "left the column before its top");
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(180f, true), movement(body.applied()),
+				"climbed to the top of a column whose exit stands above the climb");
+		// The exit is on the wall's side: held into it while the body leaps, the way an
+		// along-the-wall climb is.
+		var side = walker();
+		side.follow(new Hinted(path(2, 1, 0, 2, 2, 0, 3, 4, 0), Set.of(), Set.of(1, 2)));
+		body.onGround = false;
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, side.tick());
+		assertEquals(walking(-135f, true), movement(body.applied()), "let go of the wall to leap off it");
+		// A vine hanging with no face to press climbs nothing, least of all with a jump
+		// that would throw the body off it: the exit is aimed plain and never leapt.
+		climbFaces.clear();
+		var vine = walker();
+		vine.follow(new Hinted(path(2, 1, 0, 2, 2, 0, 2, 4, -1), Set.of(), Set.of(1, 2)));
+		body.onGround = false;
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, vine.tick());
+		assertFalse(movement(body.applied()).contains("jump true"), "leapt out of a column with nothing to press");
 	}
 }

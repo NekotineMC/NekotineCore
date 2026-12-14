@@ -35,6 +35,8 @@ final class SnapshotView implements BlockView, CellGrid {
 
 	private final ConcurrentHashMap<BlockData, BlockModel.Footprint> footprints = new ConcurrentHashMap<>();
 
+	private final ConcurrentHashMap<BlockData, Integer> climbFaces = new ConcurrentHashMap<>();
+
 	private SnapshotView(World world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
 			ChunkSnapshot[] chunks, int chunksAlongX) {
 		this.world = world;
@@ -128,6 +130,14 @@ final class SnapshotView implements BlockView, CellGrid {
 		// sneaking: it does not slide on its own.
 		var material = data.getMaterial();
 		return material != Material.SCAFFOLDING && Tag.CLIMBABLE.isTagged(material);
+	}
+
+	@Override
+	public int climbFaces(int x, int y, int z) {
+		var data = getBlockData(x, y, z);
+		// BlockModel reads 0 for a block that is not climbable, so a body there
+		// presses nothing (scaffolding included, see #climbable).
+		return data == null ? 0 : climbFaces.computeIfAbsent(data, d -> BlockModel.climbFaces(d, world));
 	}
 
 	/**

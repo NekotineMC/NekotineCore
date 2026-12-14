@@ -20,6 +20,7 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
+import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.SearchStats;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
@@ -39,6 +40,7 @@ import org.bukkit.World;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
@@ -59,10 +61,19 @@ import org.junit.jupiter.api.Test;
  * along its free faces, and a step walked within the step height. Story 7.9:
  * sneak-height gaps under top slabs and over bottom slabs, hinted
  * {@link PathMove#SNEAK}, and none under full blocks. Story 7.10: a start or a
- * goal on a ladder settles to the ladder's foot. Story 7.18: fences and walls
- * are thin posts, passed beside on the open side, and still block where there
- * is no room to pass; on an open ledge a fence gate, open or shut, and a
- * waterlogged post still block.
+ * goal on a ladder settles to the ladder's foot. Story 7.14: a ladder or vine
+ * column against a wall is climbed up and slid down, every column point hinted
+ * {@link PathMove#CLIMB} and no drop taken; a ladder at the end of a 1-wide
+ * corridor is reached; a column approached across its leaf is not entered;
+ * {@link BlockModel#climbFaces} reads the press faces off the real blocks. The
+ * Package D moves are taken on the real blocks too: a ladder hung a block over
+ * the floor is entered by a jump from below and left the same way down, its
+ * last rung slid off onto the floor under it, a column whose foot hangs over an
+ * open trapdoor on a shaft by a leap across the corner (the shaft never a
+ * landing), and a wall laid with bottom slabs is left from the rungs onto the
+ * slab, a climb exit. Story 7.18: fences and walls are thin posts, passed
+ * beside on the open side, and still block where there is no room to pass; on
+ * an open ledge a fence gate, open or shut, and a waterlogged post still block.
  */
 class PathFinderIT {
 
@@ -785,6 +796,13 @@ class PathFinderIT {
 		structure.placed.add(block);
 	}
 
+	/**
+	 * @return the data of a placed block, as the world holds it now
+	 */
+	private static BlockData placed(Structure structure, int dx, int y, int dz) {
+		return structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz).getBlockData();
+	}
+
 	@Test
 	void aStepWithinTheStepHeightCostsAWalk() throws Exception {
 		var structure = structure();
@@ -1055,6 +1073,313 @@ class PathFinderIT {
 				place(s, 0, FEET_Y + 1, 0, Material.OAK_FENCE.createBlockData());
 			}, 0, -4, 0, 4, PathRule.ANY).result();
 			assertFalse(fenced.canReachFinalPoint(), "the fence in the corridor was passed: " + points(fenced));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	// Story 7.14: ladders and vines.
+
+	/**
+	 * A ladder whose front faces {@code front}, so nailed to the block behind it.
+	 */
+	private static BlockData ladderFacing(BlockFace front) {
+		return Material.LADDER.createBlockData(d -> ((Ladder) d).setFacing(front));
+	}
+
+	/** A vine grown against the block at {@code wall} from its cell. */
+	private static BlockData vineAgainst(BlockFace wall) {
+		return Material.VINE.createBlockData(d -> ((MultipleFacing) d).setFace(wall, true));
+	}
+
+	/** A vine hanging from the block above its cell: no horizontal face. */
+	private static BlockData hangingVine() {
+		return Material.VINE.createBlockData(d -> ((MultipleFacing) d).setFace(BlockFace.UP, true));
+	}
+
+	/**
+	 * A 4-high stone wall along dz 0 with a 4-cell column of {@code data} against
+	 * it at (0, FEET_Y..+3, -1): the block behind the column is its wall, so a
+	 * ladder faces north and a vine grows south. Four is one above the search's
+	 * drop, so the wall top comes down only the way it came up: the column.
+	 */
+	private static Consumer<Structure> wallColumn(BlockData data) {
+		return structure -> {
+			structure.fill(-3, FEET_Y, 0, 3, FEET_Y + 3, 0);
+			for (int dy = 0; dy <= 3; dy++) {
+				place(structure, 0, FEET_Y + dy, -1, data);
+			}
+		};
+	}
+
+	/**
+	 * Up and down that column: walked to the floored foot, CLIMB on every column
+	 * point above it and on the exit onto the wall top, entered from the top on the
+	 * way down, no drop anywhere, both routes on exact points and moves.
+	 */
+	private static void assertClimbedColumn(Consumer<Structure> build, String where) throws Exception {
+		var structure = structure();
+		try {
+			var up = find(structure, build, 0, FEET_Y, -5, 0, FEET_Y + 4, 0, PathRule.ANY, s -> {
+			}).result();
+			var ups = moves(up);
+			assertTrue(up.canReachFinalPoint(), where + " up: not reached: " + points(up));
+			assertEquals(List.of(point(structure, 0, FEET_Y, -5), point(structure, 0, FEET_Y, -4),
+					point(structure, 0, FEET_Y, -3), point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -1),
+					point(structure, 0, FEET_Y + 1, -1), point(structure, 0, FEET_Y + 2, -1),
+					point(structure, 0, FEET_Y + 3, -1), point(structure, 0, FEET_Y + 4, 0)), points(up),
+					where + " up: path");
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK,
+					PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB), ups, where + " up: moves");
+			var down = find(structure, build, 0, FEET_Y + 4, 0, 0, FEET_Y, -5, PathRule.ANY, s -> {
+			}).result();
+			var downs = moves(down);
+			assertTrue(down.canReachFinalPoint(), where + " down: not reached: " + points(down));
+			assertEquals(List.of(point(structure, 0, FEET_Y + 4, 0), point(structure, 0, FEET_Y + 3, -1),
+					point(structure, 0, FEET_Y + 2, -1), point(structure, 0, FEET_Y + 1, -1),
+					point(structure, 0, FEET_Y, -1), point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -3),
+					point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)), points(down),
+					where + " down: path");
+			assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB,
+					PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK), downs, where + " down: moves");
+			assertFalse(ups.contains(PathMove.DROP), where + " up: a drop off the column: " + ups);
+			assertFalse(downs.contains(PathMove.DROP), where + " down: a drop off the column: " + downs);
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aLadderAgainstAWallIsClimbedUpAndDown() throws Exception {
+		assertClimbedColumn(wallColumn(ladderFacing(BlockFace.NORTH)), "ladder");
+	}
+
+	@Test
+	void aVineAgainstAWallIsClimbedUpAndDown() throws Exception {
+		assertClimbedColumn(wallColumn(vineAgainst(BlockFace.SOUTH)), "vine");
+	}
+
+	@Test
+	void aLadderAtTheEndOfACorridorIsReached() throws Exception {
+		var structure = structure();
+		try {
+			// The Story 7.8 entry: a ladder nailed to the wall closing a 1-wide
+			// corridor, its leaf ahead of the body walking up to it.
+			Consumer<Structure> corridor = s -> {
+				s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 4);
+				s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 4);
+				s.fill(-1, FEET_Y, 6, 1, FEET_Y + 2, 6);
+				for (int dy = 0; dy <= 2; dy++) {
+					place(s, 0, FEET_Y + dy, 5, ladderFacing(BlockFace.NORTH));
+				}
+			};
+			var expected = new ArrayList<Point>();
+			for (int dz = -5; dz <= 5; dz++) {
+				expected.add(point(structure, 0, FEET_Y, dz));
+			}
+			var foot = find(structure, corridor, 0, FEET_Y, -5, 0, FEET_Y, 5, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(foot.canReachFinalPoint(), "the ladder foot was not reached: " + points(foot));
+			assertEquals(expected, points(foot), "corridor path");
+			assertEquals(
+					List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK,
+							PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+					moves(foot), "not every step a walk: " + moves(foot));
+			var top = find(structure, corridor, 0, FEET_Y, -5, 0, FEET_Y + 2, 5, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(top.canReachFinalPoint(), "a goal up the ladder was not reached: " + points(top));
+			assertEquals(expected, points(top), "the ladder goal did not settle to its foot");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aColumnApproachedAcrossItsLeafIsNotUsed() throws Exception {
+		var structure = structure();
+		try {
+			// A 1-block stone in a 1-wide corridor, its ladder nailed to the east face
+			// the body walks up to: the planks hang over the only way in.
+			Consumer<Structure> corridor = s -> {
+				s.fill(-10, FEET_Y, -1, 10, FEET_Y + 2, -1);
+				s.fill(-10, FEET_Y, 1, 10, FEET_Y + 2, 1);
+				place(s, 0, FEET_Y, 0, Material.STONE.createBlockData());
+				for (int dy = 0; dy <= 1; dy++) {
+					place(s, 1, FEET_Y + dy, 0, ladderFacing(BlockFace.EAST));
+				}
+			};
+			var blocked = find(structure, corridor, -3, FEET_Y, 0, 3, FEET_Y, 0, PathRule.ANY, s -> {
+			}).result();
+			assertFalse(blocked.canReachFinalPoint(), "walked through the ladder's planks: " + points(blocked));
+			assertFalse(
+					points(blocked).stream()
+							.anyMatch(p -> p.x() == structure.cx + 1 && p.z() == structure.cz && p.y() <= FEET_Y + 1),
+					"the column was entered: " + points(blocked));
+			assertFalse(moves(blocked).contains(PathMove.CLIMB), "the column was climbed: " + moves(blocked));
+			// The same column from the side its planks look away from is enterable: the
+			// foot is walked into from there (the stone still seals the corridor).
+			var around = find(structure, corridor, 3, FEET_Y, 0, -3, FEET_Y, 0, PathRule.ANY, s -> {
+			}).result();
+			assertFalse(around.canReachFinalPoint(), "walked over the stone and ladder: " + points(around));
+			assertTrue(points(around).contains(new Point(structure.cx + 1, FEET_Y, structure.cz)),
+					"the column was refused from its open side too: " + points(around));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aLadderOverTheFloorIsEnteredByAJumpFromBelow() throws Exception {
+		var structure = structure();
+		try {
+			// The Camion's ladder: nailed to a wall with its lowest rung a block over the
+			// floor, so the cell under it is stood in and the column is reached only by a
+			// jump. Its top is the wall top, an ordinary exit.
+			Consumer<Structure> column = s -> {
+				s.fill(-3, FEET_Y, 0, 3, FEET_Y + 4, 0);
+				for (int dy = 1; dy <= 4; dy++) {
+					place(s, 0, FEET_Y + dy, -1, ladderFacing(BlockFace.NORTH));
+				}
+			};
+			var up = find(structure, column, 0, FEET_Y, -5, 0, FEET_Y + 5, 0, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(up.canReachFinalPoint(), "the wall above a hung ladder was not reached: " + points(up));
+			assertEquals(
+					List.of(point(structure, 0, FEET_Y, -5), point(structure, 0, FEET_Y, -4),
+							point(structure, 0, FEET_Y, -3), point(structure, 0, FEET_Y, -2),
+							point(structure, 0, FEET_Y, -1), point(structure, 0, FEET_Y + 1, -1),
+							point(structure, 0, FEET_Y + 2, -1), point(structure, 0, FEET_Y + 3, -1),
+							point(structure, 0, FEET_Y + 4, -1), point(structure, 0, FEET_Y + 5, 0)),
+					points(up), "jump-in path");
+			assertEquals(
+					List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.CLIMB,
+							PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB),
+					moves(up), "the entry from below is not a climb: " + moves(up));
+			assertFalse(moves(up).contains(PathMove.STEP_UP), "the column was stepped into: " + moves(up));
+			assertFalse(moves(up).contains(PathMove.DROP), "a drop took the column: " + moves(up));
+			// Back down: no cell of the column is left to walk out of at the bottom, so
+			// the last rung is slid off onto the floor under it, and that is a climb too.
+			var down = find(structure, column, 0, FEET_Y + 5, 0, 0, FEET_Y, -5, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(down.canReachFinalPoint(), "the floor under a hung ladder was not reached: " + points(down));
+			assertEquals(
+					List.of(point(structure, 0, FEET_Y + 5, 0), point(structure, 0, FEET_Y + 4, -1),
+							point(structure, 0, FEET_Y + 3, -1), point(structure, 0, FEET_Y + 2, -1),
+							point(structure, 0, FEET_Y + 1, -1), point(structure, 0, FEET_Y, -1),
+							point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -3),
+							point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)),
+					points(down), "slide-off path");
+			assertEquals(
+					List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB,
+							PathMove.CLIMB, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+					moves(down), "the bottom rung was not slid off by a climb: " + moves(down));
+			assertFalse(moves(down).contains(PathMove.DROP), "the column was fallen off: " + moves(down));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aColumnOverAShaftIsEnteredByADiagonalJump() throws Exception {
+		var structure = structure();
+		try {
+			// The Hangar's second ladder: the top of the first wall is a floor one corner
+			// from the column's foot, and the cell under that foot is an open trapdoor on
+			// a shaft too deep to drop. Nothing beside the column is standable, so the
+			// only way into it is the leap across the corner.
+			Consumer<Structure> column = s -> {
+				s.fill(0, FEET_Y, 0, 3, FEET_Y + 3, 0);
+				s.fill(-2, FEET_Y + 4, 1, -2, FEET_Y + 5, 1);
+				place(s, -1, FEET_Y + 4, 1, ladderFacing(BlockFace.EAST));
+				place(s, -1, FEET_Y + 5, 1, ladderFacing(BlockFace.EAST));
+				place(s, -1, FEET_Y + 3, 1,
+						Bukkit.createBlockData("minecraft:spruce_trapdoor[facing=east,half=top,open=true]"));
+			};
+			var over = find(structure, column, 0, FEET_Y + 4, 0, -2, FEET_Y + 6, 1, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(over.canReachFinalPoint(), "the ladder over the shaft was not reached: " + points(over));
+			assertEquals(
+					List.of(point(structure, 0, FEET_Y + 4, 0), point(structure, -1, FEET_Y + 4, 1),
+							point(structure, -1, FEET_Y + 5, 1), point(structure, -2, FEET_Y + 6, 1)),
+					points(over), "diagonal jump-in path");
+			assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB), moves(over),
+					"the corner was not leapt: " + moves(over));
+			assertFalse(moves(over).contains(PathMove.DROP), "the trapdoor shaft was a landing: " + moves(over));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aLadderTopOntoASlabFloorIsExitClimbed() throws Exception {
+		var structure = structure();
+		try {
+			// The Camion's roof: a wall laid with bottom slabs along its top, its ladder
+			// against it. No cell beside the column's top is standable (the slabs fill it),
+			// so the exit is the slab itself, half a block above the last rung's top.
+			var slab = Bukkit.createBlockData("minecraft:stone_slab[type=bottom]");
+			Consumer<Structure> column = s -> {
+				s.fill(-3, FEET_Y, 0, 3, FEET_Y + 3, 0);
+				for (int dx = -3; dx <= 3; dx++) {
+					place(s, dx, FEET_Y + 4, 0, slab);
+				}
+				for (int dy = 0; dy <= 3; dy++) {
+					place(s, 0, FEET_Y + dy, -1, ladderFacing(BlockFace.NORTH));
+				}
+			};
+			var up = find(structure, column, 0, FEET_Y, -5, 0, FEET_Y + 5, 0, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(up.canReachFinalPoint(), "the slab roof over a ladder was not reached: " + points(up));
+			assertEquals(List.of(point(structure, 0, FEET_Y, -5), point(structure, 0, FEET_Y, -4),
+					point(structure, 0, FEET_Y, -3), point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -1),
+					point(structure, 0, FEET_Y + 1, -1), point(structure, 0, FEET_Y + 2, -1),
+					point(structure, 0, FEET_Y + 3, -1), point(structure, 0, FEET_Y + 5, 0)), points(up),
+					"raised top exit path");
+			assertEquals(
+					List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.CLIMB,
+							PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB),
+					moves(up), "the exit onto the slabs is not a climb: " + moves(up));
+			assertFalse(moves(up).contains(PathMove.STEP_UP), "a column was left by a step up: " + moves(up));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void climbFacesAreReadOffLaddersAndVines() throws Exception {
+		var structure = structure();
+		try {
+			var faces = PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(1, FEET_Y, 0, 1, FEET_Y + 3, 0);
+				// A ladder on the stone's west side and a vine on its east side, both
+				// nailed to it; a vine with a hanging strand only and scaffolding,
+				// which is never climbed here.
+				place(structure, 0, FEET_Y, 0, ladderFacing(BlockFace.WEST));
+				place(structure, 2, FEET_Y, 0, vineAgainst(BlockFace.WEST));
+				place(structure, 0, FEET_Y + 1, 0, ladderFacing(BlockFace.WEST));
+				place(structure, 2, FEET_Y + 1, 0, hangingVine());
+				place(structure, 0, FEET_Y + 2, 0, Material.SCAFFOLDING.createBlockData());
+				place(structure, 2, FEET_Y + 2, 0, Material.STONE.createBlockData());
+				// Read back what the world holds: the faces a climb needs are the ones a
+				// placed block really carries, not the ones a fresh BlockData was set to
+				// and the world dropped.
+				var world = structure.world;
+				return new int[]{BlockModel.climbFaces(placed(structure, 0, FEET_Y, 0), world),
+						BlockModel.climbFaces(placed(structure, 2, FEET_Y, 0), world),
+						BlockModel.climbFaces(placed(structure, 0, FEET_Y + 1, 0), world),
+						BlockModel.climbFaces(placed(structure, 2, FEET_Y + 1, 0), world),
+						BlockModel.climbFaces(placed(structure, 0, FEET_Y + 2, 0), world),
+						BlockModel.climbFaces(placed(structure, 2, FEET_Y + 2, 0), world),
+						BlockModel.climbFaces(null, world)};
+			});
+			assertEquals(BlockModel.EAST, faces[0], "a ladder facing west is nailed to its east side");
+			assertEquals(BlockModel.EAST, faces[2], "a second rung is nailed the same way");
+			assertEquals(BlockModel.WEST, faces[1], "a vine against the west");
+			assertEquals(0, faces[3], "a hanging vine presses into nothing");
+			assertEquals(0, faces[4], "scaffolding is not climbed");
+			assertEquals(0, faces[5], "stone is not climbed");
+			assertEquals(0, faces[6], "no block is not climbed");
 		} finally {
 			clear(structure);
 		}
