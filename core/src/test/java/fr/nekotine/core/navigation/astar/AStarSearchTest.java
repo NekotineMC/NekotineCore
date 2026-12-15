@@ -30,6 +30,8 @@ import org.junit.jupiter.api.Test;
  * Story 7.13: the expanded-node count and path cost a search reports. Story
  * 7.15: scaffolding columns, walked like floors and climbed one level at a
  * time. Story 7.18: post cells and post moves, fences and walls passed beside.
+ * Story 7.16: the parkour jumps, the diagonal gap and the head-hitter, on the
+ * reach their {@code ParkourReachIT} measured.
  */
 class AStarSearchTest {
 
@@ -2793,5 +2795,337 @@ class AStarSearchTest {
 		assertTrue(rung.reached(), "the column was not climbed into at all: " + points(rung));
 		assertFalse(hops(rung, ground, new Point(1, 2, 1)),
 				"a column was entered by a diagonal step up: " + points(rung));
+	}
+
+	// Story 7.16: the diagonal gap and the head-hitter (Package A2). The cases the
+	// spec's matrix pins, on the reach ParkourReachIT measured: 3.34 cells of box
+	// past
+	// the take-off at a full apex, 1.85 at a walking pace, and one times the square
+	// root
+	// of the apex the ceiling leaves.
+
+	private static final Point DIAGONAL_FROM = new Point(1, 1, 1);
+
+	private static final Point DIAGONAL_CORNER = new Point(3, 1, 3);
+
+	/**
+	 * A take-off island at (1,1) and a landing at (1+a, 1+b), both a floor 1 high
+	 * on a field of the same height: the whole rectangle the two face loses its
+	 * floor, so every column the body sweeps between them is void, and the field
+	 * around it keeps a way round the gap on foot.
+	 */
+	private static Grid diagonalGap(int a, int b) {
+		var grid = new Grid(7, 7).set(Cell.OPEN, 1, 0, 1, 1 + a, 0, 1 + b);
+		return grid.solid(1, 0, 1, 1, 0, 1).solid(1 + a, 0, 1 + b, 1 + a, 0, 1 + b);
+	}
+
+	/**
+	 * What a parkour stride of {@code blocks} cells costs: its planar distance at
+	 * the sprint-jump speed (Story 7.4's gap model, one walk unit per block at
+	 * {@link Pace#WALK}).
+	 */
+	private static double parkourCost(Pace pace, double blocks) {
+		return blocks
+				* (pace == Pace.WALK ? AStarSearch.WALK_COST : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_JUMP_SPEED);
+	}
+
+	/**
+	 * {@link #gapCorridor(int)} under a ceiling {@code above} levels above the
+	 * take-off's feet cell, over that cell and the gap columns: Story 7.16's
+	 * head-hitter. {@code shape} is a block leaving room under itself (a slab),
+	 * null a full one. The landing column stays open above, so a step up there is
+	 * still a place to stand.
+	 */
+	private static Grid headHitter(int gap, int above, List<BoundingBox> shape) {
+		var grid = gapCorridor(gap);
+		for (int z = 2; z <= 2 + gap; z++) {
+			if (shape == null) {
+				grid.solid(0, TAKE_OFF.y + above, z, 0, TAKE_OFF.y + above, z);
+			} else {
+				grid.shape(shape, 0, TAKE_OFF.y + above, z);
+			}
+		}
+		return grid;
+	}
+
+	/**
+	 * The Secretariat's window, ParkourReachIT's {@code secretariat} row: feet at y
+	 * 2 on a bottom slab whose top is 1.5, a 1-block void at z 2, a full block 2
+	 * levels above the feet cell over the take-off and the void (2.5 of room for a
+	 * 1.8 body, an apex of 0.70), and the ledge at z 3. Its floor stays the feet in
+	 * their own cell level, half the rise being the slab's own: {@code raised}
+	 * stands it half a block higher still, on a slab at y 2.
+	 */
+	private static Grid window(boolean raised) {
+		var grid = new Grid(0, 4).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).solid(0, 4, 1, 0, 4, 2).set(Cell.OPEN, 0,
+				0, 2, 0, 0, 2);
+		if (raised) {
+			grid.shape(BlockModelTest.BOTTOM_SLAB, 0, 2, 3);
+		} else {
+			grid.solid(0, 1, 3, 0, 1, 3);
+		}
+		return grid;
+	}
+
+	/** Asserts the (2,2) diagonal is gone round instead of hopped over. */
+	private static void assertNoDiagonalHop(CellGrid grid, String block) {
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		assertFalse(hops(result, DIAGONAL_FROM, DIAGONAL_CORNER),
+				"hopped a diagonal through " + block + ": " + points(result));
+		assertTrue(result.reached(), "no way round " + block + ": " + points(result));
+	}
+
+	/**
+	 * Asserts a head-hitter's 1-wide corridor is cut: no hop, and no way round it.
+	 */
+	private static void assertCorridorCut(CellGrid grid, String block) {
+		var landing = new Point(0, 1, 4);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing);
+		assertFalse(hops(result, TAKE_OFF, landing), "flew the corridor past " + block + ": " + points(result));
+		assertFalse(result.reached(), "crossed the corridor past " + block + ": " + points(result));
+	}
+
+	@Test
+	void diagonalsOffBothAxesAreHoppedAtSprintPace() {
+		// The matrix's Diagonal gap row: a landing off both axes over void columns, on
+		// the
+		// take-off's own level. Every stride the sweep's shape (1 to 3 cells on each
+		// axis,
+		// never 3 on both) and the measured reach of a full apex leave them is one
+		// PARKOUR
+		// point, costed its planar distance at the sprint-jump speed.
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			for (int[] ab : new int[][]{{1, 1}, {2, 1}, {2, 2}, {3, 1}, {3, 2}}) {
+				var landing = new Point(1 + ab[0], 1, 1 + ab[1]);
+				var result = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, pace, DIAGONAL_FROM, landing);
+				var message = "the (" + ab[0] + "," + ab[1] + ") diagonal at " + pace + ": " + points(result) + " "
+						+ List.of(result.moves());
+				assertTrue(result.reached(), "not hopped: " + message);
+				assertEquals(List.of(DIAGONAL_FROM, landing), points(result), "wrong landing: " + message);
+				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+						"wrong moves: " + message);
+				assertEquals(List.of(), gapJumps(result), "a gap jump over a diagonal: " + message);
+				assertEquals(parkourCost(pace, Math.hypot(ab[0], ab[1])), result.cost(), 1e-9,
+						"wrong cost: " + message);
+			}
+		}
+	}
+
+	@Test
+	void aDiagonalBeyondTheParkourReachIsNotHopped() {
+		// The matrix's Diagonal too far row. (3,3) is past the sweep's shape and past a
+		// full apex alike: its box reaches 3.44 cells beyond the take-off, over the
+		// 3.34
+		// ParkourReachIT landed at gap 3 (gap 4 fell). So the void is gone round.
+		var corner = new Point(4, 1, 4);
+		var fastest = search(diagonalGap(3, 3), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, corner);
+		assertFalse(hops(fastest, DIAGONAL_FROM, corner), "a (3,3) diagonal was hopped: " + points(fastest));
+		assertTrue(fastest.reached(), "no way round the (3,3) void: " + points(fastest));
+		// A walking body reaches 1.85 cells past its own box (ParkourReachIT's
+		// gap-1-walk
+		// landed, gap-2-walk fell): the (2,2) corner wants 2.03 and the (3,1) stride
+		// 2.36,
+		// and neither is hopped, both gone round instead.
+		for (int[] ab : new int[][]{{2, 2}, {3, 1}}) {
+			var landing = new Point(1 + ab[0], 1, 1 + ab[1]);
+			var walked = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
+			assertFalse(hops(walked, DIAGONAL_FROM, landing),
+					"a (" + ab[0] + "," + ab[1] + ") diagonal was hopped at WALK: " + points(walked));
+			assertTrue(walked.reached(),
+					"no way round the (" + ab[0] + "," + ab[1] + ") void at WALK: " + points(walked));
+		}
+		// The (2,1) stride, 1.44 cells of box, is inside the walking reach: the same
+		// point
+		// hopped, at one walk unit per block.
+		var landing = new Point(3, 1, 2);
+		var hop = search(diagonalGap(2, 1), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
+		assertEquals(List.of(DIAGONAL_FROM, landing), points(hop), "the short diagonal was not hopped: " + points(hop));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(hop.moves()),
+				"not a parkour stride: " + List.of(hop.moves()));
+		assertEquals(parkourCost(Pace.WALK, Math.hypot(2, 1)), hop.cost(), 1e-9, "the walking stride's cost");
+	}
+
+	@Test
+	void aHeadHitterClearsAGapUnderALowCeiling() {
+		// The matrix's Head-hitter row: a full block 2 above the take-off's feet cell,
+		// over
+		// a flat gap. It leaves the body 0.2 of its 1.8 to pass under (ParkourReachIT's
+		// ceil-2-1 landed, ceil-2-2 fell), and a capped apex flies for 3.34 times
+		// sqrt(0.2 / 1.25) cells: a 1-block gap, a stride of 2 cells, and no wider. The
+		// plain gap jump goes with it, its column no longer open over the body's head.
+		var landing = new Point(0, 1, 4);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(headHitter(1, 2, null), PathRule.ANY, pace, TAKE_OFF, landing);
+			var message = "a 1-block gap under 2 blocks of room at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertTrue(result.reached(), "not hopped: " + message);
+			assertEquals(List.of(TAKE_OFF, landing), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(List.of(), gapJumps(result), "a gap jump under a ceiling: " + message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+		// The same ceiling over a 2-block gap: the stride wants 2.2 cells of reach, the
+		// capped arc carries 1.34, and the 1-wide corridor is cut.
+		var wide = search(headHitter(2, 2, null), PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 5));
+		assertFalse(wide.reached(), "a 2-block gap was hopped under 2 blocks of room: " + points(wide));
+		// A top slab at that level leaves 2.5 of room, an apex of 0.70 and a reach of
+		// 2.50
+		// (ParkourReachIT's ceil-25 rows): the 2-block gap clears on one point again.
+		var ledge = new Point(0, 1, 5);
+		var room = search(headHitter(2, 2, BlockModelTest.TOP_SLAB), PathRule.ANY, Pace.FASTEST, TAKE_OFF, ledge);
+		assertEquals(List.of(TAKE_OFF, ledge), points(room),
+				"the 2-block gap was not hopped under a slab: " + points(room));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(room.moves()),
+				"not a parkour stride: " + List.of(room.moves()));
+		assertEquals(parkourCost(Pace.FASTEST, 3), room.cost(), 1e-9, "the capped stride's cost");
+	}
+
+	@Test
+	void aHeadHitterRisesHalfABlockOntoTheWindowLedge() {
+		// The matrix's Head-hitter rise row, the Secretariat window: a floor half a
+		// block
+		// above the slab the body leaves, within the 0.2 the capped arc leaves to land
+		// on.
+		// The feet never change cell level, the ledge's floor, 2.0, sits exactly at the
+		// take-off floor plus the apex minus the margin, 1.5 + 0.7 - 0.2, and a stride
+		// of
+		// 2 cells is well inside the 2.5 such an apex carries.
+		var from = new Point(0, 2, 1);
+		var landing = new Point(0, 2, 3);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(window(false), PathRule.ANY, pace, from, landing);
+			var message = "the window jump at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not hopped: " + message);
+			assertEquals(List.of(from, landing), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(List.of(), gapJumps(result), "the ledge was reached by a gap jump: " + message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+	}
+
+	@Test
+	void noHeadHitterLandsAboveTheCappedApexsMargin() {
+		// The matrix's Head-hitter too high row: the landing's floor stays 0.2 under
+		// the
+		// apex the ceiling caps it to, the body landing on the way down. The window
+		// ledge
+		// half a block higher, a floor at 2.5 against the limit of 2.0, is above it: no
+		// jump, and the 1-wide corridor leaves no way round.
+		var step = new Point(0, 3, 3);
+		var capped = search(window(true), PathRule.ANY, Pace.FASTEST, new Point(0, 2, 1), step);
+		assertFalse(capped.reached(), "a floor past the capped apex was hopped: " + points(capped));
+		// The very same rise is a jump under open sky: a full apex of 1.25 carries the
+		// body
+		// to 2.55, so it is the ceiling's 0.7 that refuses it.
+		var sky = window(true);
+		sky.set(Cell.OPEN, 0, 4, 1, 0, 4, 2);
+		var risen = search(sky, PathRule.ANY, Pace.FASTEST, new Point(0, 2, 1), step);
+		assertTrue(risen.reached(), "the same rise failed under open sky: " + points(risen));
+		// A corridor's landing a whole level up, over a 1-block gap: the arc reaches
+		// 1.0
+		// above the floor it leaves (0.2 of apex, none to land on), and the block at
+		// 2.0 is
+		// past it; under open sky the same landing is jumped.
+		var up = new Point(0, 2, 4);
+		var low = search(headHitter(1, 2, null).solid(0, 1, 4, 0, 1, 4), PathRule.ANY, Pace.FASTEST, TAKE_OFF, up);
+		assertFalse(low.reached(), "a block up was hopped under 2 blocks of room: " + points(low));
+		assertTrue(search(gapCorridor(1).solid(0, 1, 4, 0, 1, 4), PathRule.ANY, Pace.FASTEST, TAKE_OFF, up).reached(),
+				"the same block up was not jumped under open sky");
+	}
+
+	@Test
+	void theWalkingPaceHopsNoParkourUnderACeiling() {
+		// The matrix's WALK pace row, for both kinds: ParkourReachIT landed no capped
+		// jump
+		// at a walking pace (its ceil-2 and secretariat rows), and the search keeps a
+		// capped
+		// apex a sprinter's. The corridor the sprint paces hop on one point is cut
+		// walking,
+		// while the same gap under open sky keeps its plain gap jump.
+		var landing = new Point(0, 1, 4);
+		var capped = search(headHitter(1, 2, null), PathRule.ANY, Pace.WALK, TAKE_OFF, landing);
+		assertFalse(capped.reached(), "a head-hitter was cleared walking: " + points(capped));
+		assertFalse(hops(capped, TAKE_OFF, landing), "the corridor was flown at WALK: " + points(capped));
+		var open = search(gapCorridor(1), PathRule.ANY, Pace.WALK, TAKE_OFF, landing);
+		assertTrue(open.reached(), "the plain 1-block gap was not jumped walking: " + points(open));
+		assertEquals(List.of(1), gapJumps(open), "the plain gap jump was lost at WALK: " + List.of(open.moves()));
+		assertTrue(parkourJumps(open).isEmpty(), "a parkour stride under open sky at WALK");
+		// A diagonal under the same ceiling: the (1,1) corner, 0.62 of box, is inside
+		// the 1.34 a capped arc carries, so the sprint paces leap it. A walking body
+		// jumps under no ceiling at all: it steps the corner on foot, no PARKOUR move.
+		var near = new Point(2, 1, 2);
+		var ceiling = diagonalGap(1, 1).solid(1, 3, 1, 2, 3, 2);
+		var sprinted = search(ceiling, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, near);
+		assertEquals(List.of(DIAGONAL_FROM, near), points(sprinted),
+				"the (1,1) diagonal was not hopped under 2 blocks of room: " + points(sprinted));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(sprinted.moves()),
+				"not a parkour stride: " + List.of(sprinted.moves()));
+		var walked = search(ceiling, PathRule.ANY, Pace.WALK, DIAGONAL_FROM, near);
+		assertEquals(List.of(), parkourJumps(walked),
+				"a capped diagonal was leapt at WALK: " + List.of(walked.moves()));
+		assertTrue(walked.reached(), "no way round the capped void at WALK: " + points(walked));
+		// And the (2,1) stride, 1.44 cells of box, is past a capped arc for a sprinter
+		// too:
+		// a ceiling shortens a diagonal as much as a straight jump.
+		var far = new Point(3, 1, 2);
+		var tooWide = search(diagonalGap(2, 1).solid(1, 3, 1, 3, 3, 2), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, far);
+		assertFalse(hops(tooWide, DIAGONAL_FROM, far),
+				"a (2,1) diagonal was hopped under 2 blocks of room: " + points(tooWide));
+	}
+
+	@Test
+	void noParkourHopThroughALeafADoorOrAPost() {
+		// The matrix's Through a leaf row, for both kinds: every column the body sweeps
+		// is
+		// asked for, and the arc ends on the first block its box hits. Only a wall on
+		// the
+		// take-off's own row or file is swung past, the neo's pillar: the (2,2)
+		// diagonal's
+		// middle column is on neither, so a leaf across the line, a door or a fence
+		// there
+		// leaves the void to go round.
+		for (var leaf : List.of(BlockModelTest.DOOR_NORTH, BlockModelTest.OPEN_TRAPDOOR_WEST)) {
+			assertNoDiagonalHop(diagonalGap(2, 2).shape(leaf, 2, 1, 2), "a leaf");
+		}
+		var doorway = diagonalGap(2, 2);
+		doorway.door(BlockModelTest.DOOR_EAST, 2, 1, 2);
+		assertNoDiagonalHop(doorway, "a door");
+		assertNoDiagonalHop(diagonalGap(2, 2).post(2, 1, 2, FENCE), "a post");
+		// The same three in a head-hitter's gap column: it is the block in the flight
+		// that
+		// ends it, not the ceiling over it, and the 1-wide corridor leaves nowhere
+		// else.
+		var leaf = headHitter(1, 2, null);
+		leaf.shape(BlockModelTest.DOOR_NORTH, 0, 1, 3);
+		assertCorridorCut(leaf, "a leaf");
+		var barred = headHitter(1, 2, null);
+		barred.door(BlockModelTest.DOOR_EAST, 0, 1, 3);
+		assertCorridorCut(barred, "a door");
+		assertCorridorCut(headHitter(1, 2, null).post(0, 1, 3, FENCE), "a post");
+	}
+
+	@Test
+	void noParkourHopOverAColumnTheRuleForbids() {
+		// The matrix's Rule forbids row, for both kinds: the sweep asks the rule about
+		// every column it flies, at the feet level and the two above it, and about the
+		// landing, and no hop crosses a cell the rule refuses.
+		for (var forbidden : List.of(new Point(1, 1, 2), new Point(2, 1, 1), new Point(2, 1, 3), new Point(2, 2, 2),
+				new Point(2, 3, 2), DIAGONAL_CORNER)) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(diagonalGap(2, 2), rule, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+			assertFalse(hops(result, DIAGONAL_FROM, DIAGONAL_CORNER),
+					"hopped a diagonal over " + forbidden + ", which the rule forbids: " + points(result));
+		}
+		// A head-hitter's gap column at either feet level, and its landing: the
+		// corridor is
+		// cut every time, the rule leaving no other way over.
+		for (var forbidden : List.of(new Point(0, 1, 3), new Point(0, 2, 3), new Point(0, 1, 4))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(headHitter(1, 2, null), rule, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 4));
+			assertFalse(hops(result, TAKE_OFF, new Point(0, 1, 4)),
+					"flew the gap over " + forbidden + ", which the rule forbids: " + points(result));
+			assertFalse(result.reached(),
+					"crossed the corridor over " + forbidden + ", which the rule forbids: " + points(result));
+		}
 	}
 }
