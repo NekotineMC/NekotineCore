@@ -136,54 +136,55 @@ import org.bukkit.inventory.EquipmentSlot;
  * either end's feet block is climbable (a ladder or vine) or scaffolding, or
  * the lower end stands on scaffolding: it is reached when the body's block and
  * level match it, no ground needed. While the body's feet are in a ladder or
- * vine, it holds forward with sprint, jump and sneak released (a held sneak
- * would stop the slide and the climb): toward the first press face of its own
- * block, north, east, south then west, when its point is above it in the same
- * column, on the ground as much as in the air (a column's foot often stands on
- * a floor of its own, and only the press takes the body off it), or toward that
- * point when it is above it in a neighbouring column (the top exit: pressing
- * into its floor block climbs the body until it steps onto it); every key
- * released when its point is a climb point below it in the same column, so the
- * path's own descent slides (a jump through a ladder past a point that is no
- * climb of its own keeps driving, and a descent cannot be driven at all:
- * pressing a climb face is what makes a body rise), and half-way between its
- * face and its point when that point is a climb cell beside it on its own level
- * (the move along the wall: aimed at the point alone the body lets go of the
- * wall, and a vine has no box of its own to hold it, so it sinks out of the
- * column). A body walking up to a column on its own level walks the last step
- * in: sprint and jump released toward a climb point, since a run (or a leap)
- * carries it past a vine, which has no box to stop it. A column the body's feet
- * are not in is entered from the ground, with jump held: toward the press face
- * of the climb cell over its head (the lowest rung of a ladder nailed above the
- * floor), toward the climb cell diagonally beside it on its own level (the foot
- * of a column hung over a shaft, the only cell of it out of reach of a walk),
- * and toward the exit above a column whose top floor stands higher than the
- * climb leaves the body (a slab over a wall's top course: the rungs end below
- * its face, and a held jump is all the rise a body off the ground can ask for).
- * A scaffolding column is climbed with no press: when its cursor is the climb
- * point one level above it in its own column and its feet block is scaffolding,
- * the body holds jump, and when the cursor is the climb point one level below
- * and the block under its feet is, it holds sneak once its box is inside the
- * cell (a scaffold holds a body that does not sneak, and lets a sneaking one
- * sink to the top of the next); releasing the key leaves the body standing
- * where it is. Forward comes with either while the body's box still overlaps a
- * neighbour, aimed at the cell's centre: the scaffold's own cube squeezes a
- * body that entered the cell edge-first back out of the column, and it climbs
- * nothing until it stands inside the block. Going down, that walk is unsneaked:
- * a sneaking body gets no step, so the block it came off catches it at the
- * column's edge and it never sinks. Scaffolding slides nothing: a body in it
- * with no descent to take stands on the block under its feet until it is
- * driven. A {@link HintedPathResult}'s other hints name the same moves the
- * walker infers, so the walker needs none of them; its {@link PathMove#CLIMB}
- * points are what a slide, a traverse along the wall and the three entries
- * above ask for, since a cell a body can stand in is often climbable (a vine
- * hangs in a walkable cell).
+ * vine and its point is no leap out of that column, it holds forward with
+ * sprint, jump and sneak released (a held sneak would stop the slide and the
+ * climb): toward the first press face of its own block, north, east, south then
+ * west, when its point is above it in the same column, on the ground as much as
+ * in the air (a column's foot often stands on a floor of its own, and only the
+ * press takes the body off it), or toward that point when it is above it in a
+ * neighbouring column (the top exit: pressing into its floor block climbs the
+ * body until it steps onto it); every key released when its point is a climb
+ * point below it in the same column, so the path's own descent slides (a jump
+ * through a ladder past a point that is no climb of its own keeps driving, and
+ * a descent cannot be driven at all: pressing a climb face is what makes a body
+ * rise), and half-way between its face and its point when that point is a climb
+ * cell beside it on its own level (the move along the wall: aimed at the point
+ * alone the body lets go of the wall, and a vine has no box of its own to hold
+ * it, so it sinks out of the column). A body walking up to a column on its own
+ * level walks the last step in: sprint and jump released toward a climb point,
+ * since a run (or a leap) carries it past a vine, which has no box to stop it.
+ * A column the body's feet are not in is entered from the ground, with jump
+ * held: toward the press face of the climb cell over its head (the lowest rung
+ * of a ladder nailed above the floor), toward the climb cell diagonally beside
+ * it on its own level (the foot of a column hung over a shaft, the only cell of
+ * it out of reach of a walk), and toward the exit above a column whose top
+ * floor stands higher than the climb leaves the body (a slab over a wall's top
+ * course: the rungs end below its face, and a held jump is all the rise a body
+ * off the ground can ask for). A scaffolding column is climbed with no press:
+ * when its cursor is the climb point one level above it in its own column and
+ * its feet block is scaffolding, the body holds jump, and when the cursor is
+ * the climb point one level below and the block under its feet is, it holds
+ * sneak once its box is inside the cell (a scaffold holds a body that does not
+ * sneak, and lets a sneaking one sink to the top of the next); releasing the
+ * key leaves the body standing where it is. Forward comes with either while the
+ * body's box still overlaps a neighbour, aimed at the cell's centre: the
+ * scaffold's own cube squeezes a body that entered the cell edge-first back out
+ * of the column, and it climbs nothing until it stands inside the block. Going
+ * down, that walk is unsneaked: a sneaking body gets no step, so the block it
+ * came off catches it at the column's edge and it never sinks. Scaffolding
+ * slides nothing: a body in it with no descent to take stands on the block
+ * under its feet until it is driven. A {@link HintedPathResult}'s other hints
+ * name the same moves the walker infers, so the walker needs none of them; its
+ * {@link PathMove#CLIMB} points are what a slide, a traverse along the wall and
+ * the three entries above ask for, since a cell a body can stand in is often
+ * climbable (a vine hangs in a walkable cell).
  *
  * <p>
  * A {@link PathMove#PARKOUR} point is a leap from the point before it (Story
  * 7.16): a landing off both axes over the columns the body sweeps, a straight
- * one whose arc a ceiling caps, or a diagonal one whose line runs into a wall
- * pillar - a neo. It is driven as a gap jump is: the body holds forward (and
+ * one whose arc a ceiling caps, a diagonal one whose line runs into a wall
+ * pillar - a neo - or a leap out of a ladder or vine column, away from the wall
+ * it hangs on. It is driven as a gap jump is: the body holds forward (and
  * sprint, at {@link Pace#SPRINT}, or at {@link Pace#FASTEST} when it can
  * sprint) on the run-up and through the air, presses jump once it stands on the
  * ground at the take-off level at least {@value #GAP_TAKEOFF} block past the
@@ -201,21 +202,32 @@ import org.bukkit.inventory.EquipmentSlot;
  * body's box has cleared the pillar's plane past the wall's inner face, then
  * back along the hop to the landing. A neo is read with the path, like the
  * ceiling, from blocks the walker reads itself; the refusal on the take-off is
- * unchanged. A walking body clears a straight gap of 1 block (Story 7.4) and a
- * hop off both axes whose blocks' centres stand within
- * {@value #PARKOUR_WALK_REACH} block; a longer gap, a longer hop, or an arc a
- * ceiling caps is a sprinting body's leap only. No walking body was measured
- * clearing a capped arc — a block at the level above the head, over the
- * take-off, over any column the hop sweeps, or over the landing, leaves it no
- * room to rise ({@code ParkourReachIT}). The walker reads that ceiling, and the
- * pillar and open column of a neo, once, with the path, and refuses what the
- * body cannot do: standing on the ground with a leap that needs sprint as its
- * current point, at {@link Pace#WALK} or with {@link Body#canSprint()} false,
- * is {@link WalkStatus#STUCK} on the take-off, so it never falls into the
- * columns it would not clear. The hint asks for none of that on its own: a
- * straight gap is still read from the geometry alone, and
- * {@link PathMove#PARKOUR} only says a diagonal stride is a leap, and names the
- * head-hitter it was searched for.
+ * unchanged. A leap out of a column is taken off the rungs, where no ground is
+ * to be had: a body whose feet are in the take-off cell, at its level, off the
+ * ground, with a {@link PathMove#PARKOUR} leap away from that column as its
+ * point, stops pressing the wall it climbed, is aimed at the landing (the
+ * heading that leaves the column is the one away from its face, since no climb
+ * jump runs along the wall), holds forward with sprint as the pace asks, and
+ * presses jump there and then: the press is what takes a body off a rung, and a
+ * seam inside a block that clamps its speed to what the climb allows has
+ * nothing to stand on. Its reach is the one the search measured off a ladder
+ * and offers within {@link #PARKOUR_WALK_REACH} walking, no more, and the
+ * walker asks nothing of it beyond that. A walking body clears a straight gap
+ * of 1 block (Story 7.4) and a hop off both axes whose blocks' centres stand
+ * within {@value #PARKOUR_WALK_REACH} block; a longer gap, a longer hop, or an
+ * arc a ceiling caps is a sprinting body's leap only. No walking body was
+ * measured clearing a capped arc — a block at the level above the head, over
+ * the take-off, over any column the hop sweeps, or over the landing, leaves it
+ * no room to rise ({@code ParkourReachIT}). The walker reads that ceiling, and
+ * the pillar and open column of a neo, once, with the path, and refuses what
+ * the body cannot do: standing on the ground, or hanging in the column a climb
+ * jump leaves, with a leap that needs sprint as its current point, at
+ * {@link Pace#WALK} or with {@link Body#canSprint()} false, is
+ * {@link WalkStatus#STUCK} on the take-off, so it never falls into the columns
+ * it would not clear; a body the rungs hold is left to slide back down the
+ * column it came off. The hint asks for none of that on its own: a straight gap
+ * is still read from the geometry alone, and {@link PathMove#PARKOUR} only says
+ * a diagonal stride is a leap, and names the head-hitter it was searched for.
  *
  * <p>
  * Points are aimed at their block centre, except past a post and onto a leaf:
@@ -290,8 +302,9 @@ import org.bukkit.inventory.EquipmentSlot;
  * the walker reports {@link WalkStatus#STUCK} instead. {@link WalkStatus#STUCK}
  * also when, for the stuck delay, the body reached no new point and got no
  * {@value #PROGRESS_STEP} block closer to the current one; and at once when the
- * body stands on the ground with a gap, or a {@link PathMove#PARKOUR} hop, that
- * needs sprint as its current point, and cannot sprint for it (at
+ * body stands on the ground, or hangs in the climbable column a
+ * {@link PathMove#PARKOUR} leap takes off from, with a gap or a parkour hop
+ * that needs sprint as its current point, and cannot sprint for it (at
  * {@link Pace#WALK}, or {@link Body#canSprint()} false), so it never jumps a
  * gap it cannot clear and stops on the take-off.
  *
@@ -1032,9 +1045,12 @@ public final class PathWalker {
 		if (cursor == last && arrived(location, level, onGround) && !newerGoalPending()) {
 			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
 		}
-		if (onGround && track.gapNeedsSprint(cursor) && !canSprintForGaps()) {
+		if (track.gapNeedsSprint(cursor) && !canSprintForGaps()
+				&& (onGround || climbTakeOff(location, level, onGround))) {
 			// Never jump a gap or a parkour hop the body cannot clear: stop on the
-			// take-off.
+			// take-off. A body hanging in a column is stopped the same way, and the
+			// released keys leave it to slide down the rungs it came off, never to fall
+			// into the columns of a leap it has no pace for.
 			return finish(WalkStatus.STUCK);
 		}
 		followLine(location, level, onGround);
@@ -1111,7 +1127,10 @@ public final class PathWalker {
 	 * is none of that: it holds no body to press and slides none, so a body whose
 	 * cursor is a climb point straight above or below it in its own column, feet in
 	 * a scaffold or standing on one, climbs it on the jump or the sneak key, and
-	 * walks toward the cell's centre while its box still overlaps a neighbour.
+	 * walks toward the cell's centre while its box still overlaps a neighbour. A
+	 * climbable block whose cursor stands further off than the neighbouring cells
+	 * climbs nothing either way: a body in it is leaving it, and the leap away from
+	 * the column is driven as a gap is (Story 7.16's climb jump), press released.
 	 */
 	private Climb climb(Location location, int level, boolean onGround) {
 		var world = track.world();
@@ -1150,6 +1169,8 @@ public final class PathWalker {
 			return faces != 0 ? Climb.PRESS : Climb.NONE;
 		}
 		if (!beside) {
+			// No move along the column: the body is on its way to the point, or leaving
+			// the column for it, and a leap out of a climbable cell drives itself.
 			return Climb.NONE;
 		}
 		if (dy > 1 && faces != 0) {
@@ -2009,13 +2030,20 @@ public final class PathWalker {
 			jump = false;
 		} else if (track.isGap(cursor)) {
 			movement = canSprintForGaps() || pace == Pace.SPRINT ? Movement.SPRINT : Movement.WALK;
-			boolean onTakeOff = onGround && level == track.ys()[cursor - 1];
+			// A leap out of a climbable column is taken off the rungs: the body hangs in
+			// the take-off cell, there is no ground under it and no seam to stand on
+			// inside a block that clamps its speed, so the press of the jump - aimed at
+			// the landing, which is the heading away from the wall - is what leaves it
+			// (Story 7.16's climb jump). The refusal of a leap the pace cannot make asks
+			// the same question, and stops the body on the column instead.
+			boolean fromRungs = climbTakeOff(location, level, onGround);
+			boolean onTakeOff = fromRungs || onGround && level == track.ys()[cursor - 1];
 			boolean hop = track.parkour()[cursor] && track.isDiagonal(cursor);
 			// A hop off both axes leaves from a seam on its own line, not from wherever
 			// the body came to the take-off block: until it stands on that seam it is
 			// aimed at it, and a straight gap, whose line an axis already carries, is
 			// driven as Story 7.4 wrote it.
-			jump = onTakeOff && pastTakeOff(location) >= GAP_TAKEOFF && onHopLine(location, hop);
+			jump = onTakeOff && (fromRungs || pastTakeOff(location) >= GAP_TAKEOFF && onHopLine(location, hop));
 			if (onTakeOff && !jump && hop) {
 				yaw = lineUpYaw(location);
 			} else if (hop && !onTakeOff) {
@@ -2071,6 +2099,30 @@ public final class PathWalker {
 	/** Whether the body may sprint for a gap: a pace above walking, and food. */
 	private boolean canSprintForGaps() {
 		return pace != Pace.WALK && body.canSprint();
+	}
+
+	/**
+	 * Whether the body hangs in the climbable column its current leap takes off
+	 * from: Story 7.16's <em>climb jump</em>. Its feet are in a ladder or a vine,
+	 * in the cell the leap leaves, at that cell's level, off the ground: the rungs
+	 * hold the body up, so the ground a plain take-off stands on is not to be had
+	 * there, and {@link #climb} asks nothing of a point further from the column
+	 * than the next cell. Only a hinted leap leaves a column: a search offers no
+	 * gap jump out of a climbable cell, whose horizontal speed the clamp cuts down,
+	 * and the climb jump it offers instead has a reach of its own, measured off a
+	 * ladder ({@code ParkourReachIT}) - the walker trusts that model, it measures
+	 * nothing.
+	 */
+	private boolean climbTakeOff(Location location, int level, boolean onGround) {
+		if (onGround || cursor == 0 || !track.parkour()[cursor] || !track.isGap(cursor)) {
+			return false;
+		}
+		int x = location.getBlockX();
+		int z = location.getBlockZ();
+		if (x != track.xs()[cursor - 1] || z != track.zs()[cursor - 1] || level != track.ys()[cursor - 1]) {
+			return false;
+		}
+		return clearance.climbable(track.world(), x, level, z);
 	}
 
 	/**
