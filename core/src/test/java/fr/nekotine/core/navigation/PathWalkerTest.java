@@ -318,6 +318,13 @@ class PathWalkerTest {
 	/** Partial floors of the fake world among {@link #solid}, by "x y z". */
 	private final Map<String, Reading> floors = new HashMap<>();
 
+	/**
+	 * Open trapdoor plates of the fake world, by "x y z", with the face their leaf
+	 * stands against ({@link BlockModel#NORTH} and so on), or 0 for a plate as thin
+	 * along one axis as along the other: a full box.
+	 */
+	private final Map<String, Integer> leaves = new HashMap<>();
+
 	/** World reads of the line checks: kind and view reads. */
 	private int lineReads;
 
@@ -369,6 +376,10 @@ class PathWalkerTest {
 			if (posts.containsKey(key)) {
 				return new Reading(Kind.POST, 1, 1, 0);
 			}
+			var leaf = leaves.get(key);
+			if (leaf != null) {
+				return new Reading(Kind.EDGE, 1, 1, leaf);
+			}
 			if (solid.contains(key)) {
 				return floors.getOrDefault(key, Reading.FULL_FLOOR);
 			}
@@ -380,6 +391,10 @@ class PathWalkerTest {
 
 		@Override
 		public BlockModel.Footprint footprint(World w, int x, int y, int z) {
+			var leaf = leaves.get(x + " " + y + " " + z);
+			if (leaf != null) {
+				return plate(leaf);
+			}
 			var post = posts.get(x + " " + y + " " + z);
 			return post == null ? BlockModel.Footprint.FULL : post;
 		}
@@ -3225,5 +3240,218 @@ class PathWalkerTest {
 		body.at(2.5, 2.5, 0.5);
 		assertEquals(WalkStatus.WALKING, walker.tick());
 		assertTrue(movement(body.applied()).contains("sneak true"), "released sneak above its climb point");
+	}
+
+	// Story 7.16 B1: an open trapdoor's leaf edge is a floor. The walker stands on
+	// the plate, walks along and drops off it, aims into its band like a post gap,
+	// jumps a gap onto it, and steps up onto it.
+
+	/** The plate of an open trapdoor leaf against {@code face}, in its block. */
+	private static BlockModel.Footprint plate(int face) {
+		return switch (face) {
+			case BlockModel.NORTH -> new BlockModel.Footprint(0, 1, 0, 3 / 16.0);
+			case BlockModel.SOUTH -> new BlockModel.Footprint(0, 1, 13 / 16.0, 1);
+			case BlockModel.WEST -> new BlockModel.Footprint(0, 3 / 16.0, 0, 1);
+			case BlockModel.EAST -> new BlockModel.Footprint(13 / 16.0, 1, 0, 1);
+			default -> BlockModel.Footprint.FULL;
+		};
+	}
+
+	/** A leaf plate at (x, y, z), its leaf against {@code face}. */
+	private void leaf(int x, int y, int z, int face) {
+		leaves.put(x + " " + y + " " + z, face);
+	}
+
+	/**
+	 * Asserts a walking tick: the heading, forward held, the jump and sprint given.
+	 */
+	private static void assertKeys(double yaw, boolean jump, boolean sprint, List<String> movement) {
+		// A zero x or z offset is written as -180 or 180: the same heading.
+		double heading = Math.abs(yaw) == 180 ? Math.abs(yaw(movement)) : yaw(movement);
+		assertEquals(yaw, heading, 0.01, "heading: " + movement);
+		assertTrue(movement.containsAll(List.of("forward true", "jump " + jump, "sprint " + sprint, "sneak false")),
+				"keys: " + movement);
+	}
+
+	@Test
+	void aLeafEdgeIsStoodOnAndItsBandIsHeld() {
+		solid.add("0 -1 0");
+		leaf(1, -1, 0, BlockModel.NORTH);
+		leaf(2, -1, 0, BlockModel.NORTH);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 1, 0, 0, 2, 0, 0));
+		body.at(0.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		// Aimed at the middle of the plate's band, z 0.09375, not the cell's centre.
+		assertKeys(yawToAim(1.5, 0.09375), false, false, movement(body.applied()));
+		// Off the band: the centre holds nothing, so the cursor stays on the first
+		// point.
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(180, Math.abs(yaw(movement(body.applied()))), 0.01, "reached outside the band");
+		// Inside the band: reached, and the cursor moves to the second leaf point.
+		body.at(1.5, 0, 0.09);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(2.5, 0.09375), yaw(movement(body.applied())), 0.01, "not on to the second point");
+	}
+
+	@Test
+	void aRowOfLeafEdgesIsWalkedPointToPoint() {
+		solid.add("0 -1 0");
+		for (int x = 1; x <= 5; x++) {
+			leaf(x, -1, 0, BlockModel.NORTH);
+		}
+		body.at(1.5, 0, 0.09375);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0, 5, 0, 0));
+		body.at(2.5, 0, 0.09375);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(-90, yaw(movement(body.applied())), 0.01, "not walking +X along the row");
+		// The cursor is on the third point, not past it: the centre of its cell is not
+		// its band, so the heading stays on the band's line.
+		body.at(3.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(180, Math.abs(yaw(movement(body.applied()))), 0.01, "the cursor passed the third point");
+	}
+
+	@Test
+	void aLeafEdgeAcrossAGapIsJumpedAndLandedOnAtWalkingPace() {
+		solid.add("0 -1 0");
+		leaf(2, -1, 0, BlockModel.NORTH);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 2, 0, 0));
+		body.at(0.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertKeys(yawToAim(2.5, 0.09375), false, false, movement(body.applied()));
+		// From the take-off edge, 0.3 past the centre: jumped, and not sprinted at
+		// WALK.
+		body.at(0.6, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped before the take-off edge");
+		body.at(0.85, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertKeys(yawToAim(2.5, 0.09375), true, false, movement(body.applied()));
+		// In the air over the gap, then landed off the band: not reached.
+		body.onGround = false;
+		body.at(1.5, 0.8, 0.5);
+		walker.tick();
+		body.onGround = true;
+		body.at(2.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick(), "reached off the plate's band");
+		// Landed in the band: reached, and the path's last point arrived at.
+		body.at(2.5, 0, 0.09);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+	}
+
+	@Test
+	void aBodyDropsOffALeafEdgeOnceLandedOnTheNextPoint() {
+		leaf(0, -1, 0, BlockModel.NORTH);
+		leaf(1, -1, 0, BlockModel.NORTH);
+		solid.add("1 -3 0");
+		body.at(0.5, 0, 0.09375);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 1, 0, 0, 1, -2, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.5, 0.09375), yaw(movement(body.applied())), 0.01, "not aimed at the leaf");
+		// Inside the band of the first leaf point: the cursor moves to the drop.
+		body.at(1.5, 0, 0.09375);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(0, yaw(movement(body.applied())), 0.01, "not turned toward the drop's centre");
+		// In the air over the drop, level with it: not reached until it lands.
+		body.onGround = false;
+		body.at(1.5, -2, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		// Landed on the drop's floor: reached and arrived at.
+		body.onGround = true;
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+	}
+
+	@Test
+	void aLeafEdgeInAGapOverWaterIsJumpedOntoAtTheCentre() {
+		solid.add("0 -1 3");
+		solid.add("0 -1 1");
+		solid.add("0 -1 0");
+		leaf(0, 0, 1, BlockModel.NORTH);
+		body.at(0.5, 0, 3.5);
+		var walker = walker();
+		walker.follow(path(0, 0, 3, 0, 0, 1, 0, 0, 0));
+		// No aim onto the landing: its floor is a full block, so the centre.
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(180, Math.abs(yaw(movement(body.applied()))), 0.01, "aimed the landing");
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped before the take-off edge");
+		body.at(0.5, 0, 3.1);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertKeys(180, true, false, movement(body.applied()));
+		// Over the water, then landed at the centre of the leaf's cell.
+		body.onGround = false;
+		body.at(0.5, 1, 2.5);
+		walker.tick();
+		body.onGround = true;
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		body.at(0.5, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick());
+	}
+
+	@Test
+	void aBodyStepsUpOntoALeafEdgeAlongItsNormal() {
+		solid.add("0 -1 0");
+		leaf(0, 0, 0, BlockModel.NORTH);
+		body.at(0.5, 0, 0.5);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 0, 1, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertKeys(180, true, false, movement(body.applied()));
+		// Reached in the plate's band, not at the centre of its cell.
+		body.onGround = true;
+		body.at(0.5, 1, 0.09);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "not reached in the band on the ledge");
+		// Off the band, at the cell's centre: not reached.
+		body.at(0.5, 0, 0.5);
+		var centre = walker();
+		centre.follow(path(0, 0, 0, 0, 1, 0));
+		body.at(0.5, 1, 0.5);
+		assertEquals(WalkStatus.WALKING, centre.tick(), "reached at the cell's centre, off the band");
+	}
+
+	@Test
+	void aClimbableEdgeIsNotAimedAtItsPlate() {
+		solid.add("0 -1 0");
+		leaf(1, -1, 0, BlockModel.NORTH);
+		climbable.add("1 -1 0");
+		body.at(0.5, 0, 0.5);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 1, 0, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(-90, yaw(movement(body.applied())), 0.01, "aimed at a climbable edge's plate");
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "not reached at the block centre");
+	}
+
+	@Test
+	void aPlateAsThinAlongOneAxisAsTheOtherIsNotAimed() {
+		solid.add("0 -1 0");
+		leaf(1, -1, 0, 0);
+		body.at(0.5, 0, 0.5);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 1, 0, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(-90, yaw(movement(body.applied())), 0.01, "aimed at a full-box plate");
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "not reached at the block centre");
+	}
+
+	@Test
+	void aPostAimsALeafPointAcrossTheOtherAxisAndReplacesItsBand() {
+		// A run along +X: the leaf's plate is against WEST, so its band runs along X,
+		// and the post at point 2 aims point 1 across Z. One band per point: the post's
+		// replaces the leaf's.
+		body.at(0.5, 0, 0.5);
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(postRun(2));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.5, FENCE_GAP), yaw(movement(body.applied())), 0.01,
+				"the leaf's band was kept over the post's");
 	}
 }
