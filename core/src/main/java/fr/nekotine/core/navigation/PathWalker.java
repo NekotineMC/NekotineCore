@@ -181,27 +181,35 @@ import org.bukkit.inventory.EquipmentSlot;
  *
  * <p>
  * A {@link PathMove#PARKOUR} point is a leap from the point before it (Story
- * 7.16): a landing off both axes over the columns the body sweeps, or a
- * straight one whose arc a ceiling caps. It is driven as a gap jump is: the
- * body holds forward (and sprint, at {@link Pace#SPRINT}, or at
- * {@link Pace#FASTEST} when it can sprint) on the run-up and through the air,
- * presses jump once it stands on the ground at the take-off level at least
- * {@value #GAP_TAKEOFF} block past the take-off block's centre <em>along the
- * hop's own direction</em>, and reaches the landing only once landed in its
- * block. Off both axes, the body is lined up first: while it still stands on
- * the take-off block short of that point, or off the hop's line by more than
- * {@link #HOP_ALIGNMENT} block, it is aimed at the point rather than at the
- * landing, which brings it onto the line without leaving the floor under it;
- * once it stands on the seam, its heading is the one the landing is aimed
- * along, so it turns as the body travels and no other key changes in the air. A
- * walking body clears a straight gap of 1 block (Story 7.4) and a hop off both
- * axes whose blocks' centres stand within {@value #PARKOUR_WALK_REACH} block; a
- * longer gap, a longer hop, or an arc a ceiling caps is a sprinting body's leap
- * only. No walking body was measured clearing a capped arc — a block at the
- * level above the head, over the take-off, over any column the hop sweeps, or
- * over the landing, leaves it no room to rise ({@code ParkourReachIT}). The
- * walker reads that ceiling once, with the path, and refuses what the body
- * cannot do: standing on the ground with a leap that needs sprint as its
+ * 7.16): a landing off both axes over the columns the body sweeps, a straight
+ * one whose arc a ceiling caps, or a diagonal one whose line runs into a wall
+ * pillar - a neo. It is driven as a gap jump is: the body holds forward (and
+ * sprint, at {@link Pace#SPRINT}, or at {@link Pace#FASTEST} when it can
+ * sprint) on the run-up and through the air, presses jump once it stands on the
+ * ground at the take-off level at least {@value #GAP_TAKEOFF} block past the
+ * take-off block's centre <em>along the hop's own direction</em>, and reaches
+ * the landing only once landed in its block. Off both axes, the body is lined
+ * up first: while it still stands on the take-off block short of that point, or
+ * off the hop's line by more than {@link #HOP_ALIGNMENT} block, it is aimed at
+ * the point rather than at the landing, which brings it onto the line without
+ * leaving the floor under it; once it stands on the seam, its heading is the
+ * one the landing is aimed along, so it turns as the body travels and no other
+ * key changes in the air - except on a <em>neo</em>: a hop off both axes whose
+ * body's swept line runs through a wall pillar standing in the take-off's row
+ * or file, with the column beside it on the landing's side open. The keys are
+ * held the same; only the heading swings - at the open side column until the
+ * body's box has cleared the pillar's plane past the wall's inner face, then
+ * back along the hop to the landing. A neo is read with the path, like the
+ * ceiling, from blocks the walker reads itself; the refusal on the take-off is
+ * unchanged. A walking body clears a straight gap of 1 block (Story 7.4) and a
+ * hop off both axes whose blocks' centres stand within
+ * {@value #PARKOUR_WALK_REACH} block; a longer gap, a longer hop, or an arc a
+ * ceiling caps is a sprinting body's leap only. No walking body was measured
+ * clearing a capped arc — a block at the level above the head, over the
+ * take-off, over any column the hop sweeps, or over the landing, leaves it no
+ * room to rise ({@code ParkourReachIT}). The walker reads that ceiling, and the
+ * pillar and open column of a neo, once, with the path, and refuses what the
+ * body cannot do: standing on the ground with a leap that needs sprint as its
  * current point, at {@link Pace#WALK} or with {@link Body#canSprint()} false,
  * is {@link WalkStatus#STUCK} on the take-off, so it never falls into the
  * columns it would not clear. The hint asks for none of that on its own: a
@@ -419,6 +427,9 @@ public final class PathWalker {
 	 * cell: any farther and it overlaps the neighbour's block.
 	 */
 	private static final double CELL_CENTRE_EDGE = 0.5 - BODY_HALF_WIDTH;
+
+	/** How high a floor must stand for its block to be a wall's full cube. */
+	private static final double FULL_TOP = 1.0 - 1e-6;
 
 	/** Reads closed wooden doors in the world; a seam for tests. */
 	@FunctionalInterface
@@ -640,14 +651,15 @@ public final class PathWalker {
 
 	/**
 	 * A copied path: feet block positions, read-only, which points are sneak
-	 * points, which are climb points, which are parkour hops and which of those a
-	 * ceiling caps, and which are aimed off their block centre because they pass a
-	 * post or stand on a leaf (their aim, the axis the band runs across, and the
-	 * band they must stay in).
+	 * points, which are climb points, which are parkour hops, which of those a
+	 * ceiling caps and which of those a wall pillar stands in the way of (the neo
+	 * to swing round it), and which are aimed off their block centre because they
+	 * pass a post or stand on a leaf (their aim, the axis the band runs across, and
+	 * the band they must stay in).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
-			boolean[] climbs, boolean[] parkour, boolean[] capped, double[] ax, double[] az, boolean[] aimed,
-			boolean[] alongX, double[] gapLo, double[] gapHi, boolean reaches) {
+			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
+			boolean[] aimed, boolean[] alongX, double[] gapLo, double[] gapHi, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -723,6 +735,35 @@ public final class PathWalker {
 		int dx = Math.abs(xs[i] - xs[i - 1]);
 		int dz = Math.abs(zs[i] - zs[i - 1]);
 		return (dx == 0) != (dz == 0) && Math.max(dx, dz) > 1 || parkour[i] && dx != 0 && dz != 0;
+	}
+
+	/**
+	 * The hop that swings: a parkour hop off both axes whose line from the
+	 * take-off's centre to the landing's crosses exactly one full-block wall pillar
+	 * standing in the take-off's own row or file, the column beside that pillar on
+	 * the landing's side open at the body's level and above it: the hole the body
+	 * swings through. What to aim at in the air until the body's box has passed the
+	 * pillar's plane: the side column's centre (its cell, and the face of the
+	 * pillar that opens onto it, with the sign that leaves the pillar for it).
+	 */
+	private record Neo(int sideX, int sideZ, boolean acrossZ, double plane, int sign) {
+
+		/**
+		 * Whether the body's box has cleared the pillar's plane: far enough into the
+		 * side column that the landing can be aimed at again without the box catching
+		 * the pillar on its way.
+		 */
+		boolean swung(Location location) {
+			double c = acrossZ ? location.getZ() : location.getX();
+			return sign * (c - plane) > BODY_HALF_WIDTH;
+		}
+
+		/** @return the heading that aims the body at the side column's centre */
+		float yaw(Location location) {
+			double dx = sideX + 0.5 - location.getX();
+			double dz = sideZ + 0.5 - location.getZ();
+			return (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f;
+		}
 	}
 
 	private final Body body;
@@ -1300,11 +1341,12 @@ public final class PathWalker {
 		}
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour);
+		var neos = neoHops(blocks, xs, ys, zs, parkour);
 		aimLeaves(blocks, world, xs, ys, zs, aimed, alongX, gapLo, gapHi);
 		aimPosts(blocks, xs, ys, zs, aimed, alongX, gapLo, gapHi);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
-		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, ax, az, aimed, alongX, gapLo, gapHi,
-				path.canReachFinalPoint());
+		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, alongX, gapLo,
+				gapHi, path.canReachFinalPoint());
 	}
 
 	/**
@@ -1371,6 +1413,122 @@ public final class PathWalker {
 			return false;
 		}
 		return !(kind == Kind.EDGE && clearance.climbable(world, x, y, z));
+	}
+
+	/**
+	 * Names the hops that swing: the {@link Neo} of every {@link PathMove#PARKOUR}
+	 * leap off both axes on one level whose line runs into a wall pillar, {@code
+	 * null} for the rest. The hint names no neo - {@code AStarSearch} describes the
+	 * one it found only as a {@link PathMove#PARKOUR} point - so the walker reads
+	 * the wall from the same blocks it reads the ceiling from, and flies only what
+	 * it sees.
+	 */
+	private Neo[] neoHops(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour) {
+		var neos = new Neo[xs.length];
+		for (int i = 1; i < xs.length; i++) {
+			if (parkour[i] && ys[i] == ys[i - 1] && xs[i] != xs[i - 1] && zs[i] != zs[i - 1]) {
+				neos[i] = swingRound(blocks, xs, ys, zs, i);
+			}
+		}
+		return neos;
+	}
+
+	/**
+	 * @return the neo the leap to point {@code i} swings: the crossed cell of the
+	 *         rectangle between the two blocks that stands in the take-off's own
+	 *         row or file, of which there must be exactly one and it must be a full
+	 *         wall, with the column beside it on the landing's side open.
+	 *         {@code null} when the hop has no such pillar, or two, or its wall has
+	 *         no hole beside it: a wall thicker than one block, or a corner no
+	 *         swing fits, is a body's collision, not a neo, and is driven plain.
+	 */
+	private Neo swingRound(LineBlocks blocks, int[] xs, int[] ys, int[] zs, int i) {
+		int xt = xs[i - 1];
+		int zt = zs[i - 1];
+		int xl = xs[i];
+		int zl = zs[i];
+		int sx = Integer.signum(xl - xt);
+		int sz = Integer.signum(zl - zt);
+		Neo found = null;
+		for (int x = Math.min(xt, xl); x <= Math.max(xt, xl); x++) {
+			for (int z = Math.min(zt, zl); z <= Math.max(zt, zl); z++) {
+				boolean onRow = z == zt && x != xt;
+				boolean onFile = x == xt && z != zt;
+				if ((!onRow && !onFile) || !crossesLine(xt, zt, xl, zl, x, z) || !fullWall(blocks, x, ys[i - 1], z)) {
+					continue;
+				}
+				if (found != null) {
+					return null;
+				}
+				int sideX = onRow ? x : x + sx;
+				int sideZ = onRow ? z + sz : z;
+				if (!openColumn(blocks, sideX, ys[i - 1], sideZ)) {
+					return null;
+				}
+				found = onRow
+						? new Neo(sideX, sideZ, true, sz > 0 ? z + 1.0 : z, sz)
+						: new Neo(sideX, sideZ, false, sx > 0 ? x + 1.0 : x, sx);
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * Whether the body's line from the take-off's centre to the landing's, widened
+	 * by half its width, runs through the cell: the same box-swept-along-a-segment
+	 * test {@link PathLine} crosses columns with, at the body's own half-width and
+	 * clipped to the segment. The line of a diagonal hop runs off both axes, so it
+	 * meets each axis's band within the segment or not at all.
+	 */
+	private boolean crossesLine(int xt, int zt, int xl, int zl, int x, int z) {
+		double cx = xt + 0.5;
+		double cz = zt + 0.5;
+		double length = Math.hypot(xl - xt, zl - zt);
+		double ux = (xl + 0.5 - cx) / length;
+		double uz = (zl + 0.5 - cz) / length;
+		double reach = 0.5 + BODY_HALF_WIDTH;
+		double enter = 0;
+		double exit = length;
+		double tx1 = (x + 0.5 - reach - cx) / ux;
+		double tx2 = (x + 0.5 + reach - cx) / ux;
+		enter = Math.max(enter, Math.min(tx1, tx2));
+		exit = Math.min(exit, Math.max(tx1, tx2));
+		double tz1 = (z + 0.5 - reach - cz) / uz;
+		double tz2 = (z + 0.5 + reach - cz) / uz;
+		enter = Math.max(enter, Math.min(tz1, tz2));
+		exit = Math.min(exit, Math.max(tz1, tz2));
+		return exit > enter;
+	}
+
+	/**
+	 * @return whether the block at that position is a wall the body hits: a full
+	 *         cube, which {@link Kind#BLOCKED} is and which a {@link Kind#FLOOR}
+	 *         standing flush with the cell's top reads as. A leaf, a door, a post
+	 *         or a half block holds no wall to swing round: the body walks through,
+	 *         opens, squeezes past or steps onto it, and its leap is the plain one
+	 *         those columns ask for.
+	 */
+	private boolean fullWall(LineBlocks blocks, int x, int y, int z) {
+		var reading = blocks.shape(x, y, z).reading();
+		return switch (reading.kind()) {
+			case BLOCKED -> true;
+			case FLOOR -> reading.low() >= FULL_TOP;
+			default -> false;
+		};
+	}
+
+	/**
+	 * @return whether the body's swing fits through the column: no box in the cell
+	 *         at the leap's level or at the head's level above it. Air and water
+	 *         leave the swing its room, as through the air a straight gap is taken.
+	 */
+	private boolean openColumn(LineBlocks blocks, int x, int y, int z) {
+		return openCell(blocks, x, y, z) && openCell(blocks, x, y + 1, z);
+	}
+
+	private boolean openCell(LineBlocks blocks, int x, int y, int z) {
+		var kind = blocks.shape(x, y, z).reading().kind();
+		return kind == Kind.OPEN || kind == Kind.LIQUID;
 	}
 
 	/**
@@ -1860,6 +2018,15 @@ public final class PathWalker {
 			jump = onTakeOff && pastTakeOff(location) >= GAP_TAKEOFF && onHopLine(location, hop);
 			if (onTakeOff && !jump && hop) {
 				yaw = lineUpYaw(location);
+			} else if (hop && !onTakeOff) {
+				// In the air only the heading moves. On a neo, it swings: the body is
+				// aimed at the open side of the pillar it must pass, past the wall's
+				// inner face, until its box has cleared the pillar's plane - and the
+				// landing is aimed at again from there, the hop taken as it was lined up.
+				Neo neo = track.neos()[cursor];
+				if (neo != null && !neo.swung(location)) {
+					yaw = neo.yaw(location);
+				}
 			}
 		} else if (line != null) {
 			movement = movement(location, level, onGround);
