@@ -202,26 +202,31 @@ import org.bukkit.inventory.EquipmentSlot;
  * body's box has cleared the pillar's plane past the wall's inner face, then
  * back along the hop to the landing. A neo is read with the path, like the
  * ceiling, from blocks the walker reads itself; the refusal on the take-off is
- * unchanged. A leap out of a column is taken off the rungs, where no ground is
- * to be had: a body whose feet are in the take-off cell, at its level, off the
- * ground, with a {@link PathMove#PARKOUR} leap away from that column as its
- * point, stops pressing the wall it climbed, is aimed at the landing (the
- * heading that leaves the column is the one away from its face, since no climb
- * jump runs along the wall), holds forward with sprint as the pace asks, and
- * presses jump there and then: the press is what takes a body off a rung, and a
- * seam inside a block that clamps its speed to what the climb allows has
- * nothing to stand on. Its reach is the one the search measured off a ladder
- * and offers within {@link #PARKOUR_WALK_REACH} walking, no more, and the
- * walker asks nothing of it beyond that. A walking body clears a straight gap
- * of 1 block (Story 7.4) and a hop off both axes whose blocks' centres stand
- * within {@value #PARKOUR_WALK_REACH} block; a longer gap, a longer hop, or an
- * arc a ceiling caps is a sprinting body's leap only. No walking body was
- * measured clearing a capped arc — a block at the level above the head, over
- * the take-off, over any column the hop sweeps, or over the landing, leaves it
- * no room to rise ({@code ParkourReachIT}). The walker reads that ceiling, and
- * the pillar and open column of a neo, once, with the path, and refuses what
- * the body cannot do: standing on the ground, or hanging in the column a climb
- * jump leaves, with a leap that needs sprint as its current point, at
+ * unchanged. Its hop runs along its own line into the pillar it swings round,
+ * so the seam a diagonal gap is leapt from is a point the body can never stand
+ * on: the run-up stops against the wall short of it, and the neo is jumped from
+ * there once the body reaches the pillar, from a take-off point it can actually
+ * reach, the swing in the air carrying it round. A leap out of a column is
+ * taken off the rungs, where no ground is to be had: a body whose feet are in
+ * the take-off cell, at its level, off the ground, with a
+ * {@link PathMove#PARKOUR} leap away from that column as its point, stops
+ * pressing the wall it climbed, is aimed at the landing (the heading that
+ * leaves the column is the one away from its face, since no climb jump runs
+ * along the wall), holds forward with sprint as the pace asks, and presses jump
+ * there and then: the press is what takes a body off a rung, and a seam inside
+ * a block that clamps its speed to what the climb allows has nothing to stand
+ * on. Its reach is the one the search measured off a ladder and offers within
+ * {@link #PARKOUR_WALK_REACH} walking, no more, and the walker asks nothing of
+ * it beyond that. A walking body clears a straight gap of 1 block (Story 7.4)
+ * and a hop off both axes whose blocks' centres stand within
+ * {@value #PARKOUR_WALK_REACH} block; a longer gap, a longer hop, or an arc a
+ * ceiling caps is a sprinting body's leap only. No walking body was measured
+ * clearing a capped arc — a block at the level above the head, over the
+ * take-off, over any column the hop sweeps, or over the landing, leaves it no
+ * room to rise ({@code ParkourReachIT}). The walker reads that ceiling, and the
+ * pillar and open column of a neo, once, with the path, and refuses what the
+ * body cannot do: standing on the ground, or hanging in the column a climb jump
+ * leaves, with a leap that needs sprint as its current point, at
  * {@link Pace#WALK} or with {@link Body#canSprint()} false, is
  * {@link WalkStatus#STUCK} on the take-off, so it never falls into the columns
  * it would not clear; a body the rungs hold is left to slide back down the
@@ -388,6 +393,16 @@ public final class PathWalker {
 	 * only lets a drifted body back onto the line.
 	 */
 	public static final double HOP_ALIGNMENT = 0.2;
+
+	/**
+	 * How far inside the face of a neo's pillar the body's box may be, or fall
+	 * short of it, and still count as having run up against the wall it swings
+	 * round, in blocks. A sprint run-up settles against a face with a sub-block of
+	 * give, and the walker reads the box a hair narrower than it is (see
+	 * {@link #BODY_HALF_WIDTH}), so a body stopped at the pillar is judged to have
+	 * reached it within this much.
+	 */
+	private static final double NEO_CONTACT = 0.05;
 
 	/** Ticks between two right-clicks on the same closed door. */
 	public static final int DOOR_RETRY_TICKS = 10;
@@ -759,7 +774,7 @@ public final class PathWalker {
 	 * pillar's plane: the side column's centre (its cell, and the face of the
 	 * pillar that opens onto it, with the sign that leaves the pillar for it).
 	 */
-	private record Neo(int sideX, int sideZ, boolean acrossZ, double plane, int sign) {
+	private record Neo(int sideX, int sideZ, boolean acrossZ, double plane, int sign, int pillarX, int pillarZ) {
 
 		/**
 		 * Whether the body's box has cleared the pillar's plane: far enough into the
@@ -1487,8 +1502,8 @@ public final class PathWalker {
 					return null;
 				}
 				found = onRow
-						? new Neo(sideX, sideZ, true, sz > 0 ? z + 1.0 : z, sz)
-						: new Neo(sideX, sideZ, false, sx > 0 ? x + 1.0 : x, sx);
+						? new Neo(sideX, sideZ, true, sz > 0 ? z + 1.0 : z, sz, x, z)
+						: new Neo(sideX, sideZ, false, sx > 0 ? x + 1.0 : x, sx, x, z);
 			}
 		}
 		return found;
@@ -2037,21 +2052,43 @@ public final class PathWalker {
 			// (Story 7.16's climb jump). The refusal of a leap the pace cannot make asks
 			// the same question, and stops the body on the column instead.
 			boolean fromRungs = climbTakeOff(location, level, onGround);
+			// On the take-off: on the ground at the level the leap leaves, or hanging in
+			// the climbable column a climb jump leaves. A sprint run-up can carry the
+			// body's centre over the block's far edge on the very tick it leaps, so this
+			// reads where the feet stand, not which cell the centre falls in.
 			boolean onTakeOff = fromRungs || onGround && level == track.ys()[cursor - 1];
 			boolean hop = track.parkour()[cursor] && track.isDiagonal(cursor);
+			Neo neo = track.neos()[cursor];
+			// A hop whose feet are on the ground in a cell past the take-off block has
+			// already been taken: the body swung round the pillar and came down on the
+			// open side column, level with the take-off. There is no more seam to line up
+			// on - it is aimed at the landing and walks the rest (B3b). A straight gap
+			// never reaches this: the cell past its take-off is the void it leaps.
+			boolean committed = hop && onTakeOff && (location.getBlockX() != track.xs()[cursor - 1]
+					|| location.getBlockZ() != track.zs()[cursor - 1]);
+			boolean aligned = onHopLine(location, hop);
 			// A hop off both axes leaves from a seam on its own line, not from wherever
 			// the body came to the take-off block: until it stands on that seam it is
 			// aimed at it, and a straight gap, whose line an axis already carries, is
 			// driven as Story 7.4 wrote it.
-			jump = onTakeOff && (fromRungs || pastTakeOff(location) >= GAP_TAKEOFF && onHopLine(location, hop));
-			if (onTakeOff && !jump && hop) {
+			boolean seam = pastTakeOff(location) >= GAP_TAKEOFF && aligned;
+			// A neo's seam runs straight into the pillar the hop swings round - that is
+			// what makes it a neo - so the point a diagonal gap would leap from is one a
+			// body can never stand on: its box meets the wall short of the seam. The run-
+			// up is bounded by that wall; once the body reaches it, with the whole of the
+			// reachable line-up behind it, the neo is jumped from there and the in-air
+			// swing (below) carries it round the pillar (Story 7.16 B3b). A walking pace
+			// cannot make the swing, so it keeps stopping on the take-off as before.
+			boolean neoRun = hop && !fromRungs && !committed && onTakeOff && neo != null && aligned && !seam
+					&& canSprintForGaps() && pastTakeOff(location) > 0 && againstNeoPillar(neo, location);
+			jump = onTakeOff && !committed && (fromRungs || seam || neoRun);
+			if (onTakeOff && !jump && hop && !committed) {
 				yaw = lineUpYaw(location);
 			} else if (hop && !onTakeOff) {
 				// In the air only the heading moves. On a neo, it swings: the body is
 				// aimed at the open side of the pillar it must pass, past the wall's
 				// inner face, until its box has cleared the pillar's plane - and the
 				// landing is aimed at again from there, the hop taken as it was lined up.
-				Neo neo = track.neos()[cursor];
 				if (neo != null && !neo.swung(location)) {
 					yaw = neo.yaw(location);
 				}
@@ -2184,6 +2221,38 @@ public final class PathWalker {
 		double ox = location.getX() - (track.xs()[from] + 0.5);
 		double oz = location.getZ() - (track.zs()[from] + 0.5);
 		return Math.abs(ox * dz - oz * dx) / length <= HOP_ALIGNMENT;
+	}
+
+	/**
+	 * Whether a body running up a neo has met the pillar it swings round. A neo's
+	 * hop runs along its own line into that pillar, so the seam a diagonal gap
+	 * leaps from ({@link #GAP_TAKEOFF} past the take-off centre on that line) sits
+	 * inside the wall: the body's box stops against its near face short of the
+	 * seam. This is that stop: the body is within {@link #NEO_CONTACT} of the
+	 * pillar's face it runs into - the face turned back toward the take-off on the
+	 * axis the pillar is offset along - while still lying in the pillar's band on
+	 * the other axis, the axis the swing crosses.
+	 *
+	 * @param neo
+	 *            the hop's pillar
+	 * @param location
+	 *            where the body stands
+	 */
+	private boolean againstNeoPillar(Neo neo, Location location) {
+		double half = BODY_HALF_WIDTH + NEO_CONTACT;
+		double x = location.getX();
+		double z = location.getZ();
+		if (neo.acrossZ()) {
+			// The pillar is offset from the take-off along x; the body meets its face
+			// turned back along x, while in its row along z.
+			boolean inRow = z + half >= neo.pillarZ() && z - half <= neo.pillarZ() + 1;
+			boolean met = x + half >= neo.pillarX() && x - half <= neo.pillarX() + 1;
+			return inRow && met;
+		}
+		// The pillar is offset along z: the face turned back along z, in its file on x.
+		boolean inFile = x + half >= neo.pillarX() && x - half <= neo.pillarX() + 1;
+		boolean met = z + half >= neo.pillarZ() && z - half <= neo.pillarZ() + 1;
+		return inFile && met;
 	}
 
 	/** The movement for this tick, from the pace and where the body is. */
