@@ -45,6 +45,7 @@ import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Ladder;
+import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
 import org.junit.jupiter.api.Test;
@@ -62,18 +63,22 @@ import org.junit.jupiter.api.Test;
  * sneak-height gaps under top slabs and over bottom slabs, hinted
  * {@link PathMove#SNEAK}, and none under full blocks. Story 7.10: a start or a
  * goal on a ladder settles to the ladder's foot. Story 7.14: a ladder or vine
- * column against a wall is climbed up and slid down, every column point hinted
- * {@link PathMove#CLIMB} and no drop taken; a ladder at the end of a 1-wide
- * corridor is reached; a column approached across its leaf is not entered;
+ * column against a wall is climbed up, every column point above its floored
+ * foot hinted {@link PathMove#CLIMB}, and comes down the rungs until the fall
+ * beats them (Story 7.15's decision); a ladder at the end of a 1-wide corridor
+ * is reached; a column approached across its leaf is not entered;
  * {@link BlockModel#climbFaces} reads the press faces off the real blocks. The
  * Package D moves are taken on the real blocks too: a ladder hung a block over
- * the floor is entered by a jump from below and left the same way down, its
- * last rung slid off onto the floor under it, a column whose foot hangs over an
- * open trapdoor on a shaft by a leap across the corner (the shaft never a
- * landing), and a wall laid with bottom slabs is left from the rungs onto the
- * slab, a climb exit. Story 7.18: fences and walls are thin posts, passed
- * beside on the open side, and still block where there is no room to pass; on
- * an open ledge a fence gate, open or shut, and a waterlogged post still block.
+ * the floor is entered by a jump from below and left by a drop off its rungs, a
+ * column whose foot hangs over an open trapdoor on a shaft by a leap across the
+ * corner (the shaft never a landing), and a wall laid with bottom slabs is left
+ * from the rungs onto the slab, a climb exit. Story 7.18: fences and walls are
+ * thin posts, passed beside on the open side, and still block where there is no
+ * room to pass; on an open ledge a fence gate, open or shut, and a waterlogged
+ * post still block. Story 7.15: a hanging scaffolding column is climbed up one
+ * level at a time on the real blocks, entered and left like a floor, and
+ * dropped off: a body standing inside one steps off its side, and a body
+ * dropped beside one lands on its top, never inside it.
  */
 class PathFinderIT {
 
@@ -470,7 +475,7 @@ class PathFinderIT {
 		assertFalse(crossesGap(Material.BAMBOO::createBlockData), "bamboo is passable");
 		assertFalse(crossesGap(Material.MOVING_PISTON::createBlockData), "a moving piston is passable");
 		assertTrue(crossesGap(Material.AIR::createBlockData, Material.AIR::createBlockData,
-				Material.SCAFFOLDING::createBlockData), "scaffolding is not a floor");
+				Material.SCAFFOLDING::createBlockData), "a scaffolding floor is not a floor");
 		// As floors: stone carries the body, magma does not.
 		assertTrue(crossesGap(Material.AIR::createBlockData, Material.AIR::createBlockData,
 				Material.STONE::createBlockData), "a stone floor is not a floor");
@@ -1100,8 +1105,9 @@ class PathFinderIT {
 	/**
 	 * A 4-high stone wall along dz 0 with a 4-cell column of {@code data} against
 	 * it at (0, FEET_Y..+3, -1): the block behind the column is its wall, so a
-	 * ladder faces north and a vine grows south. Four is one above the search's
-	 * drop, so the wall top comes down only the way it came up: the column.
+	 * ladder faces north and a vine grows south. The platform lies 4 below the
+	 * column's top, one past the search's highest drop, so a body comes down the
+	 * last blocks of the way on foot.
 	 */
 	private static Consumer<Structure> wallColumn(BlockData data) {
 		return structure -> {
@@ -1115,7 +1121,9 @@ class PathFinderIT {
 	/**
 	 * Up and down that column: walked to the floored foot, CLIMB on every column
 	 * point above it and on the exit onto the wall top, entered from the top on the
-	 * way down, no drop anywhere, both routes on exact points and moves.
+	 * way down, both routes on exact points and moves. The way down leaves the
+	 * column as soon as the fall beats the rungs (Story 7.15's decision), three
+	 * blocks to the platform and the rest on foot.
 	 */
 	private static void assertClimbedColumn(Consumer<Structure> build, String where) throws Exception {
 		var structure = structure();
@@ -1135,15 +1143,22 @@ class PathFinderIT {
 			}).result();
 			var downs = moves(down);
 			assertTrue(down.canReachFinalPoint(), where + " down: not reached: " + points(down));
-			assertEquals(List.of(point(structure, 0, FEET_Y + 4, 0), point(structure, 0, FEET_Y + 3, -1),
-					point(structure, 0, FEET_Y + 2, -1), point(structure, 0, FEET_Y + 1, -1),
-					point(structure, 0, FEET_Y, -1), point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -3),
-					point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)), points(down),
-					where + " down: path");
-			assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB,
-					PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK), downs, where + " down: moves");
+			assertEquals(
+					List.of(point(structure, 0, FEET_Y + 4, 0), point(structure, 0, FEET_Y + 3, -1),
+							point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -3),
+							point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)),
+					points(down), where + " down: path");
+			assertEquals(
+					List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+					downs, where + " down: moves");
 			assertFalse(ups.contains(PathMove.DROP), where + " up: a drop off the column: " + ups);
-			assertFalse(downs.contains(PathMove.DROP), where + " down: a drop off the column: " + downs);
+			assertFalse(downs.contains(PathMove.STEP_UP), where + " down: a rise was stepped: " + downs);
+			// The fall leaves the column and never takes it down: the only point of it
+			// below the rung the body stepped into is off the column, on the platform.
+			for (var point : points(down)) {
+				assertTrue(point.x() != structure.cx || point.z() != structure.cz - 1 || point.y() >= FEET_Y + 3,
+						where + " down: the column was fallen down: " + points(down));
+			}
 		} finally {
 			clear(structure);
 		}
@@ -1257,23 +1272,25 @@ class PathFinderIT {
 					moves(up), "the entry from below is not a climb: " + moves(up));
 			assertFalse(moves(up).contains(PathMove.STEP_UP), "the column was stepped into: " + moves(up));
 			assertFalse(moves(up).contains(PathMove.DROP), "a drop took the column: " + moves(up));
-			// Back down: no cell of the column is left to walk out of at the bottom, so
-			// the last rung is slid off onto the floor under it, and that is a climb too.
+			// Back down: the platform lies 4 below the column's top, past the search's
+			// highest drop, so the body slides two rungs and takes the fall that beats the
+			// rest of them (Story 7.15's decision). Sliding off the last rung onto the
+			// floor
+			// under it is still the column's end when no fall is open, as the unit suite
+			// pins; here the rungs are never fallen down.
 			var down = find(structure, column, 0, FEET_Y + 5, 0, 0, FEET_Y, -5, PathRule.ANY, s -> {
 			}).result();
 			assertTrue(down.canReachFinalPoint(), "the floor under a hung ladder was not reached: " + points(down));
-			assertEquals(
-					List.of(point(structure, 0, FEET_Y + 5, 0), point(structure, 0, FEET_Y + 4, -1),
-							point(structure, 0, FEET_Y + 3, -1), point(structure, 0, FEET_Y + 2, -1),
-							point(structure, 0, FEET_Y + 1, -1), point(structure, 0, FEET_Y, -1),
-							point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -3),
-							point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)),
-					points(down), "slide-off path");
-			assertEquals(
-					List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB,
-							PathMove.CLIMB, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK),
-					moves(down), "the bottom rung was not slid off by a climb: " + moves(down));
-			assertFalse(moves(down).contains(PathMove.DROP), "the column was fallen off: " + moves(down));
+			assertEquals(List.of(point(structure, 0, FEET_Y + 5, 0), point(structure, 0, FEET_Y + 4, -1),
+					point(structure, 0, FEET_Y + 3, -1), point(structure, 0, FEET_Y, -2),
+					point(structure, 0, FEET_Y, -3), point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)),
+					points(down), "drop-off path");
+			assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.DROP, PathMove.WALK,
+					PathMove.WALK, PathMove.WALK), moves(down), "the column was not left by a drop: " + moves(down));
+			for (var point : points(down)) {
+				assertTrue(point.x() != structure.cx || point.z() != structure.cz - 1 || point.y() >= FEET_Y + 3,
+						"the column was fallen down: " + points(down));
+			}
 		} finally {
 			clear(structure);
 		}
@@ -1353,8 +1370,8 @@ class PathFinderIT {
 				structure.platform();
 				structure.fill(1, FEET_Y, 0, 1, FEET_Y + 3, 0);
 				// A ladder on the stone's west side and a vine on its east side, both
-				// nailed to it; a vine with a hanging strand only and scaffolding,
-				// which is never climbed here.
+				// nailed to it; a vine with a hanging strand only, which no input presses
+				// into, and scaffolding, which offers no face to press into at all.
 				place(structure, 0, FEET_Y, 0, ladderFacing(BlockFace.WEST));
 				place(structure, 2, FEET_Y, 0, vineAgainst(BlockFace.WEST));
 				place(structure, 0, FEET_Y + 1, 0, ladderFacing(BlockFace.WEST));
@@ -1380,6 +1397,136 @@ class PathFinderIT {
 			assertEquals(0, faces[4], "scaffolding is not climbed");
 			assertEquals(0, faces[5], "stone is not climbed");
 			assertEquals(0, faces[6], "no block is not climbed");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	// Story 7.15: scaffolding.
+
+	/**
+	 * A hanging scaffolding column (the Vi6 map's shape): {@code height} blocks of
+	 * {@code bottom=false} scaffolding from {@code FEET_Y} up at {@code dx, dz},
+	 * the platform floor under its foot making it standable. A body walks into the
+	 * foot, climbs each level, and stands over the top, as it does nowhere else.
+	 */
+	private static Consumer<Structure> scaffoldColumn(int dx, int dz, int height) {
+		var hanging = Material.SCAFFOLDING.createBlockData(d -> ((Scaffolding) d).setBottom(false));
+		return structure -> {
+			for (int i = 0; i < height; i++) {
+				place(structure, dx, FEET_Y + i, dz, hanging);
+			}
+		};
+	}
+
+	@Test
+	void aScaffoldingColumnIsClimbedUpAndDown() throws Exception {
+		var structure = structure();
+		try {
+			var column = scaffoldColumn(0, -1, 4);
+			var up = find(structure, column, 0, FEET_Y, -5, 0, FEET_Y + 4, -1, PathRule.ANY, s -> {
+			}).result();
+			var ups = moves(up);
+			assertTrue(up.canReachFinalPoint(), "the scaffolding top was not reached: " + points(up));
+			assertEquals(List.of(point(structure, 0, FEET_Y, -5), point(structure, 0, FEET_Y, -4),
+					point(structure, 0, FEET_Y, -3), point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -1),
+					point(structure, 0, FEET_Y + 1, -1), point(structure, 0, FEET_Y + 2, -1),
+					point(structure, 0, FEET_Y + 3, -1), point(structure, 0, FEET_Y + 4, -1)), points(up), "up: path");
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.WALK,
+					PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB), ups, "up: moves");
+			var down = find(structure, column, 0, FEET_Y + 4, -1, 0, FEET_Y, -5, PathRule.ANY, s -> {
+			}).result();
+			var downs = moves(down);
+			assertTrue(down.canReachFinalPoint(), "the scaffolding foot was not reached: " + points(down));
+			// Story 7.15's decision: the cell over the top is 4 above the platform, one
+			// past the highest fall, so the body sinks one level and walks off the column
+			// into the drop that three more climbs never match.
+			assertEquals(
+					List.of(point(structure, 0, FEET_Y + 4, -1), point(structure, 0, FEET_Y + 3, -1),
+							point(structure, 0, FEET_Y, -2), point(structure, 0, FEET_Y, -3),
+							point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)),
+					points(down), "down: path");
+			assertEquals(
+					List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+					downs, "down: moves");
+			assertFalse(ups.contains(PathMove.DROP), "a drop off the scaffolding column going up: " + ups);
+			assertFalse(ups.contains(PathMove.STEP_UP) || downs.contains(PathMove.STEP_UP),
+					"a scaffolding rise was stepped: " + ups + " " + downs);
+			// The fall leaves the column sideways and never down it: no cell of the column
+			// holds a body below the one it stepped off.
+			for (var point : points(down)) {
+				assertTrue(point.x() != structure.cx || point.z() != structure.cz - 1 || point.y() >= FEET_Y + 3,
+						"the column was fallen down: " + points(down));
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aStartInsideAScaffoldingColumnHoldsAndDropsOut() throws Exception {
+		// The Start inside row: a body in the column's 3rd cell stands there (the
+		// scaffolding below is a floor, and unlike a vine it slides by no input), and
+		// Story 7.15's decision has it step off the side: the fall to the platform is
+		// the
+		// cheapest way out, and the column itself is never fallen down.
+		var structure = structure();
+		try {
+			var path = find(structure, scaffoldColumn(0, -1, 4), 0, FEET_Y + 2, -1, 0, FEET_Y, -5, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(path.canReachFinalPoint(), "a body inside the column was stuck: " + points(path));
+			assertEquals(List.of(point(structure, 0, FEET_Y + 2, -1), point(structure, 0, FEET_Y, -2),
+					point(structure, 0, FEET_Y, -3), point(structure, 0, FEET_Y, -4), point(structure, 0, FEET_Y, -5)),
+					points(path), "the way out from inside");
+			var m = moves(path);
+			assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK, PathMove.WALK, PathMove.WALK), m,
+					"the body left the column another way: " + m);
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aScaffoldingColumnIsEnteredFromALedgeLikeAFloor() throws Exception {
+		// The Mid side entry/exit row: a 1-wide ledge at the column's 3rd level. The
+		// body walks along it and into the column at that level as a floor (WALK), then
+		// climbs the rest.
+		var structure = structure();
+		try {
+			var build = scaffoldColumn(0, -1, 4).andThen(s -> s.fill(0, FEET_Y + 1, -5, 0, FEET_Y + 1, -2));
+			var path = find(structure, build, 0, FEET_Y + 2, -5, 0, FEET_Y + 4, -1, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(path.canReachFinalPoint(), "the column was not entered from a ledge: " + points(path));
+			var ps = points(path);
+			var m = moves(path);
+			var side = ps.indexOf(point(structure, 0, FEET_Y + 2, -1));
+			assertTrue(side > 0, "the column's ledge cell was not entered: " + ps);
+			assertEquals(PathMove.WALK, m.get(side), "the ledge was not walked into the column: " + m);
+			assertFalse(m.contains(PathMove.DROP), "the ledge entry fell: " + m);
+			assertTrue(m.subList(side, m.size()).contains(PathMove.CLIMB),
+					"the rest of the column was not climbed: " + m);
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aBodyDroppedBesideAScaffoldingColumnLandsOnItsTop() throws Exception {
+		// The Drop onto top row: a body high on a pillar, a 4-high column beside it,
+		// the goal the column's top. It cannot dive past the top to the platform (too
+		// far to fall), so it drops onto the top cell and stands on the scaffolding
+		// below, never inside a lower column cell.
+		var structure = structure();
+		try {
+			var build = scaffoldColumn(0, -1, 4).andThen(s -> s.fill(0, FEET_Y, -2, 0, FEET_Y + 5, -2));
+			var path = find(structure, build, 0, FEET_Y + 6, -2, 0, FEET_Y + 4, -1, PathRule.ANY, s -> {
+			}).result();
+			assertTrue(path.canReachFinalPoint(), "the column top was not landed on: " + points(path));
+			var top = point(structure, 0, FEET_Y + 4, -1);
+			assertEquals(top, points(path).getLast(), "the body did not end on the column top: " + points(path));
+			assertTrue(moves(path).contains(PathMove.DROP), "the top was not dropped onto: " + moves(path));
+			assertFalse(points(path).contains(point(structure, 0, FEET_Y + 3, -1)),
+					"the body dropped through the column: " + points(path));
 		} finally {
 			clear(structure);
 		}

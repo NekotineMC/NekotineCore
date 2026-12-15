@@ -19,16 +19,16 @@ interface CellGrid {
 	}
 
 	/**
-	 * @return for a {@link Cell#SOLID} floor, its lowest top under the body, in
-	 *         blocks above the block's bottom; 1 by default
+	 * @return for a floor ({@link Cell#SOLID} or {@link Cell#SCAFFOLD}), its lowest
+	 *         top under the body, in blocks above the block's bottom; 1 by default
 	 */
 	default double low(int x, int y, int z) {
 		return 1;
 	}
 
 	/**
-	 * @return for a {@link Cell#SOLID} floor, its highest top under the body; 1 by
-	 *         default
+	 * @return for a floor ({@link Cell#SOLID} or {@link Cell#SCAFFOLD}), its
+	 *         highest top under the body; 1 by default
 	 */
 	default double high(int x, int y, int z) {
 		return 1;

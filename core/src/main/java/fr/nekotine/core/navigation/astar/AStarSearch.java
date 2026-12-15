@@ -14,13 +14,14 @@ import java.util.Arrays;
  * <h2>Walking model</h2>
  *
  * <p>
- * A body stands at a feet block with a {@link Cell#SOLID} floor below and
- * passable feet and head blocks ({@link Cell#OPEN}, {@link Cell#DOOR} or
- * {@link Cell#EDGE}). A floor has a low and a high top under the body (a slab
- * 0.5 and 0.5, stairs 0.5 and 1; 1 and 1 for a full block). From there it may
- * walk to any of the 8 neighbouring columns on the same level, step one level
- * up when the block above its head is passable, or walk off an edge and land up
- * to {@link #MAX_DROP} blocks lower. A walk or a step from level y to ny rises
+ * A body stands at a feet block with a floor below ({@link Cell#SOLID} or
+ * {@link Cell#SCAFFOLD}) and passable feet and head blocks ({@link Cell#OPEN},
+ * {@link Cell#DOOR}, {@link Cell#EDGE} or {@link Cell#SCAFFOLD}). A floor has a
+ * low and a high top under the body (a slab 0.5 and 0.5, stairs 0.5 and 1; 1
+ * and 1 for a full block). From there it may walk to any of the 8 neighbouring
+ * columns on the same level, step one level up when the block above its head is
+ * passable, or walk off an edge and land up to {@link #MAX_DROP} blocks lower.
+ * A walk or a step from level y to ny rises
  * {@code (ny - y) + low(target floor) - high(source floor)}: it is walked when
  * that rise and the target floor's {@code high - low} are within the search's
  * step height (walk cost, also for a step one level up), jumped when the rise
@@ -34,23 +35,24 @@ import java.util.Arrays;
  * edge cell, but never heads into its leaf). A diagonal move, walk, step or
  * drop, never cuts a corner: both side columns must be {@link Cell#OPEN} (no
  * door, no edge cell) at every level the body passes through (feet and head on
- * a walk, y to y+2 on a step up, the landing feet to y+1 on a drop), and
- * neither end may be a door or an edge cell. So a diagonal step or drop only
- * takes an outside corner (a lone block, the corner of a ledge): onto a wide
- * step or off a straight ledge, the side is the step or the ledge itself, and
- * the path zigzags. A diagonal step also needs the block above the source head
- * {@link Cell#OPEN}, where a straight step only needs it passable. Along an
- * axis, it may also jump a gap ({@link PathMove#GAP_JUMP}): over 1 to
- * {@link #MAX_GAP} gap columns onto a standable landing on the same level, over
- * up to {@link #MAX_GAP_UP} onto one a level up, or over up to {@link #MAX_GAP}
- * onto one 1 to {@link #MAX_DROP} levels lower. The take-off is
- * {@link Cell#OPEN} from its feet y to y+2, every gap column from the lower of
- * y-1 and the landing feet up to y+2 (no floor, nothing in the arc), the
- * landing from its feet up to the higher of y and the landing feet, plus 2; no
- * door or edge cell anywhere. Landing on the same level or one up, the
- * landing's low top is at most the take-off's high top. Landing lower, no gap
- * column has a {@link Cell#SOLID} floor at the landing level: walking off the
- * edge drops there, and there is no gap. A search at {@link Pace#WALK} only
+ * a walk, y to y+2 on a step up, the landing feet to y+1 on a drop), and a
+ * diagonal walk or step has neither end a door nor an edge cell: a body
+ * squeezed against a block there turns straight, though it may still fall off
+ * one diagonally. So a diagonal step or drop only takes an outside corner (a
+ * lone block, the corner of a ledge): onto a wide step or off a straight ledge,
+ * the side is the step or the ledge itself, and the path zigzags. A diagonal
+ * step also needs the block above the source head {@link Cell#OPEN}, where a
+ * straight step only needs it passable. Along an axis, it may also jump a gap
+ * ({@link PathMove#GAP_JUMP}): over 1 to {@link #MAX_GAP} gap columns onto a
+ * standable landing on the same level, over up to {@link #MAX_GAP_UP} onto one
+ * a level up, or over up to {@link #MAX_GAP} onto one 1 to {@link #MAX_DROP}
+ * levels lower. The take-off is {@link Cell#OPEN} from its feet y to y+2, every
+ * gap column from the lower of y-1 and the landing feet up to y+2 (no floor,
+ * nothing in the arc), the landing from its feet up to the higher of y and the
+ * landing feet, plus 2; no door or edge cell anywhere. Landing on the same
+ * level or one up, the landing's low top is at most the take-off's high top.
+ * Landing lower, no gap column has a floor at the landing level: walking off
+ * the edge drops there, and there is no gap. A search at {@link Pace#WALK} only
  * jumps 1-block gaps (walked, no sprint); at the other paces, every gap. Cells
  * are the grid's, except where the rule's {@link PathRule#passage} overrides a
  * block the view covers ({@link Passage#OPEN} reads as {@link Cell#OPEN} with
@@ -71,12 +73,13 @@ import java.util.Arrays;
  * {@link BlockModel#SNEAK_ROOM} blocks over the floor's high top:
  * {@code 2 + bottom(head) - high(floor)} (a top slab over a full block, a full
  * block over a bottom slab). Any head block with a box counts, even one a
- * standing body would fit under. A sneak cell is entered and left only by
- * straight walks on the same level ({@link PathMove#SNEAK} into a sneak cell,
- * {@link PathMove#WALK} out of one): neither end's feet are a door, the target
- * is a standable or sneak cell, the rise onto it is walked and no lower than
- * minus the step height, the move crosses no blocked face at the feet and head
- * levels, and, as the body straddles both columns, the higher of the two
+ * standing body would fit under, and the floor is a solid block: one sneaking
+ * on a scaffolding top sinks through it. A sneak cell is entered and left only
+ * by straight walks on the same level ({@link PathMove#SNEAK} into a sneak
+ * cell, {@link PathMove#WALK} out of one): neither end's feet are a door, the
+ * target is a standable or sneak cell, the rise onto it is walked and no lower
+ * than minus the step height, the move crosses no blocked face at the feet and
+ * head levels, and, as the body straddles both columns, the higher of the two
  * floors' high tops plus {@link BlockModel#SNEAK_ROOM} is at most the lower of
  * the ceilings ({@code 2 + bottom(head)}) of the ends that are sneak cells (so
  * a full floor next to a bottom-slab sneak cell under a full block is no move).
@@ -84,13 +87,13 @@ import java.util.Arrays;
  * one (a sneaking body backs off edges, so it would never walk off one); a
  * start or goal in one is settled as any other. A start or goal whose feet
  * block is climbable (a ladder, which reads {@link Cell#EDGE}, or a vine, which
- * reads open) and has no {@link Cell#SOLID} floor below settles down the
- * climbable column to its foot (the first block with a solid floor below, or
- * where the column stops), then takes the usual drop of up to {@link #MAX_DROP}
- * blocks from there. Given an exact position, one with no floor below its feet
- * moves to the neighbouring column its box overlaps and stands on first (see
- * {@link #search}): a body leaning in the gap beside a post starts and ends on
- * the ledge it leans back to, not over the void.
+ * reads open) and has no floor below settles down the climbable column to its
+ * foot (the first block with a floor below, or where the column stops), then
+ * takes the usual drop of up to {@link #MAX_DROP} blocks from there. Given an
+ * exact position, one with no floor below its feet moves to the neighbouring
+ * column its box overlaps and stands on first (see {@link #search}): a body
+ * leaning in the gap beside a post starts and ends on the ledge it leans back
+ * to, not over the void.
  *
  * <p>
  * A body may also pass a post cell: a {@link Cell#SOLID} floor below with feet
@@ -107,8 +110,10 @@ import java.util.Arrays;
  * that window (the one the walker aims, p-1, p and p+1), so its side must hold
  * there too and a path never switches sides inside a post cell. A move out of a
  * post cell keeps the axis the body came on: no path turns at a post cell. No
- * diagonal, step up, drop, gap jump or door move enters or leaves one, and no
- * body stands on top of a post (a post is never a floor).
+ * diagonal, step up, drop, gap jump or door move enters or leaves one (a body
+ * between posts leaves only along the window it was threaded through: the
+ * search models no fall past a post), and no body stands on top of a post (a
+ * post is never a floor).
  *
  * <p>
  * A body may also climb a column: a {@link CellGrid#climbable climbable} feet
@@ -116,19 +121,45 @@ import java.util.Arrays;
  * to press into (a vine hanging with none is not climbed). Along it up and
  * down, into it from a neighbour at the body's own level, from the floor
  * straight under its foot, and out of it at either end onto a floor, are
- * straight moves hinted {@link PathMove#CLIMB}. A climb cell holding a
- * {@link Cell#SOLID} floor is standable, so a plain walk enters and leaves it
- * and drops out of it; every rise out of one is a climb, never a step up or a
- * walked rise. Out of a column's top onto a floor one level above the body (a
- * bottom slab over a wall's top course, too low to stand in but high enough to
- * stand on), the climb goes one block further, to the feet above that floor. No
- * diagonal leaves a column; one enters a column diagonally only as a jump from
- * a standable cell into a foot with no floor under it, since the shaft below it
- * leaves no cell to walk to. And a body with no floor under it leaves the
- * column only by climbing: no drop, no gap jump out. A column is entered
- * through the side its press faces look out of: crossing into a ladder's own
- * leaf stays refused, while the wall the leaf is against is free to press into
- * (see {@link #crosses}).
+ * straight moves hinted {@link PathMove#CLIMB}. A climb cell holding a floor is
+ * standable, so a plain walk enters and leaves it and drops out of it; every
+ * rise out of one is a climb, never a step up or a walked rise. Out of a
+ * column's top onto a floor one level above the body (a bottom slab over a
+ * wall's top course, too low to stand in but high enough to stand on), the
+ * climb goes one block further, to the feet above that floor. No diagonal walk,
+ * step or jump leaves a column, and one enters a column diagonally only as a
+ * jump from a standable cell into a foot with no floor under it, since the
+ * shaft below it leaves no cell to walk to. And a body with no floor under it
+ * leaves the column by climbing or by a drop, never by a gap jump: a player
+ * steps off a rung the moment the fall beats sliding (Story 7.15's decision),
+ * while the clamp that keeps its horizontal speed down in a climbable block
+ * would cripple the leap. A column is entered through the side its press faces
+ * look out of: crossing into a ladder's own leaf stays refused, while the wall
+ * the leaf is against is free to press into (see {@link #crosses}).
+ *
+ * <p>
+ * A scaffolding block that stands on something (vanilla's {@code bottom=false})
+ * reads {@link Cell#SCAFFOLD}: the body hangs inside it (its feet and head
+ * blocks pass it) and stands on the block below, since a scaffolding block is
+ * the floor of the cell above it. One with nothing under it, held up sideways
+ * over air ({@code bottom=true}), is a full floor the body stands on top of. A
+ * column of them is thus a place to walk: every cell but that foot stands on
+ * the one below, so the body enters, leaves and crosses it with the ordinary
+ * walks, steps and drops of a floor, and a body dropped onto a column lands on
+ * its top, never inside it. Its two vertical moves are its own, both hinted
+ * {@link PathMove#CLIMB}: one level up out of a scaffolding feet block, which
+ * the body takes holding jump, and one level down into the scaffolding under
+ * its feet, which it sinks into holding sneak. As out of a climbed column, that
+ * rise up the blocks is a climb, never a step up, and no diagonal enters or
+ * leaves a scaffolding cell: the body hangs in a block one wide, so it falls
+ * off the column straight down its side. A body standing on the column's top is
+ * on a full block's top, and leaves that cell as it leaves any floor: rises to
+ * a neighbouring floor are walked or stepped as anywhere else, diagonals and
+ * drops included. A scaffolding cell with no floor under it holds nothing: the
+ * usual drop settles a body out of it. Unlike a ladder or a vine, a body
+ * standing in scaffolding with no input slides down none: it is never
+ * {@link CellGrid#climbable}, and {@link BlockModel#climbFaces} gives it no
+ * face to press into (it descends while sneaking, climbs while jumping).
  *
  * <h2>Costs</h2>
  *
@@ -147,8 +178,9 @@ import java.util.Arrays;
  * {@link #CLIMB_DOWN_SPEED}, while entering a column beside the body costs a
  * walk, entering it from below or across a corner one jumped walk, and leaving
  * it at the top one climb (onto a floor one level higher, one climb and a
- * walk). The heuristic is the octile distance times the cheapest per-block
- * cost, so it never overestimates.
+ * walk). A scaffolding column costs the same per level up or down, and its
+ * walks in and out cost what a floor's do. The heuristic is the octile distance
+ * times the cheapest per-block cost, so it never overestimates.
  *
  * <h2>Determinism</h2>
  *
@@ -201,7 +233,10 @@ final class AStarSearch {
 	/** A player's sneaking speed, as a fraction of its walking speed. */
 	static final double SNEAK_SPEED = 0.3;
 
-	/** A player's speed climbing up a ladder or vine, in blocks per tick. */
+	/**
+	 * A player's speed climbing up a ladder, vine or scaffolding, in blocks per
+	 * tick.
+	 */
 	static final double CLIMB_UP_SPEED = 0.1176;
 
 	/** A player's speed sliding down a ladder or vine, in blocks per tick. */
@@ -210,7 +245,9 @@ final class AStarSearch {
 	/** One block climbed up costs as much as walking this many blocks. */
 	static final double CLIMB_UP_COST = WALK_COST * WALK_SPEED / CLIMB_UP_SPEED;
 
-	/** One block slid down costs as much as walking this many blocks. */
+	/**
+	 * One block slid or climbed down costs as much as walking this many blocks.
+	 */
 	static final double CLIMB_DOWN_COST = WALK_COST * WALK_SPEED / CLIMB_DOWN_SPEED;
 
 	private static final int NO_LANDING = Integer.MIN_VALUE;
@@ -354,11 +391,13 @@ final class AStarSearch {
 	/**
 	 * Searches a path from the start to the goal feet block. A start or goal inside
 	 * a non-passable block whose two blocks above are passable (e.g. standing on a
-	 * slab or a dirt path) moves up one block first; one with no solid floor below
-	 * (e.g. mid-jump) moves down to the first standable block within
-	 * {@link #MAX_DROP} blocks, if any; one whose feet block is climbable (a ladder
-	 * or vine) settles down its column first, then drops as before. One whose feet
-	 * or head block is a post over a solid floor (passing a post) keeps its level.
+	 * slab or a dirt path) moves up one block first; one with no floor below (e.g.
+	 * mid-jump) moves down to the first standable block within {@link #MAX_DROP}
+	 * blocks, if any; one whose feet block is climbable (a ladder or vine) settles
+	 * down its column first, then drops as before. One standing in a scaffolding
+	 * block keeps its level (the block below holds it) unless it is a column's foot
+	 * over a void, and then drops as any other. One whose feet or head block is a
+	 * post over a floor (passing a post) keeps its level.
 	 *
 	 * @param pace
 	 *            the pace the path is for: which gap jumps it may take, and the
@@ -385,9 +424,9 @@ final class AStarSearch {
 	/**
 	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, int, int, int, int, int, int, int)}
 	 * from and to exact positions, whose feet block is the one holding them. A
-	 * start or goal with no solid floor below its feet block, and which is not
-	 * falling (its feet are within {@link #FLOOR_TOP_TOLERANCE} of a neighbouring
-	 * column's floor top), moves to that column first: the one the body's box,
+	 * start or goal with no floor below its feet block, and which is not falling
+	 * (its feet are within {@link #FLOOR_TOP_TOLERANCE} of a neighbouring column's
+	 * floor top), moves to that column first: the one the body's box,
 	 * {@link BlockModel#BODY_HALF_WIDTH} blocks wide on each side of its centre,
 	 * overlaps, that it may enter (standable or a post cell), the largest overlap,
 	 * x before z on a tie. A body leaning in the gap beside a post therefore starts
@@ -428,7 +467,7 @@ final class AStarSearch {
 
 	/**
 	 * @return the block a body at that exact position stands on, for
-	 *         {@link #settle}: its feet block when a solid floor holds it, else the
+	 *         {@link #settle}: its feet block when a floor holds it, else the
 	 *         neighbouring column on its feet level it stands on (see
 	 *         {@link #search}), or its own feet block when it stands on none of
 	 *         them, and falls as it does
@@ -437,7 +476,7 @@ final class AStarSearch {
 		int fx = (int) Math.floor(x);
 		int fy = (int) Math.floor(y);
 		int fz = (int) Math.floor(z);
-		if (grid.cell(fx, fy - 1, fz) == Cell.SOLID) {
+		if (grid.cell(fx, fy - 1, fz).floor()) {
 			return new int[]{fx, fy, fz};
 		}
 		double half = BlockModel.BODY_HALF_WIDTH;
@@ -487,24 +526,24 @@ final class AStarSearch {
 	private static int settle(CellGrid grid, int x, int y, int z) {
 		// A body whose feet or head is in a post cell over a floor (in the gap by a
 		// post) keeps that cell: a post move enters and leaves it.
-		if (grid.cell(x, y - 1, z) == Cell.SOLID
+		if (grid.cell(x, y - 1, z).floor()
 				&& (grid.cell(x, y, z) == Cell.POST || grid.cell(x, y + 1, z) == Cell.POST)) {
 			return y;
 		}
 		// A body in a climbable block with no floor below (a ladder or vine) slides
 		// to the foot of the column before the usual checks drop it further.
-		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && grid.cell(x, y - 1, z) != Cell.SOLID) {
+		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && !grid.cell(x, y - 1, z).floor()) {
 			y--;
 		}
 		if (!grid.cell(x, y, z).passable()) {
 			return grid.cell(x, y + 1, z).passable() && grid.cell(x, y + 2, z).passable() ? y + 1 : y;
 		}
-		if (grid.cell(x, y - 1, z) != Cell.SOLID) {
+		if (!grid.cell(x, y - 1, z).floor()) {
 			for (int drop = 1; drop <= MAX_DROP; drop++) {
 				if (!grid.cell(x, y - drop, z).passable()) {
 					break;
 				}
-				if (grid.cell(x, y - drop - 1, z) == Cell.SOLID) {
+				if (grid.cell(x, y - drop - 1, z).floor()) {
 					return y - drop;
 				}
 			}
@@ -566,14 +605,14 @@ final class AStarSearch {
 			}
 			return;
 		}
-		// Out of a climb cell: up and down its column, onto the floor beside
-		// it, or off its last rung onto the floor below. A cell with no floor
-		// holds a body while it climbs, so it takes no drop, and vanilla
-		// clamps a body's horizontal speed while its feet stand in a
-		// climbable block, so no climb cell takes a gap jump either: it would
-		// leap crippled and fall short.
+		// Out of a climb cell: up and down its column, onto the floor beside it, off
+		// its last rung onto the floor below, or off it into a fall, the way off any
+		// other block (Story 7.15's decision: a player takes the drop when it is
+		// quicker than sliding). Vanilla clamps a body's horizontal speed while its
+		// feet stand in a climbable block, so no climb cell takes a gap jump: it
+		// would leap crippled and fall short.
 		boolean climbing = climbCell(x, y, z);
-		boolean grounded = grid.cell(x, y - 1, z) == Cell.SOLID;
+		boolean scaffolding = grid.cell(x, y, z) == Cell.SCAFFOLD;
 		if (climbing) {
 			if (climbCell(x, y + 1, z)) {
 				relax(current, x, y + 1, z, PathMove.CLIMB, CLIMB_UP_COST);
@@ -591,6 +630,18 @@ final class AStarSearch {
 			// lowest rung is above the floor. The body jumps, held toward the leaf, and
 			// the rungs take it. Costed a jumped walk, never a walked climb.
 			relax(current, x, y + 1, z, PathMove.CLIMB, STEP_UP_COST);
+		}
+		// Out of or into a scaffolding column: one level up out of a scaffolding feet
+		// block (the body holds jump), one level down into the scaffolding under its
+		// feet (it holds sneak). A column needs no other move to be entered or left:
+		// every cell of it stands on the one below, so the body walks in, out and off
+		// its top as it would on a floor. Its foot over a void holds nothing, and no
+		// body climbs into it from below: the block jumps it onto its own top.
+		if (scaffolding && standable(x, y + 1, z)) {
+			relax(current, x, y + 1, z, PathMove.CLIMB, CLIMB_UP_COST);
+		}
+		if (grid.cell(x, y - 1, z) == Cell.SCAFFOLD && standable(x, y - 1, z)) {
+			relax(current, x, y - 1, z, PathMove.CLIMB, CLIMB_DOWN_COST);
 		}
 		for (int i = 0; i < 4; i++) {
 			int nx = x + DX[i];
@@ -646,7 +697,7 @@ final class AStarSearch {
 				// to the top of its cell and steps onto the low floor. A taller floor is
 				// standable and the branch above leaves the column onto it.
 				relax(current, nx, y + 2, nz, PathMove.CLIMB, CLIMB_UP_COST + WALK_COST);
-			} else if ((!climbing || grounded) && grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
+			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
 					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				for (int drop = 1; drop <= MAX_DROP; drop++) {
 					if (!grid.cell(nx, y - drop, nz).passable() || climbCell(nx, y - drop, nz)) {
@@ -654,7 +705,7 @@ final class AStarSearch {
 						// through one, it only ever hands it to a climb move of that column.
 						break;
 					}
-					if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
+					if (grid.cell(nx, y - drop - 1, nz).floor()) {
 						if (fallAllowed(nx, y, nz, drop)) {
 							relax(current, nx, y - drop, nz, PathMove.DROP,
 									(WALK_COST + drop * DROP_COST_PER_BLOCK) * scale);
@@ -673,14 +724,24 @@ final class AStarSearch {
 				gapJumps(current, x, y, z, DX[i], DZ[i]);
 			}
 		}
-		if (climbing || grid.cell(x, y, z) != Cell.OPEN || grid.cell(x, y + 1, z).faced()) {
-			// No diagonal out of a door, an edge cell or a climb cell.
+		if (scaffolding || grid.cell(x, y + 1, z).faced()) {
+			// No diagonal at all enters or leaves a scaffolding cell, nor does a body
+			// with a door or a leaf in its head block move one: what holds the body
+			// there is one block wide, and a diagonal is not read through it.
 			return;
 		}
+		// Out of a door, an edge cell or a climb cell, the only diagonal is the drop:
+		// the body is squeezed against a block, so it walks out straight or climbs,
+		// while a fall off the edge needs no room to turn in.
+		boolean dropsOnly = climbing || grid.cell(x, y, z) != Cell.OPEN;
 		for (int i = 4; i < 8; i++) {
 			int nx = x + DX[i];
 			int nz = z + DZ[i];
-			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && grid.cell(nx, y - 1, nz) != Cell.SOLID
+			if (dropsOnly) {
+				diagonalDrop(current, x, y, z, nx, nz);
+				continue;
+			}
+			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && !grid.cell(nx, y - 1, nz).floor()
 					&& jumpsIn(x, y, z, nx, nz, DX[i], DZ[i])) {
 				// Into a column's foot across a corner: the shaft under it leaves no cell
 				// to stand on, so the walk into it is never straight. A jumped diagonal
@@ -759,7 +820,8 @@ final class AStarSearch {
 	/**
 	 * Whether a sneaking body fits there: a {@link Cell#SOLID} floor,
 	 * {@link Cell#OPEN} feet, and a {@link Cell#SOLID} head block leaving at least
-	 * {@link BlockModel#SNEAK_ROOM} blocks over the floor's high top.
+	 * {@link BlockModel#SNEAK_ROOM} blocks over the floor's high top. A body
+	 * sneaking in scaffolding sinks through it, so a column is no sneak floor.
 	 */
 	private boolean sneakable(int x, int y, int z) {
 		return grid.cell(x, y - 1, z) == Cell.SOLID && grid.cell(x, y, z) == Cell.OPEN
@@ -770,7 +832,8 @@ final class AStarSearch {
 	/**
 	 * Whether a body passing there uses a post move: a {@link Cell#SOLID} floor
 	 * below, feet and head each {@link Cell#OPEN} or {@link Cell#POST}, one of the
-	 * two a {@link Cell#POST}.
+	 * two a {@link Cell#POST}. The walker only threads a post over a
+	 * {@link BlockModel.Kind#FLOOR} floor, so a column holds none.
 	 */
 	private boolean postCell(int x, int y, int z) {
 		var feet = grid.cell(x, y, z);
@@ -963,6 +1026,22 @@ final class AStarSearch {
 	}
 
 	/**
+	 * @return whether a body leaving (x, z) diagonally toward (nx, nz) crosses one
+	 *         of its own block's faces on the way out: a diagonal move along (dx,
+	 *         dz) leaves through the face of each axis it moves on, at its feet and
+	 *         head
+	 */
+	private boolean leavesThroughABlockedFace(int x, int y, int z, int nx, int nz) {
+		int exit = BlockModel.face(nx - x, 0) | BlockModel.face(0, nz - z);
+		for (int level = y; level <= y + 1; level++) {
+			if ((grid.faces(x, level, z) & exit) != 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * A diagonal jump into a column's foot: the body leaves a standable cell on the
 	 * ground, so it needs room over its head, both side columns open from its feet
 	 * to above its head, the rule to allow them, and the two faces the diagonal
@@ -1001,9 +1080,14 @@ final class AStarSearch {
 	 * both sides open from the landing feet up to y+1; the rule is asked about the
 	 * sides from the landing feet up to y, the edge and the levels fallen through,
 	 * and no climb cell is fallen through or landed on (a body hangs in a column,
-	 * it does not pass one).
+	 * it does not pass one). Out of a door or an edge cell the fall crosses that
+	 * block too, as a straight one does through {@link #crosses}: the two faces it
+	 * leaves along must be free.
 	 */
 	private void diagonalDrop(int current, int x, int y, int z, int nx, int nz) {
+		if (grid.cell(x, y, z).faced() && leavesThroughABlockedFace(x, y, z, nx, nz)) {
+			return;
+		}
 		if (!clear(nx, y, nz)) {
 			return;
 		}
@@ -1014,7 +1098,7 @@ final class AStarSearch {
 				// neither fallen through nor landed on, as the straight drop refuses them.
 				return;
 			}
-			if (grid.cell(nx, y - drop - 1, nz) == Cell.SOLID) {
+			if (grid.cell(nx, y - drop - 1, nz).floor()) {
 				if (sidesOpen(x, z, nx, nz, y - drop, y + 1) && sidesAllowed(x, z, nx, nz, y - drop, y)
 						&& fallAllowed(nx, y, nz, drop)) {
 					relax(current, nx, y - drop, nz, PathMove.DROP,
@@ -1060,17 +1144,17 @@ final class AStarSearch {
 
 	/**
 	 * @return the feet y of the only possible gap landing in the column (one level
-	 *         up onto a solid block at y, or on the first solid floor below y
-	 *         within {@link #MAX_DROP} blocks), or {@link #NO_LANDING}; whether the
-	 *         column is open above it is left to the caller
+	 *         up onto a floor at y, or on the first floor below y within
+	 *         {@link #MAX_DROP} blocks), or {@link #NO_LANDING}; whether the column
+	 *         is open above it is left to the caller
 	 */
 	private int landing(int x, int y, int z) {
-		if (grid.cell(x, y, z) == Cell.SOLID) {
+		if (grid.cell(x, y, z).floor()) {
 			return y + 1;
 		}
 		for (int level = y - 1; level >= y - 1 - MAX_DROP; level--) {
 			var cell = grid.cell(x, level, z);
-			if (cell == Cell.SOLID) {
+			if (cell.floor()) {
 				return level + 1;
 			}
 			if (cell != Cell.OPEN) {
@@ -1108,13 +1192,14 @@ final class AStarSearch {
 
 	/**
 	 * @return whether one of the n gap columns after (x, z) along (dx, dz) has a
-	 *         {@link Cell#SOLID} floor at {@code level}: a body could stand in it
-	 *         at the landing level, so walking off the edge drops there and there
-	 *         is no gap to jump
+	 *         floor (a {@link Cell#SOLID} or {@link Cell#SCAFFOLD} block, see
+	 *         {@link Cell#floor()}) at {@code level}: a body could stand in it at
+	 *         the landing level, so walking off the edge drops there and there is
+	 *         no gap to jump
 	 */
 	private boolean gapHasFloor(int x, int z, int dx, int dz, int n, int level) {
 		for (int k = 1; k <= n; k++) {
-			if (grid.cell(x + k * dx, level, z + k * dz) == Cell.SOLID) {
+			if (grid.cell(x + k * dx, level, z + k * dz).floor()) {
 				return true;
 			}
 		}
@@ -1181,8 +1266,7 @@ final class AStarSearch {
 	}
 
 	private boolean standable(int x, int y, int z) {
-		return grid.cell(x, y - 1, z) == Cell.SOLID && grid.cell(x, y, z).passable()
-				&& grid.cell(x, y + 1, z).passable();
+		return grid.cell(x, y - 1, z).floor() && grid.cell(x, y, z).passable() && grid.cell(x, y + 1, z).passable();
 	}
 
 	private boolean allowed(int x, int y, int z) {
@@ -1380,13 +1464,13 @@ final class AStarSearch {
 	/**
 	 * The grid as the rule's {@link PathRule#passage} overrides it, every block
 	 * read once and cached for the search, so a pure rule is asked at most once per
-	 * block. A cell is cached packed: its ordinal, its faces, and its floor's low
-	 * and high tops and lowest bottom in 1/64 of a block. {@link Passage#OPEN}
-	 * reads as an open cell with no face, {@link Passage#FLOOR} as a full block
-	 * (bottom 0). An overridden block also reads as a full
-	 * {@link BlockModel.Footprint}: its own shape is not seen. The faces a
-	 * climbable block offers to press into are cached apart (see
-	 * {@link #climbFaces}): the packed cell has no room for them.
+	 * block. A cell is cached packed: its ordinal in 3 bits (the grid has seven
+	 * cells, and 3 bits hold eight), its faces, and its floor's low and high tops
+	 * and lowest bottom in 1/64 of a block. {@link Passage#OPEN} reads as an open
+	 * cell with no face, {@link Passage#FLOOR} as a full block (bottom 0). An
+	 * overridden block also reads as a full {@link BlockModel.Footprint}: its own
+	 * shape is not seen. The faces a climbable block offers to press into are
+	 * cached apart (see {@link #climbFaces}): the packed cell has no room for them.
 	 */
 	private static final class PassageGrid implements CellGrid {
 
@@ -1521,7 +1605,9 @@ final class AStarSearch {
 			}
 			var cell = grid.cell(x, y, z);
 			int packed = switch (cell) {
-				case SOLID -> pack(cell, 0, grid.low(x, y, z), grid.high(x, y, z), grid.bottom(x, y, z));
+				// A scaffolding block keeps the shape of its reading: its top is the floor
+				// the cell above it stands on.
+				case SOLID, SCAFFOLD -> pack(cell, 0, grid.low(x, y, z), grid.high(x, y, z), grid.bottom(x, y, z));
 				case DOOR, EDGE -> pack(cell, grid.faces(x, y, z), 1, 1, 0);
 				default -> pack(cell, 0, 1, 1, 0);
 			};

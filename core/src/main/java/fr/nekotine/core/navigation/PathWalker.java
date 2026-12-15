@@ -44,11 +44,13 @@ import org.bukkit.inventory.EquipmentSlot;
  * writes neutral movement (every key released, sprint included, heading
  * {@code null}); once stopped, it then writes nothing until it gets a new path
  * or goal. It holds sneak through sneak points (see Paths), with sprint and
- * jump released there, and holds forward to climb a ladder or vine column (see
- * Paths), the other keys released. The walker never swims, closes doors,
- * teleports or sets velocity; on a climbable block standing above the next
- * point of its own path it releases its keys and the body slides down until it
- * first lands: the body's own physics move it.
+ * jump released there, holds forward to climb a ladder or vine column (see
+ * Paths), the other keys released, and climbs a scaffolding column on jump
+ * going up and sneak going down, walking only to the centre of the cell it
+ * stands in. The walker never swims, closes doors, teleports or sets velocity;
+ * on a climbable block standing above the next point of its own path it
+ * releases its keys and the body slides down until it first lands: the body's
+ * own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -129,49 +131,63 @@ import org.bukkit.inventory.EquipmentSlot;
  * is a climb point when a {@link HintedPathResult} hints it
  * {@link PathMove#CLIMB}, or, with no hint, when the point before it stands in
  * the same column one level up or down and either end's feet block is climbable
- * (a ladder or vine, never scaffolding): it is reached when the body's block
- * and level match it, no ground needed. While the body's feet are in such a
- * block, it holds forward with sprint, jump and sneak released (a held sneak
- * would stop the slide and the climb): toward the first press face of its own
- * block, north, east, south then west, when its point is above it in the same
- * column, on the ground as much as in the air (a column's foot often stands on
- * a floor of its own, and only the press takes the body off it), or toward that
- * point when it is above it in a neighbouring column (the top exit: pressing
- * into its floor block climbs the body until it steps onto it); every key
- * released when its point is a climb point below it in the same column, so the
- * path's own descent slides (a jump through a ladder past a point that is no
- * climb of its own keeps driving, and a descent cannot be driven at all:
- * pressing a climb face is what makes a body rise), and half-way between its
- * face and its point when that point is a climb cell beside it on its own level
- * (the move along the wall: aimed at the point alone the body lets go of the
- * wall, and a vine has no box of its own to hold it, so it sinks out of the
- * column). A body walking up to a column on its own level walks the last step
- * in: sprint and jump released toward a climb point, since a run (or a leap)
- * carries it past a vine, which has no box to stop it. A column the body's feet
- * are not in is entered from the ground, with jump held: toward the press face
- * of the climb cell over its head (the lowest rung of a ladder nailed above the
- * floor), toward the climb cell diagonally beside it on its own level (the foot
- * of a column hung over a shaft, the only cell of it out of reach of a walk),
- * and toward the exit above a column whose top floor stands higher than the
- * climb leaves the body (a slab over a wall's top course: the rungs end below
- * its face, and a held jump is all the rise a body off the ground can ask for).
- * A {@link HintedPathResult}'s other hints name the same moves the walker
- * infers, so the walker needs none; its {@link PathMove#CLIMB} points are what
- * a slide, a traverse along the wall and the three entries above ask for, since
- * a cell a body can stand in is often climbable (a vine hangs in a walkable
- * cell). Points are aimed at their block centre, except past a post: the points
- * of the move through a cell whose feet or head block is a {@link Kind#POST} —
- * that cell and the neighbours one step away along its axis, a path that turns
- * at a post not being aimed — are aimed at the middle of the band they share on
- * the axis across the move, and reached only with the body inside it. The band
- * is the overlap of the {@link BlockModel#postGap}s of all those points, on the
- * side, {@code +1} tried first, that is open and allowed by the rule at their
- * feet and holds no post one below, and at least {@link BlockModel#POST_SLACK}
- * wide; posts aiming one point together intersect their bands, and a point
- * whose bands share too little takes the later post's. The blocks are read as a
- * line reads them, through the walk's rule, and the aim is frozen with the
- * path. How the body moves there is unchanged: the pace still sprints, and
- * jumps where a jump is allowed.
+ * (a ladder or vine) or scaffolding, or the lower end stands on scaffolding: it
+ * is reached when the body's block and level match it, no ground needed. While
+ * the body's feet are in a ladder or vine, it holds forward with sprint, jump
+ * and sneak released (a held sneak would stop the slide and the climb): toward
+ * the first press face of its own block, north, east, south then west, when its
+ * point is above it in the same column, on the ground as much as in the air (a
+ * column's foot often stands on a floor of its own, and only the press takes
+ * the body off it), or toward that point when it is above it in a neighbouring
+ * column (the top exit: pressing into its floor block climbs the body until it
+ * steps onto it); every key released when its point is a climb point below it
+ * in the same column, so the path's own descent slides (a jump through a ladder
+ * past a point that is no climb of its own keeps driving, and a descent cannot
+ * be driven at all: pressing a climb face is what makes a body rise), and
+ * half-way between its face and its point when that point is a climb cell
+ * beside it on its own level (the move along the wall: aimed at the point alone
+ * the body lets go of the wall, and a vine has no box of its own to hold it, so
+ * it sinks out of the column). A body walking up to a column on its own level
+ * walks the last step in: sprint and jump released toward a climb point, since
+ * a run (or a leap) carries it past a vine, which has no box to stop it. A
+ * column the body's feet are not in is entered from the ground, with jump held:
+ * toward the press face of the climb cell over its head (the lowest rung of a
+ * ladder nailed above the floor), toward the climb cell diagonally beside it on
+ * its own level (the foot of a column hung over a shaft, the only cell of it
+ * out of reach of a walk), and toward the exit above a column whose top floor
+ * stands higher than the climb leaves the body (a slab over a wall's top
+ * course: the rungs end below its face, and a held jump is all the rise a body
+ * off the ground can ask for). A scaffolding column is climbed with no press:
+ * when its cursor is the climb point one level above it in its own column and
+ * its feet block is scaffolding, the body holds jump, and when the cursor is
+ * the climb point one level below and the block under its feet is, it holds
+ * sneak once its box is inside the cell (a scaffold holds a body that does not
+ * sneak, and lets a sneaking one sink to the top of the next); releasing the
+ * key leaves the body standing where it is. Forward comes with either while the
+ * body's box still overlaps a neighbour, aimed at the cell's centre: the
+ * scaffold's own cube squeezes a body that entered the cell edge-first back out
+ * of the column, and it climbs nothing until it stands inside the block. Going
+ * down, that walk is unsneaked: a sneaking body gets no step, so the block it
+ * came off catches it at the column's edge and it never sinks. Scaffolding
+ * slides nothing: a body in it with no descent to take stands on the block
+ * under its feet until it is driven. A {@link HintedPathResult}'s other hints
+ * name the same moves the walker infers, so the walker needs none; its
+ * {@link PathMove#CLIMB} points are what a slide, a traverse along the wall and
+ * the three entries above ask for, since a cell a body can stand in is often
+ * climbable (a vine hangs in a walkable cell). Points are aimed at their block
+ * centre, except past a post: the points of the move through a cell whose feet
+ * or head block is a {@link Kind#POST} — that cell and the neighbours one step
+ * away along its axis, a path that turns at a post not being aimed — are aimed
+ * at the middle of the band they share on the axis across the move, and reached
+ * only with the body inside it. The band is the overlap of the
+ * {@link BlockModel#postGap}s of all those points, on the side, {@code +1}
+ * tried first, that is open and allowed by the rule at their feet and holds no
+ * post one below, and at least {@link BlockModel#POST_SLACK} wide; posts aiming
+ * one point together intersect their bands, and a point whose bands share too
+ * little takes the later post's. The blocks are read as a line reads them,
+ * through the walk's rule, and the aim is frozen with the path. How the body
+ * moves there is unchanged: the pace still sprints, and jumps where a jump is
+ * allowed.
  *
  * <h2>Lines</h2>
  *
@@ -327,6 +343,12 @@ public final class PathWalker {
 	/** Half the body's width, a hair less so a box flush with a block skips it. */
 	private static final double BODY_HALF_WIDTH = 0.3 - 1e-6;
 
+	/**
+	 * How far off a cell's centre a body may be with its whole box still inside the
+	 * cell: any farther and it overlaps the neighbour's block.
+	 */
+	private static final double CELL_CENTRE_EDGE = 0.5 - BODY_HALF_WIDTH;
+
 	/** Reads closed wooden doors in the world; a seam for tests. */
 	@FunctionalInterface
 	interface Doors {
@@ -348,8 +370,8 @@ public final class PathWalker {
 	};
 
 	/**
-	 * Reads the blocks a sprint-jump needs clear and a line crosses; a seam for
-	 * tests.
+	 * Reads the blocks a sprint-jump needs clear and a line crosses, and those a
+	 * climb or a scaffolding ascent holds or slides on; a seam for tests.
 	 */
 	interface Clearance {
 
@@ -364,6 +386,14 @@ public final class PathWalker {
 		 *         scaffolding, which a body only descends while sneaking
 		 */
 		default boolean climbable(World world, int x, int y, int z) {
+			return false;
+		}
+
+		/**
+		 * @return whether the block at that position is a scaffolding a body climbs by
+		 *         holding jump or sneak; not a bottom block, which is a plain floor
+		 */
+		default boolean scaffolding(World world, int x, int y, int z) {
 			return false;
 		}
 
@@ -421,6 +451,16 @@ public final class PathWalker {
 			// sneaking: it does not slide on its own.
 			var material = data.getMaterial();
 			return material != Material.SCAFFOLDING && Tag.CLIMBABLE.isTagged(material);
+		}
+
+		@Override
+		public boolean scaffolding(World world, int x, int y, int z) {
+			var data = data(world, x, y, z);
+			// The same read a search makes of the same block (BlockModel is the one
+			// model): only a scaffold of a grounded column, neither a bottom block nor
+			// water.
+			return data != null && data.getMaterial() == Material.SCAFFOLDING
+					&& BlockModel.read(data, world).kind() == Kind.SCAFFOLD;
 		}
 
 		@Override
@@ -508,7 +548,23 @@ public final class PathWalker {
 		TRAVERSE,
 
 		/** Release every key: the cursor is a climb point below it, off the ground. */
-		SLIDE
+		SLIDE,
+
+		/**
+		 * Hold jump, and forward toward the cell's centre while the body's box overlaps
+		 * a neighbour: the cursor is a climb point one level above in the column of the
+		 * scaffolding the body's feet are in, which takes it up while the jump is held.
+		 */
+		SCAFFOLD_UP,
+
+		/**
+		 * Hold sneak once its box is inside the cell, and walk unsneaked toward the
+		 * cell's centre while it still overlaps a neighbour: the cursor is a climb
+		 * point one level below, in the scaffolding under the body's feet, which lets
+		 * it sink into while the sneak is held and stands it on the top of the next
+		 * once released.
+		 */
+		SCAFFOLD_DOWN
 	}
 
 	/**
@@ -868,7 +924,9 @@ public final class PathWalker {
 	 * before it below it in the same column, so its own physics slide it down the
 	 * ladder to the path before it walks. Once the body has stood on the ground in
 	 * this walk, the rule never fires again: a jump rising through a ladder keeps
-	 * driving.
+	 * driving. Scaffolding is not {@link Clearance#climbable}: a body in a column
+	 * of it stands on the block under its feet and slides nowhere, it descends by
+	 * sneaking ({@link Climb#SCAFFOLD_DOWN}).
 	 */
 	private boolean descending(int level, boolean onGround, Location location) {
 		if (landed || onGround) {
@@ -902,12 +960,25 @@ public final class PathWalker {
 	 * column, toward it when the cursor is the exit above the column beside the
 	 * body (and leaping for it when the climb alone never reaches that floor), and
 	 * into the wall it climbs when the cursor is a climb point beside it on its own
-	 * level. A vine hanging with no face to press into climbs nothing.
+	 * level. A vine hanging with no face to press into climbs nothing. Scaffolding
+	 * is none of that: it holds no body to press and slides none, so a body whose
+	 * cursor is a climb point straight above or below it in its own column, feet in
+	 * a scaffold or standing on one, climbs it on the jump or the sneak key, and
+	 * walks toward the cell's centre while its box still overlaps a neighbour.
 	 */
 	private Climb climb(Location location, int level, boolean onGround) {
 		var world = track.world();
 		int x = location.getBlockX();
 		int z = location.getBlockZ();
+		if (track.xs()[cursor] == x && track.zs()[cursor] == z && track.climbs()[cursor]) {
+			int dy = track.ys()[cursor] - level;
+			if (dy == 1 && clearance.scaffolding(world, x, level, z)) {
+				return Climb.SCAFFOLD_UP;
+			}
+			if (dy == -1 && clearance.scaffolding(world, x, level - 1, z)) {
+				return Climb.SCAFFOLD_DOWN;
+			}
+		}
 		if (!clearance.climbable(world, x, level, z)) {
 			return entering(world, x, z, level);
 		}
@@ -1125,16 +1196,21 @@ public final class PathWalker {
 	/**
 	 * Whether the step from point {@code i - 1} to point {@code i} climbs a column:
 	 * both stand in the same column one level apart, and the feet block of either
-	 * end is climbable (the move onto a floor beside a column's top reads as a step
-	 * up: only a {@link HintedPathResult} hint names it a climb, and the walker
-	 * needs nothing from it, it holds forward toward that point all the same).
+	 * end is climbable or scaffolding, or the lower end stands on scaffolding (the
+	 * move onto a floor beside a column's top reads as a step up: only a
+	 * {@link HintedPathResult} hint names it a climb, and the walker needs nothing
+	 * from it, it holds forward toward that point all the same).
 	 */
 	private boolean infersClimb(int[] xs, int[] ys, int[] zs, int i, World world) {
 		if (xs[i] != xs[i - 1] || zs[i] != zs[i - 1] || Math.abs(ys[i] - ys[i - 1]) != 1) {
 			return false;
 		}
+		int lower = ys[i] < ys[i - 1] ? i : i - 1;
 		return clearance.climbable(world, xs[i], ys[i], zs[i])
-				|| clearance.climbable(world, xs[i - 1], ys[i - 1], zs[i - 1]);
+				|| clearance.climbable(world, xs[i - 1], ys[i - 1], zs[i - 1])
+				|| clearance.scaffolding(world, xs[i], ys[i], zs[i])
+				|| clearance.scaffolding(world, xs[i - 1], ys[i - 1], zs[i - 1])
+				|| clearance.scaffolding(world, xs[lower], ys[lower] - 1, zs[lower]);
 	}
 
 	/**
@@ -1493,12 +1569,13 @@ public final class PathWalker {
 		boolean jump;
 		Movement movement;
 		boolean sneak = sneaking(location, level);
+		boolean forward = true;
 		if (climb != Climb.NONE) {
 			// Up the column, or onto the floor above its top: forward only. Sprint
 			// throws the body past the exit and sneak stops it on the rungs. A jump
-			// belongs to three of them only: into a column no walk reaches, across the
-			// corner into one hung over a shaft, and for the floor above a column whose
-			// top the climb alone never clears.
+			// belongs to four of them only: into a column no walk reaches, across the
+			// corner into one hung over a shaft, for the floor above a column whose top
+			// the climb alone never clears, and up a scaffolding column.
 			if (climb == Climb.PRESS || climb == Climb.TRAVERSE || climb == Climb.RISE) {
 				var faces = clearance.climbFaces(track.world(), location.getBlockX(), level, location.getBlockZ());
 				yaw = climb == Climb.PRESS ? pressYaw(faces) : pressYaw(faces, dx, dz);
@@ -1509,8 +1586,17 @@ public final class PathWalker {
 				}
 			}
 			movement = Movement.WALK;
-			jump = climb == Climb.ENTER || climb == Climb.JUMP_IN || climb == Climb.RISE;
-			sneak = false;
+			jump = climb == Climb.ENTER || climb == Climb.JUMP_IN || climb == Climb.RISE || climb == Climb.SCAFFOLD_UP;
+			// A scaffolding climb is steering only: the body rides the column it stands
+			// in. A body reached at its edge rides nothing (review pass 1, #3): the
+			// neighbour's block above the void squeezes its box back out of the column, so
+			// until the box is inside it walks the way it is already aimed, into the cell's
+			// centre. Going down it walks unsneaked: a sneaking body gets no step, so the
+			// block it came off catches it at the column's edge and it never sinks.
+			boolean scaffolding = climb == Climb.SCAFFOLD_UP || climb == Climb.SCAFFOLD_DOWN;
+			boolean inside = Math.abs(dx) <= CELL_CENTRE_EDGE && Math.abs(dz) <= CELL_CENTRE_EDGE;
+			sneak = climb == Climb.SCAFFOLD_DOWN && inside;
+			forward = !scaffolding || !inside;
 		} else if (sneak) {
 			// A sneaking body walks: no sprint, no jump.
 			movement = Movement.WALK;
@@ -1537,7 +1623,7 @@ public final class PathWalker {
 					&& stepNeedsJump(cursor, location);
 			jump = step || movement == Movement.SPRINT_JUMP;
 		}
-		writeMovement(yaw, true, jump, movement != Movement.WALK, sneak);
+		writeMovement(yaw, forward, jump, movement != Movement.WALK, sneak);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;

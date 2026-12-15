@@ -7,15 +7,43 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import java.util.List;
+import org.bukkit.Material;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
 import org.junit.jupiter.api.Test;
 
 /**
  * Story 7.8: blocks read by their collision shape, from hand-built boxes (the
  * vanilla shapes, in block coordinates), with no server. Story 7.18: the
- * horizontal footprint of those boxes, and the gap left past a post.
+ * horizontal footprint of those boxes, and the gap left past a post. Story
+ * 7.15: scaffolding read by its block states, which no shape tells.
  */
 class BlockModelTest {
+
+	@Test
+	void scaffoldingIsReadByItsBottomAndItsWater() {
+		// Story 7.15: a hanging scaffolding block (bottom=false) is the kind a body
+		// hangs in, a full-height floor to the cell above; the bottom block of a
+		// column, or water in a hanging one, reads as it did before.
+		assertEquals(Reading.SCAFFOLD, BlockModel.read(scaffold(false, false), null));
+		assertEquals(Reading.FULL_FLOOR, BlockModel.read(scaffold(true, false), null));
+		assertEquals(Reading.BLOCKED, BlockModel.read(scaffold(false, true), null));
+		assertEquals(0, BlockModel.climbFaces(scaffold(false, false), null), "scaffolding presses into no face");
+	}
+
+	/**
+	 * A scaffolding block state, as the material switch reads it, with no server.
+	 */
+	private static BlockData scaffold(boolean bottom, boolean waterlogged) {
+		return (BlockData) java.lang.reflect.Proxy.newProxyInstance(BlockModelTest.class.getClassLoader(),
+				new Class<?>[]{org.bukkit.block.data.type.Scaffolding.class},
+				(proxy, method, args) -> switch (method.getName()) {
+					case "getMaterial" -> Material.SCAFFOLDING;
+					case "isBottom" -> bottom;
+					case "isWaterlogged" -> waterlogged;
+					default -> null;
+				});
+	}
 
 	private static BoundingBox box(double x1, double y1, double z1, double x2, double y2, double z2) {
 		return new BoundingBox(x1, y1, z1, x2, y2, z2);

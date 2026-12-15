@@ -301,6 +301,9 @@ class PathWalkerTest {
 	/** The faces a body in {@link #climbable} blocks presses into, by "x y z". */
 	private final Map<String, Integer> climbFaces = new HashMap<>();
 
+	/** Blocks of the fake world a body climbs with jump or sneak, by "x y z". */
+	private final Set<String> scaffolding = new HashSet<>();
+
 	/**
 	 * Blocks of the fake world that are neither floors nor passable, by "x y z".
 	 */
@@ -352,6 +355,11 @@ class PathWalkerTest {
 		@Override
 		public int climbFaces(World w, int x, int y, int z) {
 			return climbFaces.getOrDefault(x + " " + y + " " + z, 0);
+		}
+
+		@Override
+		public boolean scaffolding(World w, int x, int y, int z) {
+			return scaffolding.contains(x + " " + y + " " + z);
 		}
 
 		@Override
@@ -3022,5 +3030,200 @@ class PathWalkerTest {
 		body.at(2.5, 2.5, 0.5);
 		assertEquals(WalkStatus.WALKING, vine.tick());
 		assertFalse(movement(body.applied()).contains("jump true"), "leapt out of a column with nothing to press");
+	}
+
+	// Story 7.15: scaffolding. A body in or on a scaffold column climbs it with the
+	// one key
+	// vanilla answers with: jump up, sneak down, never forward, never sprint.
+	// Scaffolding is
+	// not climbable: it holds nothing to press and slides nothing, and a
+	// same-column step one
+	// level up or down whose scaffold is under either end is a climb point even
+	// with no hint.
+
+	@Test
+	void aBodyClimbsUpScaffoldingWithJumpOnly() {
+		// A column of scaffolding on the floor: the cursor is the climb point straight
+		// above, in the body's own column, and its feet block is a scaffold. At the
+		// fastest pace the climb still writes nothing but jump: forward would walk the
+		// body out of the cell, sprint throws it past the next level, sneak stops it.
+		scaffolding.add("2 0 0");
+		scaffolding.add("2 1 0");
+		scaffolding.add("2 2 0");
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		body.onGround = true;
+		body.at(2.5, 0.5, 0.5);
+		walker.follow(new Hinted(path(2, 0, 0, 2, 1, 0, 2, 2, 0, 3, 2, 0), Set.of(), Set.of(1, 2)));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(List.of("heading 0.0", "forward false", "backward false", "left false", "right false", "jump true",
+				"sneak false", "sprint false"), movement(body.applied()), "not jump alone up the scaffolding");
+		// The jump takes the body into cell 1: the next point is still above, jump
+		// held.
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertTrue(movement(body.applied()).contains("jump true"), "released jump below its climb point");
+		// Into the top cell the cursor is no longer in the column above: the jump comes
+		// off, and the body walks the exit on foot.
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		var exit = movement(body.applied());
+		assertTrue(exit.contains("forward true"), "would not walk off the column's top: " + exit);
+		assertFalse(exit.contains("jump true"), "jumped past the top of the column: " + exit);
+		assertFalse(exit.contains("sneak true"), "snuck on the way out: " + exit);
+	}
+
+	@Test
+	void aBodySinksDownScaffoldingWithSneakOnly() {
+		// The same column coming down: the cursor is the climb point straight below and
+		// a scaffold is under the body's feet, so sneak alone sinks it into the cell.
+		// It
+		// is no slide, the 7.10 release would hang the body in a block that stands it:
+		// even off the ground the keys are written, sneak held and forward up.
+		scaffolding.add("2 0 0");
+		scaffolding.add("2 1 0");
+		scaffolding.add("2 2 0");
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		body.onGround = false;
+		body.at(2.5, 3.5, 0.5);
+		walker.follow(new Hinted(path(2, 3, 0, 2, 2, 0, 2, 1, 0, 2, 0, 0, 3, 0, 0), Set.of(), Set.of(1, 2, 3)));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(
+				List.of("heading 0.0", "forward false", "backward false", "left false", "right false", "jump false",
+						"sneak true", "sprint false"),
+				movement(body.applied()), "not sneak alone down the scaffolding");
+		// Sunk into cell 2, the cursor is cell 1 below: sneak stays held all the way.
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertTrue(movement(body.applied()).contains("sneak true"), "released sneak above its climb point");
+		// The last climb reached at the column's foot, the cursor steps out beside it:
+		// the sneak comes off and the body walks.
+		body.onGround = true;
+		body.at(2.5, 0.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		var exit = movement(body.applied());
+		assertTrue(exit.contains("forward true"), "sank past the column's foot: " + exit);
+		assertFalse(exit.contains("sneak true"), "still sneaking off the last scaffold: " + exit);
+		assertFalse(exit.contains("jump true"), "leapt off the column's foot: " + exit);
+	}
+
+	@Test
+	void scaffoldingStepsAreClimbsWithoutHints() {
+		// A path with no hint at all up a scaffold column: its one-level column steps
+		// are climb points from the blocks alone, and the body jumps them.
+		scaffolding.add("2 0 0");
+		scaffolding.add("2 1 0");
+		var walker = walker();
+		body.onGround = true;
+		body.at(2.5, 0.5, 0.5);
+		walker.follow(path(2, 0, 0, 2, 1, 0, 2, 2, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		var up = movement(body.applied());
+		assertTrue(up.contains("jump true"), "did not infer the scaffolding climb: " + up);
+		assertFalse(up.contains("forward true"), "steered up an inferred climb: " + up);
+	}
+
+	@Test
+	void aStepOntoScaffoldingFromAboveIsInferredByItsFloor() {
+		// A point one down from the body, not scaffold itself but standing on a
+		// scaffold: the move down to it is an inferred climb too, reached in the air
+		// with no landing. A scaffold under the lower end is what it stands on.
+		scaffolding.add("2 0 0");
+		body.onGround = false;
+		body.at(2.5, 1.2, 0.5);
+		var walker = walker();
+		walker.follow(path(2, 2, 0, 2, 1, 0));
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the step down onto the scaffold wanted a landing");
+		// The same path with no scaffold under the point: a plain drop, landed in.
+		scaffolding.clear();
+		var plain = walker();
+		plain.follow(path(2, 2, 0, 2, 1, 0));
+		assertEquals(WalkStatus.WALKING, plain.tick(), "reached a bare drop in the air");
+	}
+
+	@Test
+	void aBodyStoodInScaffoldingIsDrivenNotSlid() {
+		// Scaffolding is not climbable: the body inside the column, cursor beside it on
+		// its own level, walks it as an ordinary floor. Off the ground it drives on,
+		// the
+		// slide rule does not release its keys on a scaffold.
+		scaffolding.add("2 1 0");
+		scaffolding.add("2 2 0");
+		var walker = walker();
+		body.onGround = false;
+		body.at(2.5, 2.5, 0.5);
+		walker.follow(path(2, 2, 0, 3, 2, 0, 4, 2, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()), "released or jumped on a scaffold");
+	}
+
+	@Test
+	void aBodyEnteredEdgeFirstInScaffoldingWalksToItsCentre() {
+		// Review pass 1, #3: a body walked onto a column's top from a ledge reaches its
+		// climb point with its box still over the neighbour it came from, and the
+		// scaffold's own cube squeezes it back out of the column. Off the cell's centre
+		// it climbs and walks the way it is aimed, into that centre; once its box is
+		// inside the block the climb is one key again. Going down it walks the edge
+		// unsneaked, since a sneaking body gets no step and the ledge catches it there.
+		scaffolding.add("2 0 0");
+		scaffolding.add("2 1 0");
+		scaffolding.add("2 2 0");
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		body.onGround = false;
+		body.at(2.2, 3.5, 0.5);
+		walker.follow(new Hinted(path(2, 3, 0, 2, 2, 0, 2, 1, 0, 2, 0, 0), Set.of(), Set.of(1, 2, 3)));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		var edge = movement(body.applied());
+		assertFalse(edge.contains("sneak true"), "sank against the ledge it came off: " + edge);
+		assertTrue(edge.contains("forward true"), "released forward with its box over the neighbour: " + edge);
+		assertTrue(edge.contains("heading -90.0"), "did not walk into the cell's centre: " + edge);
+		assertFalse(edge.contains("jump true"), "leapt down the scaffolding: " + edge);
+		assertFalse(edge.contains("sprint true"), "sprinted inside the column: " + edge);
+		// A hair inside the block, the walk comes off and the sneak alone sinks it.
+		body.at(2.4, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		var centre = movement(body.applied());
+		assertTrue(centre.contains("sneak true"), "released sneak inside the cell: " + centre);
+		assertFalse(centre.contains("forward true"), "walked on with its box inside the block: " + centre);
+		// Going up, the same: a body whose box crosses the wall it entered through
+		// jumps
+		// and walks to the centre, never out of the column.
+		scaffolding.add("2 3 0");
+		body.onGround = true;
+		body.at(2.2, 0.5, 0.5);
+		var up = walker();
+		up.setPace(Pace.FASTEST);
+		up.follow(new Hinted(path(2, 0, 0, 2, 1, 0, 2, 2, 0), Set.of(), Set.of(1, 2)));
+		assertEquals(WalkStatus.WALKING, up.tick());
+		var rising = movement(body.applied());
+		assertTrue(rising.contains("jump true"), "did not climb from the cell's edge: " + rising);
+		assertTrue(rising.contains("forward true"), "released forward with its box over the neighbour: " + rising);
+		assertTrue(rising.contains("heading -90.0"), "did not walk into the cell's centre: " + rising);
+		assertFalse(rising.contains("sprint true"), "sprinted inside the column: " + rising);
+	}
+
+	@Test
+	void aScaffoldingDescentIsInferredWithoutHints() {
+		// The column coming down with no hint at all: the step one level down whose
+		// scaffold is under the body's feet is an inferred climb like the step up, and
+		// the body sinks it on sneak, never asking for a landing.
+		scaffolding.add("2 0 0");
+		scaffolding.add("2 1 0");
+		scaffolding.add("2 2 0");
+		var walker = walker();
+		body.onGround = true;
+		body.at(2.5, 3.5, 0.5);
+		walker.follow(path(2, 3, 0, 2, 2, 0, 2, 1, 0, 2, 0, 0));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		var down = movement(body.applied());
+		assertTrue(down.contains("sneak true"), "did not infer the scaffolding descent: " + down);
+		assertFalse(down.contains("forward true"), "steered down an inferred descent: " + down);
+		assertFalse(down.contains("jump true"), "leapt down the scaffolding: " + down);
+		// Held level after level, to the column's foot.
+		body.at(2.5, 2.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertTrue(movement(body.applied()).contains("sneak true"), "released sneak above its climb point");
 	}
 }
