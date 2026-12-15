@@ -169,18 +169,20 @@ import java.util.Arrays;
  * wall's top course, too low to stand in but high enough to stand on), the
  * climb goes one block further, to the feet above that floor. No diagonal walk,
  * step or jump leaves a column, and one enters a column diagonally only as a
- * jump from a standable cell into a foot with no floor under it, since the
- * shaft below it leaves no cell to walk to. And a body with no floor under it
- * leaves the column by climbing or by a drop, never by a gap jump: a player
- * steps off a rung the moment the fall beats sliding (Story 7.15's decision),
- * while the clamp that keeps its horizontal speed down in a climbable block
- * would cripple the leap. That clamp is why Story 7.16 measures the leap off a
- * rung apart: a body does leave a column by a straight <em>climb jump</em>,
- * hinted {@link PathMove#PARKOUR}, onto the same level or a lower one within
- * {@link #MAX_PARKOUR_GAP} columns (see its own paragraph above). A column is
- * entered through the side its press faces look out of: crossing into a
- * ladder's own leaf stays refused, while the wall the leaf is against is free
- * to press into (see {@link #crosses}).
+ * jump from a standable cell into a foot over a shaft: the cell under it is no
+ * place to walk from, neither a block the body stands on nor a cell a floor
+ * holds up (the leaf of an open trapdoor under the foot holds the body at the
+ * foot's own level, where the leap lands, and leaves no cell under it to walk
+ * to). And a body with no floor under it leaves the column by climbing or by a
+ * drop, never by a gap jump: a player steps off a rung the moment the fall
+ * beats sliding (Story 7.15's decision), while the clamp that keeps its
+ * horizontal speed down in a climbable block would cripple the leap. That clamp
+ * is why Story 7.16 measures the leap off a rung apart: a body does leave a
+ * column by a straight <em>climb jump</em>, hinted {@link PathMove#PARKOUR},
+ * onto the same level or a lower one within {@link #MAX_PARKOUR_GAP} columns
+ * (see its own paragraph above). A column is entered through the side its press
+ * faces look out of: crossing into a ladder's own leaf stays refused, while the
+ * wall the leaf is against is free to press into (see {@link #crosses}).
  *
  * <p>
  * A scaffolding block that stands on something (vanilla's {@code bottom=false})
@@ -857,11 +859,13 @@ final class AStarSearch {
 				diagonalDrop(current, x, y, z, nx, nz);
 				continue;
 			}
-			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && !holds(nx, y - 1, nz)
+			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && hangsOverAShaft(nx, y - 1, nz)
 					&& jumpsIn(x, y, z, nx, nz, DX[i], DZ[i])) {
 				// Into a column's foot across a corner: the shaft under it leaves no cell
 				// to stand on, so the walk into it is never straight. A jumped diagonal
-				// into the rungs, and the only diagonal a column ever takes.
+				// into the rungs, and the only diagonal a column ever takes. The leaf the
+				// foot stands on (Story 7.16's open trapdoor) is a floor to it and no place
+				// to walk from, so the leap stays the way in.
 				relax(current, nx, y, nz, PathMove.CLIMB, DIAGONAL_COST + (STEP_UP_COST - WALK_COST));
 				continue;
 			}
@@ -1160,6 +1164,18 @@ final class AStarSearch {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Whether the cell under a column's foot leaves no place to stand, so the leap
+	 * across a corner is the only way into the rungs (Story 7.14): neither a block
+	 * the body walks up to, nor a cell a floor holds up. The top edge of a leaf
+	 * under the foot is no such place (Story 7.16's Hangar shaft): it holds the
+	 * body at the foot's own level, which is where the leap lands, and the shaft
+	 * under it leaves its cell nowhere to walk from.
+	 */
+	private boolean hangsOverAShaft(int x, int y, int z) {
+		return !grid.cell(x, y, z).floor() && !standable(x, y, z);
 	}
 
 	/**
