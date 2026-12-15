@@ -17,13 +17,15 @@ enum Cell {
 
 	/**
 	 * Neither a floor nor passable: outside the snapshot or in an unloaded chunk,
-	 * liquids, fence gates, hazards.
+	 * lava, fence gates, hazards.
 	 */
 	BLOCKED,
 
 	/**
 	 * The body passes through, only through its free faces (an open trapdoor, a
-	 * ladder, an iron door); not a floor.
+	 * ladder, an iron door); no {@link #floor()} of its own, though
+	 * {@link AStarSearch} counts the top edge of a plate one body stands beside (an
+	 * open trapdoor leaf, an iron door: not a climbable rung) as a floor to it.
 	 */
 	EDGE,
 
@@ -35,11 +37,17 @@ enum Cell {
 	/**
 	 * A scaffolding block a body hangs in: passable, and a floor to the cell above
 	 * its top. Vanilla's {@code bottom=false}, a block that stands on something:
-	 * one held up sideways over air is {@code bottom=true}, a full floor. Kept
-	 * last: {@link AStarSearch} packs a cell into 3 bits, which holds eight values,
-	 * this the seventh.
+	 * one held up sideways over air is {@code bottom=true}, a full floor.
 	 */
-	SCAFFOLD;
+	SCAFFOLD,
+
+	/**
+	 * Water: neither a floor nor passable, but a column a jump's arc may pass over,
+	 * since a body flies through it and lands on the far side (never into it: a bot
+	 * does not swim). Kept last: {@link AStarSearch} packs a cell into 3 bits,
+	 * which holds eight values, this the eighth.
+	 */
+	LIQUID;
 
 	/** @return whether the body passes this block only through some faces. */
 	boolean faced() {

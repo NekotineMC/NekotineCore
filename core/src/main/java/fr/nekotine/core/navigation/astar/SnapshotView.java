@@ -162,6 +162,7 @@ final class SnapshotView implements BlockView, CellGrid {
 			case BLOCKED -> Cell.BLOCKED;
 			case POST -> Cell.POST;
 			case SCAFFOLD -> Cell.SCAFFOLD;
+			case LIQUID -> Cell.LIQUID;
 		};
 	}
 }

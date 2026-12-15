@@ -118,13 +118,14 @@ public final class BlockModel {
 
 		/**
 		 * The body passes through, but only through its free faces (an open trapdoor, a
-		 * ladder, an iron door); not a floor.
+		 * ladder, an iron door); no floor of its own, though the top edge of a plate a
+		 * body stands beside holds one (see {@link AStarSearch}).
 		 */
 		EDGE,
 
 		/**
 		 * Neither a floor nor passable: no data (outside the world or an unloaded
-		 * chunk), liquids, fence gates, hazards.
+		 * chunk), lava and the liquids a body cannot fly over, fence gates, hazards.
 		 */
 		BLOCKED,
 
@@ -137,11 +138,19 @@ public final class BlockModel {
 		/**
 		 * A scaffolding block that stands on something (vanilla's
 		 * {@code bottom=false}): the body passes through it, and its top is a floor to
-		 * the cell above, which it holds at 1.0. Kept last: {@link Cell#SCAFFOLD} and
-		 * {@link AStarSearch}'s packed cell hold eight values, the grid reads seven
+		 * the cell above, which it holds at 1.0.
+		 */
+		SCAFFOLD,
+
+		/**
+		 * Water: neither a floor nor passable, but a column a jump may pass over, since
+		 * a body flies through it and lands on the far side; a bot never lands in it.
+		 * Lava and the other hazards stay {@link #BLOCKED}: a body does not swim, and
+		 * it does not survive the crossing. Kept last: {@link Cell} and
+		 * {@link AStarSearch}'s packed cell hold eight values, the grid reads eight
 		 * kinds.
 		 */
-		SCAFFOLD
+		LIQUID
 	}
 
 	/**
@@ -205,6 +214,9 @@ public final class BlockModel {
 
 		/** A blocked block. */
 		public static final Reading BLOCKED = new Reading(Kind.BLOCKED, 1, 1, 0);
+
+		/** Water: a column a jump passes over, never a place to stand. */
+		public static final Reading LIQUID = new Reading(Kind.LIQUID, 1, 1, 0);
 	}
 
 	private BlockModel() {
@@ -241,7 +253,9 @@ public final class BlockModel {
 		}
 		var material = data.getMaterial();
 		switch (material) {
-			case WATER, LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
+			case WATER :
+				return Reading.LIQUID;
+			case LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
 					SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, COBWEB, POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE,
 					POINTED_DRIPSTONE, SULFUR_SPIKE, MOVING_PISTON, BAMBOO :
 				return Reading.BLOCKED;
