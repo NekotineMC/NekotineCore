@@ -3128,4 +3128,229 @@ class AStarSearchTest {
 					"crossed the corridor over " + forbidden + ", which the rule forbids: " + points(result));
 		}
 	}
+
+	// Story 7.16: the neo, the climb jump, the gap over water and the leaf edge
+	// (Package A3). The neo swings round a full pillar on the take-off's row or
+	// file;
+	// the climb jump leaves a ladder or vine; the Jardin's landing holds a leaf on
+	// its
+	// far edge, over a pond column.
+
+	/** The neo's take-off, and its landing: 2 along one axis, 1 along the other. */
+	private static final Point NEO_FROM = new Point(1, 1, 1);
+
+	private static final Point NEO_LANDING = new Point(3, 1, 2);
+
+	/**
+	 * The neo's pillar on the take-off's row: a full block at (2,1,1), feet and
+	 * head.
+	 */
+	private static Grid neoRow() {
+		return diagonalGap(2, 1).solid(2, 1, 1, 2, 2, 1);
+	}
+
+	/** The same neo with its pillar on the take-off's file: (1,1,2). */
+	private static Grid neoFile() {
+		return diagonalGap(2, 1).solid(1, 1, 2, 1, 2, 2);
+	}
+
+	@Test
+	void aNeoSwingsRoundAPillarOnTheTakeOffsRowOrFile() {
+		// The matrix's Neo row: a 1-wide wall between the take-off and the landing, on
+		// one axis, with the side column beside it clear. Either way round the pillar
+		// is one PARKOUR point at the sprint paces, costed its planar distance.
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			for (var grid : List.of(neoRow(), neoFile())) {
+				var result = search(grid, PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+				var message = "the neo at " + pace + ": " + points(result) + " " + List.of(result.moves());
+				assertTrue(result.reached(), "not hopped: " + message);
+				assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), "wrong landing: " + message);
+				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+						"wrong moves: " + message);
+				assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, "wrong cost: " + message);
+			}
+		}
+	}
+
+	@Test
+	void aNeoIsNotJumpedWhenBothSideColumnsAreBlocked() {
+		// The matrix's Neo blocked side row: a wall on each side of the pillar, the one
+		// beside the landing's line and the one on the far side of the pillar, so no
+		// side column is clear to swing round. The three walls are walked round.
+		var grid = neoRow().solid(2, 1, 2, 2, 2, 2).solid(2, 1, 0, 2, 2, 0);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(List.of(), parkourJumps(result), "a neo swung past blocked sides: " + List.of(result.moves()));
+		assertFalse(hops(result, NEO_FROM, NEO_LANDING), "hopped a neo with both sides blocked: " + points(result));
+		assertTrue(result.reached(), "no way round the three walls: " + points(result));
+	}
+
+	@Test
+	void noNeoThroughALeafOrAgainstTheRule() {
+		// The matrix's Through a leaf and Rule forbids rows for the neo: a leaf in the
+		// swept side column is no void to fly over, and a rule that forbids any swept
+		// cell (the side, the pillar, the open column, the landing) refuses the neo.
+		var leaf = neoRow().shape(BlockModelTest.DOOR_NORTH, 2, 1, 2);
+		var through = search(leaf, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertFalse(hops(through, NEO_FROM, NEO_LANDING), "hopped a neo through a leaf: " + points(through));
+		for (var forbidden : List.of(new Point(2, 1, 1), new Point(2, 1, 2), new Point(1, 1, 2), new Point(3, 1, 2))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(neoRow(), rule, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+			assertFalse(hops(result, NEO_FROM, NEO_LANDING),
+					"hopped a neo over " + forbidden + ", which the rule forbids: " + points(result));
+		}
+	}
+
+	@Test
+	void aNeoBeyondTheWalkingReachIsNotJumpedWalking() {
+		// The matrix's WALK pace row for the neo: a landing 3 along and 1 across is
+		// 2.36 cells of box past the take-off, beyond the 1.85 a walking body clears
+		// and within the sprint reach. Walking, the search finds no PARKOUR move.
+		var far = new Point(4, 1, 2);
+		var grid = diagonalGap(3, 1).solid(2, 1, 1, 2, 2, 1);
+		var sprint = search(grid, PathRule.ANY, Pace.FASTEST, NEO_FROM, far);
+		assertEquals(List.of(NEO_FROM, far), points(sprint), "not hopped at FASTEST: " + points(sprint));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(sprint.moves()),
+				"wrong moves at FASTEST: " + List.of(sprint.moves()));
+		var walked = search(grid, PathRule.ANY, Pace.WALK, NEO_FROM, far);
+		assertEquals(List.of(), parkourJumps(walked), "a neo beyond the walking reach was leapt: " + points(walked));
+		assertFalse(hops(walked, NEO_FROM, far), "hopped a neo at WALK: " + points(walked));
+	}
+
+	/**
+	 * A vine on the corridor (0,1,2) to (0,3,2), climbable and pressing east, over
+	 * a 1-block gap at z 3: the climb cell a leap leaves from.
+	 */
+	private static Grid vineTakeOff() {
+		return new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 1, 3, 2, BlockModel.EAST);
+	}
+
+	@Test
+	void aClimbJumpLeavesAVineForTheLandingTwoBlocksOut() {
+		// The matrix's Climb jump row: a climbable column whose landing sits 2 blocks
+		// from it (one gap column between), on the same level. The body leaves the
+		// vine itself, so the jump's first point is the climb cell. The 1-block leap is
+		// inside the walking reach too.
+		var from = new Point(0, 1, 2);
+		var landing = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(vineTakeOff(), PathRule.ANY, pace, from, landing);
+			var message = "the vine leap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not leapt: " + message);
+			assertEquals(List.of(from, landing), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+		// Through a leaf: a trapdoor's leaf in the gap column is a block the leap hits.
+		var leaf = vineTakeOff().shape(BlockModelTest.DOOR_NORTH, 0, 1, 3);
+		assertFalse(hops(search(leaf, PathRule.ANY, Pace.FASTEST, from, landing), from, landing),
+				"leapt through a leaf in the gap");
+		// Rule forbids: the gap column refused, the leap is not made.
+		PathRule forbidGap = (view, x, y, z) -> !(x == 0 && y == 1 && z == 3);
+		assertFalse(hops(search(vineTakeOff(), forbidGap, Pace.FASTEST, from, landing), from, landing),
+				"leapt over a column the rule forbids");
+	}
+
+	@Test
+	void aClimbJumpOverAWiderGapLeapsOnlyAtSprint() {
+		// WALK pace row for the climb jump: a leap 3 blocks out (two gap columns) is
+		// beyond the walking reach, so the sprint paces leap it and a walking body does
+		// not.
+		var grid = new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 4).vine(0, 1, 3, 2, BlockModel.EAST);
+		var from = new Point(0, 1, 2);
+		var landing = new Point(0, 1, 5);
+		var sprint = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
+		assertTrue(hops(sprint, from, landing), "the 3-block leap was not made: " + points(sprint));
+		var walked = search(grid, PathRule.ANY, Pace.WALK, from, landing);
+		assertFalse(hops(walked, from, landing), "the 3-block leap was made walking: " + points(walked));
+	}
+
+	@Test
+	void aClimbJumpLeavesALadderAwayFromItsWall() {
+		// The same leap off a ladder nailed to a wall: the body presses east into it
+		// and leaps west, over the open column at x 2, onto the floor at x 1.
+		var grid = new Grid(5, 0).solid(4, 1, 0, 5, 3, 0).ladder(3, 1, 3, 0, BlockModel.EAST).set(Cell.OPEN, 2, 0, 0, 2,
+				0, 0);
+		var from = new Point(3, 1, 0);
+		var landing = new Point(1, 1, 0);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
+		assertEquals(List.of(from, landing), points(result), "the ladder leap: " + points(result));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"wrong moves: " + List.of(result.moves()));
+		assertEquals(parkourCost(Pace.FASTEST, 2), result.cost(), 1e-9, "the ladder leap's cost");
+	}
+
+	@Test
+	void aClimbJumpLandsOneLevelLower() {
+		// The matrix's Climb jump row, same level or lower: a vine from feet 2 over a
+		// 1-block gap, the landing a block lower on the far floor.
+		var grid = new Grid(0, 12).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 2, 3, 2,
+				BlockModel.EAST);
+		var from = new Point(0, 2, 2);
+		var landing = new Point(0, 1, 4);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
+		assertEquals(List.of(from, landing), points(result), "the lower leap: " + points(result));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"wrong moves: " + List.of(result.moves()));
+	}
+
+	/**
+	 * The Jardin's pond: a 1-block gap whose column is water two levels under the
+	 * take-off's feet (the take-off's floor at y 1, the water at y 0), and the
+	 * landing (0,2,0) a cell holding an open trapdoor's leaf on its north edge, the
+	 * leaf's top the floor the body lands on. The jump comes from the south, so the
+	 * leaf is on the far edge.
+	 */
+	private static Grid pond() {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1)
+				.shape(BlockModelTest.DOOR_NORTH, 0, 1, 0);
+	}
+
+	private static final Point POND_FROM = new Point(0, 2, 2);
+
+	private static final Point POND_LANDING = new Point(0, 2, 0);
+
+	@Test
+	void aOneBlockGapOverWaterIsJumpedOntoALeafsFarEdgeAtEveryPace() {
+		// The matrix's Gap over water row, the Jardin landing: jumped at every pace,
+		// the
+		// landing reached on the leaf's top. The straight gap is the 7.4 gap jump: the
+		// water column holds no floor to walk on, and the far-edge leaf is a floor.
+		for (var pace : Pace.values()) {
+			var result = search(pond(), PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			var message = "the water gap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not jumped: " + message);
+			assertEquals(List.of(POND_FROM, POND_LANDING), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(result.moves()),
+					"wrong moves: " + message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+		// Through a leaf in the gap column: a block the leap hits, so no jump.
+		var leaf = pond().shape(BlockModelTest.DOOR_NORTH, 0, 1, 1);
+		assertFalse(hops(search(leaf, PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM, POND_LANDING),
+				"jumped a leaf in the water gap");
+		// Rule forbids the water column: no jump over it.
+		PathRule forbidWater = (view, x, y, z) -> !(x == 0 && y == 2 && z == 1);
+		assertFalse(hops(search(pond(), forbidWater, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM, POND_LANDING),
+				"jumped over a column the rule forbids");
+	}
+
+	@Test
+	void aLeafsTopEdgeIsStoodOnWalkedAlongAndDroppedOff() {
+		// The matrix's Leaf edge row: a row of three north-edge leaves at feet level,
+		// walled off on both sides at feet height, so the top edge is the only way
+		// along. The body stands on the first, walks the row and drops off its end.
+		var grid = new Grid(2, 6).solid(0, 1, 0, 0, 2, 6).solid(2, 1, 0, 2, 2, 6);
+		for (int z = 2; z <= 4; z++) {
+			grid.shape(BlockModelTest.DOOR_NORTH, 1, 1, z);
+		}
+		var from = new Point(1, 2, 2);
+		var to = new Point(1, 1, 5);
+		var result = search(grid, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "the leaf row was not walked: " + points(result));
+		var points = points(result);
+		assertEquals(from, points.getFirst(), "not stood on the leaf: " + points);
+		assertTrue(points.containsAll(List.of(new Point(1, 2, 3), new Point(1, 2, 4))),
+				"not walked along the leaf's top: " + points);
+		assertEquals(to, points.getLast(), "not dropped off the leaf: " + points);
+	}
 }

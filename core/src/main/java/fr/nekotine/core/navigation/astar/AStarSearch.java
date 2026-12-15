@@ -85,25 +85,27 @@ import java.util.Arrays;
  * near face. Four kinds use it. A <em>diagonal gap</em> lands off both axes, 1
  * to 3 cells on one and 1 to 2 on the other, over columns that are air or water
  * from the body's feet to above its head and hold no floor at its level: the
- * gap it flies. A <em>neo</em> is the same landing with one of those columns
- * blocked, on the take-off's own row or file: the wall the body swings past.
- * Both land on the take-off's level, and neither leaves a door, an edge cell or
- * a column. A <em>climb jump</em> is a straight gap out of a climbable cell, to
- * the same level or lower, over {@link #MAX_PARKOUR_GAP} columns rather than
- * {@link #MAX_GAP}: the clamp on its speed costs it the widest gap. A
- * <em>head-hitter</em> is any of these under a ceiling: the block above the
- * body's head needs no longer be air (a slab or a closed trapdoor leaves room
- * for the body alone, and a plate that fills its cell, an open leaf or a door,
- * caps it the same way, while a rung or a vine caps nothing and a wall, post or
- * no data stops the arc), and the capped apex decides how far and how high the
- * jump lands, so a low ceiling leaves a 1-block hop at {@link Pace#FASTEST} and
- * nothing at all at {@link Pace#WALK}: no walking body cleared a capped jump. A
- * gap column, straight or swept, may be water: a body flies over it, and lands
- * on the far side or not at all (it never lands in water, and lava is no gap
- * column). Faces are asked for as the body crosses them ({@link #entersFree}),
- * never ahead of a landing it stops at, which is what lets it land under an
- * open trapdoor leaf; and the rule allows every swept cell at the feet levels
- * the arc takes it through.
+ * gap it flies. A <em>neo</em> is the same landing with one of those columns a
+ * full block, on the take-off's own row or file: the wall the body swings past,
+ * read {@link Cell#BLOCKED} as a wall or {@link Cell#SOLID} as the course of a
+ * wall it stands in. Both land on the take-off's level, and neither leaves a
+ * door, an edge cell or a column. A <em>climb jump</em> is a straight gap out
+ * of a climbable cell, to the same level or lower, over
+ * {@link #MAX_PARKOUR_GAP} columns rather than {@link #MAX_GAP}: the clamp on
+ * its speed costs it the widest gap. A <em>head-hitter</em> is any of these
+ * under a ceiling: the block above the body's head needs no longer be air (a
+ * slab or a closed trapdoor leaves room for the body alone, and a plate that
+ * fills its cell, an open leaf or a door, caps it the same way, while a rung or
+ * a vine caps nothing and a wall, post or no data stops the arc), and the
+ * capped apex decides how far and how high the jump lands, so a low ceiling
+ * leaves a 1-block hop at {@link Pace#FASTEST} and nothing at all at
+ * {@link Pace#WALK}: no walking body cleared a capped jump. A gap column,
+ * straight or swept, may be water: a body flies over it, and lands on the far
+ * side or not at all (it never lands in water, and lava is no gap column).
+ * Faces are asked for as the body crosses them ({@link #entersFree}), never
+ * ahead of a landing it stops at, which is what lets it land under an open
+ * trapdoor leaf; and the rule allows every swept cell at the feet levels the
+ * arc takes it through.
  *
  * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
@@ -1350,11 +1352,16 @@ final class AStarSearch {
 	 * axes, over the columns the body sweeps between the two. The landing is 1 to 3
 	 * cells on each axis, never 3 on both, within the reach of a full apex, and on
 	 * the take-off's own level: a diagonal step up is a walked move or a straight
-	 * jump, never one of these. Every swept column is either void from the body's
-	 * feet to above its head, and one of them must be: there has to be a gap to
-	 * fly, or ground as level as the take-off's own floor with air over it, which
-	 * the body's box passes the same way; at most one column may be a wall, and
-	 * that only on the take-off's own row or file: it is the neo's pillar.
+	 * jump, never one of these. Every swept column is void from the body's feet to
+	 * above its head, and one of them must be: there has to be a gap to fly; or
+	 * ground as level as the take-off's own floor with air over it, which the
+	 * body's box flies past the same way. At most one column may be a wall, and
+	 * that only on the take-off's own row or file: it is the neo's pillar. Only a
+	 * line that swings no pillar, rides at most two columns of void beside its
+	 * ground and lands on ground the flight does not hang off may cut the
+	 * take-off's and landing's corners off its reach: the others rub the box on an
+	 * obstacle's face and cost the body's full offset, past what a walking body
+	 * reaches across.
 	 */
 	private void diagonalParkour(int current, int x, int y, int z, double top) {
 		double floor = y - 1 + top;
@@ -1397,7 +1404,8 @@ final class AStarSearch {
 		}
 		double rise = takeOffRise;
 		int walls = 0;
-		boolean hole = false;
+		int platforms = 0;
+		int voids = 0;
 		for (int i = 0; i <= a; i++) {
 			for (int j = 0; j <= b; j++) {
 				if (i == 0 && j == 0 || i == a && j == b) {
@@ -1411,16 +1419,16 @@ final class AStarSearch {
 						// A column to fly through: no jump.
 						return;
 					}
-					hole = true;
+					voids++;
 					column = ceilingRise(cx, cz, y, floor);
 				} else if (airOrWater(cx, cz, y, y + 1) && holds(cx, y - 1, cz)
 						&& y - 1 + grid.low(cx, y - 1, cz) <= floor + EPSILON) {
 					// The platform beside the line: ground as level as the floor the jump
 					// leaves, with air over it, is flown over as the hole itself is. It
 					// is the body's box that makes the diagonal a jump, not its corners.
+					platforms++;
 					column = ceilingRise(cx, cz, y, floor);
-				} else if (grid.cell(cx, y, cz) == Cell.BLOCKED && (i == 0 || j == 0) && ++walls <= 1
-						&& allowed(cx, y, cz)) {
+				} else if (neoPillar(cx, y, cz) && (i == 0 || j == 0) && ++walls <= 1 && allowed(cx, y, cz)) {
 					// The wall pillar beside the line: a full block whose face the body's
 					// box swings past, the one blocked column a neo clears. A leaf, a
 					// door, a post: no jump passes through one (Story 7.15's rule).
@@ -1437,16 +1445,44 @@ final class AStarSearch {
 				}
 			}
 		}
-		if (!hole) {
+		if (voids == 0) {
 			// A corner is no jump: where nothing is void under the line, the body walks
 			// the diagonal, and a hop priced as a jump would be the cheaper lie.
 			return;
+		}
+		if (walls > 0 || platforms > 0
+				&& (voids > 2 || airOrWater(lx + sx, lz, y - 1, y + 1) || airOrWater(lx, lz + sz, y - 1, y + 1))) {
+			// The margin the reach check above leaves a line belongs to a body flying a
+			// clear one: columns of void on both sides, or ground beside it that the
+			// flight runs along onto ground beyond its landing. A pillar swung past, a
+			// line over three columns of void, or a landing hanging over the gap it has
+			// just crossed rubs the body's box on the obstacle's own face: the hop then
+			// costs its offset entire, and only a sprinting body has reach that far.
+			if (offset - EPSILON > parkourReach) {
+				return;
+			}
 		}
 		double apex = Math.min(rise, ceilingRise(lx, lz, y, floor));
 		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset)) {
 			return;
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, offset * gapCostPerBlock);
+	}
+
+	/**
+	 * @return whether the column beside a neo's line is the pillar its body swings
+	 *         past: a full block, which the grid reads {@link Cell#BLOCKED} for a
+	 *         wall, a hazard or no data, and {@link Cell#SOLID} for the floor of
+	 *         the course it stands in (a stone wall's course reads SOLID: the cell
+	 *         is a floor to the body above it). A plate's leaf, a door, a post: the
+	 *         body's box hits them, no jump swings past one.
+	 */
+	private boolean neoPillar(int x, int y, int z) {
+		var cell = grid.cell(x, y, z);
+		if (cell == Cell.BLOCKED) {
+			return true;
+		}
+		return cell == Cell.SOLID && grid.low(x, y, z) >= 1 - EPSILON && grid.bottom(x, y, z) <= EPSILON;
 	}
 
 	/**
