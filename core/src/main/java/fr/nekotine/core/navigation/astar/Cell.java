@@ -30,7 +30,16 @@ enum Cell {
 	/**
 	 * A fence or a wall: not passable, not a floor; only a post move enters it.
 	 */
-	POST;
+	POST,
+
+	/**
+	 * A scaffolding block a body hangs in: passable, and a floor to the cell above
+	 * its top. Vanilla's {@code bottom=false}, a block that stands on something:
+	 * one held up sideways over air is {@code bottom=true}, a full floor. Kept
+	 * last: {@link AStarSearch} packs a cell into 3 bits, which holds eight values,
+	 * this the seventh.
+	 */
+	SCAFFOLD;
 
 	/** @return whether the body passes this block only through some faces. */
 	boolean faced() {
@@ -39,6 +48,11 @@ enum Cell {
 
 	/** @return whether the body's feet or head may be in this block. */
 	boolean passable() {
-		return this == OPEN || this == DOOR || this == EDGE;
+		return this == OPEN || this == DOOR || this == EDGE || this == SCAFFOLD;
+	}
+
+	/** @return whether the body stands on this block: a floor to the cell above. */
+	boolean floor() {
+		return this == SOLID || this == SCAFFOLD;
 	}
 }

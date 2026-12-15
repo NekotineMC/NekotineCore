@@ -42,7 +42,10 @@ public enum PathMove {
 	 * on a climb too: onto its top floor, onto a floor standing higher than the
 	 * climb leaves the body at the top (the body has to jump there), or onto the
 	 * floor under its last rung (the body slides off that rung, as under a ladder
-	 * hung above the floor).
+	 * hung above the floor). One level up out of a scaffolding block, or down into
+	 * the one under a body's feet, is a climb too: the body holds jump, or sneak,
+	 * alone; a scaffolding column is otherwise entered and left by walking, its
+	 * cells stand on one another like floors.
 	 */
 	CLIMB
 }

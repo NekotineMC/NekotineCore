@@ -41,7 +41,9 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.type.Door;
+import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.block.data.type.Wall;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
@@ -78,7 +80,13 @@ import org.junit.jupiter.api.Test;
  * the corner into a column over a shaft, and leaves the rungs for a slab floor
  * a block and a half above them. Story 7.18: it walks past fence and wall posts
  * standing on a 1-wide ledge, aimed into the gap beside them and never touching
- * one.
+ * one. Story 7.15: it climbs a grounded scaffolding column up on the jump key
+ * and sinks it back down on the sneak key, holds the column it starts in, walks
+ * in and out of it from a ledge, sinks the column whose top it walks onto from
+ * a ledge no fall reaches, and steps off its side onto the platform when the
+ * search costs the fall as cheaper; its ladder and vine descents take that same
+ * fall off the rungs, straight down or diagonally off a rung into the air
+ * beside the column.
  */
 class PathWalkerIT {
 
@@ -151,6 +159,11 @@ class PathWalkerIT {
 		 * written at the previous tick (from the previous tick's location).
 		 */
 		final List<Boolean> jumpHeld = new ArrayList<>();
+		/**
+		 * Per tick, before the walker ran: whether the bot held the sneak key, same lag
+		 * as {@link #jumpHeld}.
+		 */
+		final List<Boolean> sneakHeld = new ArrayList<>();
 		volatile Consumer<Walk> before = w -> {
 		};
 
@@ -170,6 +183,7 @@ class PathWalkerIT {
 			forwardHeld.add(bot.isForward());
 			sprinting.add(bot.player().isSprinting());
 			jumpHeld.add(bot.isJump());
+			sneakHeld.add(bot.isSneak());
 			var point = Point.of(location);
 			if (feet.isEmpty() || !feet.getLast().equals(point)) {
 				feet.add(point);
@@ -227,7 +241,12 @@ class PathWalkerIT {
 	 * the walk will start at.
 	 */
 	private static PathResult find(Location from, Location to, Pace pace) throws Exception {
-		return PaperServer.onMain(() -> finder().find(from, to, PathRule.ANY, pace)).get(10, TimeUnit.SECONDS);
+		return find(from, to, pace, PathRule.ANY);
+	}
+
+	/** The same search under the caller's {@code rule}. */
+	private static PathResult find(Location from, Location to, Pace pace, PathRule rule) throws Exception {
+		return PaperServer.onMain(() -> finder().find(from, to, rule, pace)).get(10, TimeUnit.SECONDS);
 	}
 
 	/**
@@ -1694,13 +1713,15 @@ class PathWalkerIT {
 	 * it at (0, {@code FEET_Y..+4}, -1): up, a bot spawned on the floor at dz -5 is
 	 * walked to the wall top at (0, {@code FEET_Y + 5}, 0) over a path entered at
 	 * the column's foot; down, a bot spawned on the wall top is walked back to the
-	 * floor at dz -5 through the top entry. With {@code atFoot} (an ascent) the bot
-	 * is instead spawned <em>in</em> the column's foot cell, standing on the floor
-	 * under it with its feet in the climb, and climbed from there. Both along the
-	 * A* path of {@code pace}. Asserts a clean walk (phases
-	 * {@code WALKING, ARRIVED}), that the bot's feet passed every column level on
-	 * the way, that it arrived at the goal, and that it took no
-	 * {@code PlayerFailMoveEvent} and no damage (it climbed and slid, never fell).
+	 * floor at dz -5, taking the column's top cells and, since Story 7.15, dropping
+	 * the rest of the way. With {@code atFoot} (an ascent) the bot is instead
+	 * spawned <em>in</em> the column's foot cell, standing on the floor under it
+	 * with its feet in the climb, and climbed from there. Both along the A* path of
+	 * {@code pace}. Asserts a clean walk (phases {@code WALKING, ARRIVED}), that
+	 * the bot's feet passed every column level on the way, that it arrived at the
+	 * goal, and that it took no {@code PlayerFailMoveEvent} and no damage (it
+	 * climbed, stepped off and landed, and never fell further than the search
+	 * allows).
 	 * <p>
 	 * A press is steered, so an ascent's feet must be <em>in</em> the column. A
 	 * descent releases every key, and a body that stepped into the column still
@@ -1734,10 +1755,28 @@ class PathWalkerIT {
 			// depend on how long the search takes to run.
 			var path = find(start, goal, pace);
 			assertTrue(path.canReachFinalPoint(), where + ": the column is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
 			var points = path.getPoints().stream().map(Point::of).toList();
-			for (int dy = 0; dy <= 4; dy++) {
-				assertTrue(points.contains(new Point(structure.cx, FEET_Y + dy, structure.cz - 1)),
-						where + ": the path misses column level " + dy + ": " + points);
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < points.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			if (up) {
+				for (int dy = 0; dy <= 4; dy++) {
+					assertTrue(points.contains(new Point(structure.cx, FEET_Y + dy, structure.cz - 1)),
+							where + ": the path misses column level " + dy + ": " + points);
+				}
+			} else {
+				// Story 7.15's decision: two climbs cost more than the fall they save, so the
+				// way down takes the rungs only off the wall top and leaves the column 3 levels
+				// above the floor. The drop, not the slide, is what brings the body to the
+				// ground, and the walker has to step off the rung and land.
+				assertTrue(points.contains(new Point(structure.cx, FEET_Y + 4, structure.cz - 1)),
+						where + ": the descent does not take the column: " + points);
+				assertFalse(points.contains(new Point(structure.cx, FEET_Y, structure.cz - 1)),
+						where + ": the descent still slides the whole column: " + points);
+				assertTrue(moves.subList(1, moves.size()).contains(PathMove.DROP),
+						where + ": the descent is not dropped: " + points + " " + moves);
 			}
 			register(events);
 			// Spawned, its health read and its walk ordered in one main-thread step, so
@@ -1991,10 +2030,14 @@ class PathWalkerIT {
 	/**
 	 * The same column the other way, which is how the Camion's ladder hands a body
 	 * back to the floor: the rungs hang a block over it, so no cell of the column
-	 * is left to walk out of. Asserts the path leaves the lowest rung with a
-	 * {@link PathMove#CLIMB} into the floor under it and never a
-	 * {@link PathMove#DROP}, that the feet stood in every rung cell and on that
-	 * floor, and a clean walk with no {@code PlayerFailMoveEvent} and no damage.
+	 * is left to walk out of. Story 7.15's decision has the search fall off a rung
+	 * instead, cheaper than sliding it, so the walk is ordered under a rule denying
+	 * the body the levels of its own fall outside the column: that is the route
+	 * which keeps the slide, and the walker still has to bring it down the rungs.
+	 * Asserts the path leaves the lowest rung with a {@link PathMove#CLIMB} into
+	 * the floor under it and never a {@link PathMove#DROP} below that rung, that
+	 * the feet stood in every rung cell and on that floor, and a clean walk with no
+	 * {@code PlayerFailMoveEvent} and no damage.
 	 */
 	private static void rungToFloorSlideWalk(Pace pace) throws Exception {
 		var where = "rung slid down to the floor at " + pace;
@@ -2014,7 +2057,12 @@ class PathWalkerIT {
 			});
 			var start = at(structure, 0, FEET_Y + 5, 0);
 			var goal = at(structure, 0, FEET_Y, -5);
-			var path = find(start, goal, pace);
+			// Feet may stand on the platform, on the wall top, or in the column: nowhere
+			// beside the column above the platform, which is where a fall off a rung takes
+			// the body.
+			PathRule noFall = (view, x, y, z) -> y <= FEET_Y || y >= FEET_Y + 5
+					|| (x == structure.cx && z == structure.cz - 1);
+			var path = find(start, goal, pace, noFall);
 			assertTrue(path.canReachFinalPoint(), where + ": the floor is not reached: " + path.getPoints());
 			var hinted = assertInstanceOf(HintedPathResult.class, path);
 			var points = path.getPoints().stream().map(Point::of).toList();
@@ -2024,7 +2072,8 @@ class PathWalkerIT {
 					where + ": the last rung is not slid off by a climb: " + points);
 			assertEquals(new Point(structure.cx, FEET_Y + 1, structure.cz - 1), points.get(floor - 1),
 					where + ": the slide does not start at the lowest rung: " + points);
-			for (int i = 1; i < points.size(); i++) {
+			int foot = floor - 1;
+			for (int i = foot; i < points.size(); i++) {
 				assertFalse(hinted.getMove(i) == PathMove.DROP,
 						where + ": the column was fallen off rather than slid: " + points);
 			}
@@ -2241,6 +2290,650 @@ class PathWalkerIT {
 	void theBotLeapsFromTheRungsOntoALowFloorAboveThem() throws Exception {
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			lowFloorAboveColumnWalk(pace);
+		}
+	}
+
+	// Story 7.15: scaffolding. A grounded scaffold column (bottom=false all the way
+	// up) is a floor a body stands inside: the search walks into its foot and
+	// climbs
+	// it one level at a time, the walker up on the jump key and down on the sneak
+	// key. Back to the platform the body rather steps off the side and falls 3 than
+	// sink the column, so the route which keeps the descent on the scaffolds is the
+	// one whose rule denies the body the levels of its own fall.
+
+	/**
+	 * {@code height} grounded scaffolding blocks ({@code bottom=false}) at (0,
+	 * {@code FEET_Y..}, -1), the column to climb.
+	 */
+	private static void scaffoldColumn(Structure structure, int height) {
+		var scaffold = Material.SCAFFOLDING.createBlockData(data -> ((Scaffolding) data).setBottom(false));
+		for (int dy = 0; dy < height; dy++) {
+			place(structure, 0, FEET_Y + dy, -1, scaffold);
+		}
+	}
+
+	/**
+	 * A rule giving the body the platform level and the column at (0, -1), and
+	 * nothing between them: a way down from the column's top has to come the
+	 * column's own length, the fall it would rather take is refused.
+	 */
+	private static PathRule noFallOutsideColumn(Structure structure) {
+		return (view, x, y, z) -> y <= FEET_Y || (x == structure.cx && z == structure.cz - 1);
+	}
+
+	/**
+	 * One tick on which the body changed level inside the column, with the keys
+	 * held there: read the tick after the walker wrote them, the same lag as
+	 * {@link Walk#jumpHeld}. {@code offCentre} says the body's box still crossed
+	 * the block's own edge there, which is the one case a scaffolding climb walks
+	 * in.
+	 */
+	private record ClimbTick(int from, boolean forward, boolean jump, boolean sneak, boolean sprint,
+			boolean offCentre) {
+	}
+
+	/**
+	 * Whether a location's feet are in the scaffold column at (0,
+	 * {@code FEET_Y..+3}, -1).
+	 */
+	private static boolean hangingIn(Structure structure, Location location) {
+		return hangingIn(structure, location, 4);
+	}
+
+	/**
+	 * Whether a location's feet are in the scaffold column of {@code height} blocks
+	 * at (0, {@code FEET_Y..}, -1).
+	 */
+	private static boolean hangingIn(Structure structure, Location location, int height) {
+		int dy = location.getBlockY() - FEET_Y;
+		return location.getBlockX() == structure.cx && location.getBlockZ() == structure.cz - 1 && dy >= 0
+				&& dy < height;
+	}
+
+	/**
+	 * The ticks on which the body's feet changed level inside the column's
+	 * scaffolds with the keys the walker held there. A body in no scaffold block
+	 * falls, so a level change inside one is the walker's own climb every time.
+	 */
+	private static List<ClimbTick> scaffoldClimbs(Walk walk, Structure structure) throws Exception {
+		return scaffoldClimbs(walk, structure, 4);
+	}
+
+	/**
+	 * The same for a column {@code height} blocks tall, reading the body's offset
+	 * from its cell's centre off the recorded location.
+	 */
+	private static List<ClimbTick> scaffoldClimbs(Walk walk, Structure structure, int height) throws Exception {
+		return PaperServer.onMain(() -> {
+			var climbs = new ArrayList<ClimbTick>();
+			for (int i = 1; i < walk.locations.size(); i++) {
+				var from = walk.locations.get(i - 1);
+				var to = walk.locations.get(i);
+				if (!hangingIn(structure, from, height) || !hangingIn(structure, to, height)
+						|| from.getBlockY() == to.getBlockY()) {
+					continue;
+				}
+				// The body's box is 0.6 wide: a centre more than 0.2 off the cell's centre
+				// has it over the neighbour's block.
+				var offCentre = Math.abs(from.getX() - (structure.cx + 0.5)) > 0.2
+						|| Math.abs(from.getZ() - (structure.cz - 1 + 0.5)) > 0.2;
+				climbs.add(new ClimbTick(from.getBlockY() - FEET_Y, walk.forwardHeld.get(i), walk.jumpHeld.get(i),
+						walk.sneakHeld.get(i), walk.sprinting.get(i), offCentre));
+			}
+			return climbs;
+		});
+	}
+
+	/**
+	 * A 4-high grounded scaffold column on the platform: up, a bot on the floor at
+	 * dz -5 walks into the column's foot and climbs to the cell over its top; down,
+	 * a bot standing on that top cell comes back to the floor under
+	 * {@link #noFallOutsideColumn(Structure)}, which is what keeps the descent on
+	 * the scaffolds. Asserts the foot is walked into and every level above it
+	 * climbed (never stepped, never fallen), that inside the column the body is
+	 * driven by its climb key (jump up, sneak down, never sprint or the other key,
+	 * never forward once its box stands inside the block), that its feet stood in
+	 * every cell of the column, and a clean walk with no {@code
+	 * PlayerFailMoveEvent} and no damage.
+	 */
+	private static void scaffoldWalk(boolean up, Pace pace) throws Exception {
+		var where = "scaffolding " + (up ? "up" : "down") + " at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				scaffoldColumn(structure, 4);
+				return null;
+			});
+			var start = up ? at(structure, 0, FEET_Y, -5) : at(structure, 0, FEET_Y + 4, -1);
+			var goal = up ? at(structure, 0, FEET_Y + 4, -1) : at(structure, 0, FEET_Y, -5);
+			var path = up ? find(start, goal, pace) : find(start, goal, pace, noFallOutsideColumn(structure));
+			assertTrue(path.canReachFinalPoint(), where + ": the column is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < points.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			// Up, the foot cell is walked into from the platform and every level over it is
+			// a
+			// climb; down, the body starts over the top and the whole column is climbed.
+			var climbed = up ? List.of(1, 2, 3, 4) : List.of(3, 2, 1, 0);
+			assertFalse(moves.contains(PathMove.STEP_UP), where + ": a scaffolding rise was stepped: " + points);
+			if (up) {
+				assertFalse(moves.contains(PathMove.DROP), where + ": the ascent fell: " + points);
+				// Up, the foot cell is walked into from the platform and every level over it
+				// is a climb.
+				var foot = points.indexOf(new Point(structure.cx, FEET_Y, structure.cz - 1));
+				assertTrue(foot > 0, where + ": the foot of the column is not walked into: " + points);
+				assertEquals(PathMove.WALK, hinted.getMove(foot), where + ": the column is not a floor: " + points);
+			}
+			for (int dy : climbed) {
+				int index = points.indexOf(new Point(structure.cx, FEET_Y + dy, structure.cz - 1));
+				assertTrue(index > 0, where + ": the path misses column level " + dy + ": " + points);
+				assertEquals(PathMove.CLIMB, hinted.getMove(index),
+						where + ": column level " + dy + " is not a climb: " + points + " " + moves);
+			}
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean climb: " + run.phases() + ", feet " + run.feet());
+			for (int dy = 0; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream()
+								.anyMatch(p -> p.x() == structure.cx && p.y() == feetY && p.z() == structure.cz - 1),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			var climbs = scaffoldClimbs(w, structure);
+			assertFalse(climbs.isEmpty(), where + ": the body never changed level inside the column");
+			for (var climb : climbs) {
+				assertEquals(up, climb.jump(), () -> where + ": scaffold level " + climb.from() + " keys " + climb);
+				assertEquals(!up, climb.sneak(), () -> where + ": scaffold level " + climb.from() + " keys " + climb);
+				assertFalse(climb.forward() && !climb.offCentre(),
+						() -> where + ": walked out of the centred column at " + climb.from());
+				assertFalse(climb.sprint(), () -> where + ": sprinted inside the column at " + climb.from());
+			}
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotClimbsAScaffoldingColumnUpAndDown() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			scaffoldWalk(true, pace);
+			scaffoldWalk(false, pace);
+		}
+	}
+
+	/**
+	 * The same column and the same way down with nothing keeping it: the Drop off
+	 * row. The body sinks one scaffold, steps off the side and falls 3 to the
+	 * platform, which is what the search costs out as cheaper than the column's
+	 * length. Asserts the path drops and never holds the column's foot, and that
+	 * the walk lands clean: phases {@code WALKING, ARRIVED}, no
+	 * {@code PlayerFailMoveEvent}, no damage.
+	 */
+	private static void scaffoldDropWalk(Pace pace) throws Exception {
+		var where = "scaffolding dropped off at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				scaffoldColumn(structure, 4);
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y + 4, -1);
+			var goal = at(structure, 0, FEET_Y, -5);
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the floor is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < points.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			assertTrue(moves.contains(PathMove.DROP), where + ": the body was sunk down the column: " + points);
+			for (int dy = 0; dy <= 2; dy++) {
+				assertFalse(points.contains(new Point(structure.cx, FEET_Y + dy, structure.cz - 1)),
+						where + ": the path holds the column's foot: " + points);
+			}
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean step off: " + run.phases() + ", feet " + run.feet());
+			assertTrue(PaperServer.onMain(() -> Point.of(bot.body().getLocation()).y() == FEET_Y),
+					where + ": did not land on the platform");
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotStepsOffAScaffoldingColumnOntoThePlatform() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			scaffoldDropWalk(pace);
+		}
+	}
+
+	/**
+	 * The Start inside row: a bot left alone in the column's 3rd cell stands there,
+	 * the scaffold under its feet a floor and scaffolding sliding nothing, then
+	 * walks its path out to the platform. Asserts the 30 ticks of being left alone
+	 * move it nowhere, and a clean walk with no {@code PlayerFailMoveEvent} and no
+	 * damage.
+	 */
+	private static void scaffoldInsideWalk(Pace pace) throws Exception {
+		var where = "starting inside a scaffold column at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				scaffoldColumn(structure, 4);
+				return null;
+			});
+			register(events);
+			var spawned = PaperServer.onMain(() -> roster.spawn(NAME, at(structure, 0, FEET_Y + 2, -1)));
+			PaperServer.awaitTicks(30);
+			var stood = PaperServer.onMain(() -> Point.of(spawned.body().getLocation()));
+			assertEquals(new Point(structure.cx, FEET_Y + 2, structure.cz - 1), stood,
+					where + ": the body did not hold the column: " + stood);
+			var health = PaperServer.onMain(() -> spawned.player().getHealth()).doubleValue();
+			var goal = at(structure, 0, FEET_Y, -5);
+			var from = PaperServer.onMain(() -> spawned.body().getLocation());
+			var path = find(from, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the floor is not reached: " + path.getPoints());
+			walk = start(spawned, w -> {
+				w.setPace(pace);
+				w.follow(path);
+			});
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean walk: " + run.phases() + ", feet " + run.feet());
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(spawned.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health, PaperServer.onMain(() -> spawned.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotStartsInsideAScaffoldingColumn() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			scaffoldInsideWalk(pace);
+		}
+	}
+
+	/**
+	 * The Mid side entry/exit row: a 1-wide ledge at the column's 3rd level, its
+	 * floor at {@code FEET_Y + 1} from dz -5 to -2. Up, a bot on the ledge walks
+	 * into the column at that level and climbs the rest; down, under a rule denying
+	 * the body the levels of a fall outside the column and above the ledge, it
+	 * sinks to the ledge's level and walks out. Asserts the side cell is entered
+	 * and left by a {@link PathMove#WALK} and the column's own levels by climbs,
+	 * and a clean walk with no {@code
+	 * PlayerFailMoveEvent} and no damage.
+	 */
+	private static void scaffoldLedgeWalk(boolean up, Pace pace) throws Exception {
+		var where = "scaffolding " + (up ? "entered from" : "exited to") + " a ledge at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				scaffoldColumn(structure, 4);
+				structure.fill(0, FEET_Y + 1, -5, 0, FEET_Y + 1, -2);
+				return null;
+			});
+			var start = up ? at(structure, 0, FEET_Y + 2, -5) : at(structure, 0, FEET_Y + 4, -1);
+			var goal = up ? at(structure, 0, FEET_Y + 4, -1) : at(structure, 0, FEET_Y + 2, -5);
+			// The column at any height, and everything from its own row north at the
+			// ledge's
+			// level or below. The body stands a block over the column's top, 4 over the
+			// platform: a fall that far is past a drop, and the way down it would rather
+			// take crosses a cell above the ledge outside the column, which the rule
+			// refuses.
+			PathRule rule = (view, x, y, z) -> (x == structure.cx && z == structure.cz - 1)
+					|| (z <= structure.cz - 1 && y <= FEET_Y + 2);
+			var path = up ? find(start, goal, pace) : find(start, goal, pace, rule);
+			assertTrue(path.canReachFinalPoint(), where + ": the route is not reachable: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < points.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			var side = points.indexOf(new Point(structure.cx, FEET_Y + 2, structure.cz - 1));
+			assertTrue(side > 0, where + ": the column's ledge cell is not taken: " + points);
+			if (up) {
+				assertEquals(PathMove.WALK, hinted.getMove(side), where + ": the ledge was not walked into: " + points);
+				assertTrue(moves.subList(side + 1, moves.size()).contains(PathMove.CLIMB),
+						where + ": the column above the ledge was not climbed: " + points + " " + moves);
+			} else {
+				assertEquals(PathMove.CLIMB, hinted.getMove(side),
+						where + ": the column was not sunk to the ledge: " + points);
+				var out = points.indexOf(new Point(structure.cx, FEET_Y + 2, structure.cz - 2));
+				assertTrue(out > side, where + ": the column was not walked out to the ledge: " + points);
+				assertEquals(PathMove.WALK, hinted.getMove(out),
+						where + ": the ledge was not walked out of the column: " + points);
+			}
+			assertFalse(moves.contains(PathMove.DROP), where + ": the ledge route fell: " + points);
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean walk: " + run.phases() + ", feet " + run.feet());
+			assertTrue(
+					run.feet().stream()
+							.anyMatch(p -> p.x() == structure.cx && p.y() == FEET_Y + 2 && p.z() == structure.cz - 1),
+					where + ": the feet never stood in the ledge cell: " + run.feet());
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotWalksIntoAndOutOfAScaffoldingColumnFromALedge() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			scaffoldLedgeWalk(true, pace);
+			scaffoldLedgeWalk(false, pace);
+		}
+	}
+
+	/** Sets a block of the structure to air, to be put back when it is cleared. */
+	private static void dig(Structure structure, int dx, int y, int dz) {
+		var block = structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz);
+		block.setType(Material.AIR, false);
+		structure.placed.add(block);
+	}
+
+	/**
+	 * The shelf-onto-top row, coming back down (review pass 1, #3): a 5-high column
+	 * with the floor dug out beside its foot and a 1-wide shelf at its top level.
+	 * The foot is the only cell with nothing to land in around it, so the goal in
+	 * it is reached by walking the shelf into the column's top and sinking its own
+	 * length, 4 levels, past what any drop reaches. The body enters that top cell
+	 * edge-first, its box over the shelf, and the scaffold's cube pushes it back
+	 * out: the walk has to climb it from the cell's centre. Asserts the top is
+	 * entered by a {@link PathMove#WALK} and every level under it is a
+	 * {@link PathMove#CLIMB} with no drop at all, that from the moment its feet are
+	 * in the column the body never stands outside it, that the sink is held on
+	 * sneak and walked only while the body is off its cell's centre, and a clean
+	 * walk with no {@code PlayerFailMoveEvent} and no damage.
+	 */
+	private static void scaffoldLedgeSinkWalk(Pace pace) throws Exception {
+		var where = "scaffolding sunk from a shelf at its top at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				scaffoldColumn(structure, 5);
+				structure.fill(0, FEET_Y + 3, -3, 0, FEET_Y + 3, -2);
+				dig(structure, -1, FLOOR_Y, -1);
+				dig(structure, 1, FLOOR_Y, -1);
+				dig(structure, 0, FLOOR_Y, -2);
+				dig(structure, 0, FLOOR_Y, 0);
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y + 4, -3);
+			var goal = at(structure, 0, FEET_Y, -1);
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the column's foot is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < points.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			assertFalse(moves.contains(PathMove.DROP), where + ": the way down fell: " + points);
+			assertFalse(moves.contains(PathMove.STEP_UP), where + ": a scaffolding rise was stepped: " + points);
+			var top = points.indexOf(new Point(structure.cx, FEET_Y + 4, structure.cz - 1));
+			assertTrue(top > 0, where + ": the column's top is not walked onto: " + points);
+			assertEquals(PathMove.WALK, hinted.getMove(top), where + ": the top cell was not walked into: " + points);
+			for (int dy = 3; dy >= 0; dy--) {
+				int index = points.indexOf(new Point(structure.cx, FEET_Y + dy, structure.cz - 1));
+				assertTrue(index > top, where + ": the path does not sink level " + dy + ": " + points);
+				assertEquals(PathMove.CLIMB, hinted.getMove(index),
+						where + ": column level " + dy + " is not a climb: " + points + " " + moves);
+			}
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean sink: " + run.phases() + ", feet " + run.feet());
+			var positions = PaperServer.onMain(() -> List.copyOf(w.locations));
+			var entered = 0;
+			while (entered < positions.size() && !hangingIn(structure, positions.get(entered), 5)) {
+				entered++;
+			}
+			assertTrue(entered < positions.size(), where + ": the body never stood in the column: " + positions);
+			for (int i = entered; i < positions.size(); i++) {
+				assertTrue(hangingIn(structure, positions.get(i), 5),
+						where + ": the column gave the body up at " + positions.get(i));
+			}
+			for (int dy = 0; dy <= 4; dy++) {
+				int feetY = FEET_Y + dy;
+				assertTrue(
+						run.feet().stream()
+								.anyMatch(p -> p.x() == structure.cx && p.y() == feetY && p.z() == structure.cz - 1),
+						where + ": the feet missed column level " + dy + ": " + run.feet());
+			}
+			var climbs = scaffoldClimbs(w, structure, 5);
+			assertFalse(climbs.isEmpty(), where + ": the body never changed level inside the column");
+			for (var climb : climbs) {
+				assertFalse(climb.jump(), where + ": leapt down the scaffolding: " + climb);
+				assertTrue(climb.sneak(), where + ": sank on no sneak at " + climb.from());
+				assertFalse(climb.forward() && !climb.offCentre(),
+						where + ": walked out of the centred column at " + climb.from());
+				assertFalse(climb.sprint(), where + ": sprinted inside the column at " + climb.from());
+			}
+			assertTrue(
+					PaperServer.onMain(() -> Point.of(bot.body().getLocation()).z() == structure.cz - 1
+							&& bot.body().getLocation().getBlockY() == FEET_Y),
+					where + ": did not end in the column's foot");
+			assertTrue(PaperServer.onMain(() -> horizontalDistance(bot.player().getLocation(), goal)) <= 0.5,
+					where + ": arrived away from the goal");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotWalksOntoScaffoldingFromAShelfAndSinksItBackDown() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			scaffoldLedgeSinkWalk(pace);
+		}
+	}
+
+	/**
+	 * The Drop off a rung, taken diagonally (review pass 1, #2): a wall two wide
+	 * and five high along dz 0, with two vine rungs on its south face at (0,
+	 * {@code FEET_Y+3..+4}, -1). The platform is dug out for five cells under the
+	 * rungs and at (0, {@code FEET_Y}, -2), so the column has no floor to drop
+	 * onto, and the only landing left near it is one block at (1, {@code FEET_Y},
+	 * -2): the cell diagonally beside the column, two levels under its lowest rung.
+	 * The goal stands on that block, so the path walks off the wall's top into the
+	 * rung column and comes off the rungs by a DROP with both its axes changed.
+	 * Asserts that drop starts on a climb rung two or more levels above its
+	 * landing, and that the walk falls it: phases {@code WALKING, ARRIVED}, the
+	 * body at rest in the drop's own cell, no {@code PlayerFailMoveEvent} and no
+	 * damage.
+	 */
+	private static void rungDiagonalDropWalk(Pace pace) throws Exception {
+		var where = "diagonal drop off a vine rung at " + pace;
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			var vine = Material.VINE.createBlockData(data -> ((MultipleFacing) data).setFace(BlockFace.SOUTH, true));
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(-1, FEET_Y, 0, 0, FEET_Y + 4, 0);
+				place(structure, 0, FEET_Y + 3, -1, vine);
+				place(structure, 0, FEET_Y + 4, -1, vine);
+				place(structure, 1, FEET_Y, -2, Bukkit.createBlockData("minecraft:stone"));
+				for (int dx = -2; dx <= 2; dx++) {
+					dig(structure, dx, FLOOR_Y, -1);
+				}
+				dig(structure, 0, FLOOR_Y, -2);
+				return null;
+			});
+			var start = at(structure, 0, FEET_Y + 5, 0);
+			var goal = at(structure, 1, FEET_Y + 1, -2);
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), where + ": the goal is not reached: " + path.getPoints());
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var points = path.getPoints().stream().map(Point::of).toList();
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < points.size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			int drop = -1;
+			for (int i = 1; i < moves.size() && drop < 0; i++) {
+				if (moves.get(i) == PathMove.DROP && points.get(i).x() != points.get(i - 1).x()
+						&& points.get(i).z() != points.get(i - 1).z()) {
+					drop = i;
+				}
+			}
+			assertTrue(drop > 0, where + ": the rungs were not left by a drop: " + points + " " + moves);
+			var rung = points.get(drop - 1);
+			var off = points.get(drop);
+			assertTrue(rung.x() == structure.cx && rung.z() == structure.cz - 1 && rung.y() > FEET_Y + 2,
+					where + ": the drop does not start on a vine rung: " + points);
+			assertEquals(PathMove.CLIMB, hinted.getMove(drop - 1),
+					where + ": the rung it dropped off is no climb point: " + points + " " + moves);
+			assertTrue(rung.y() - off.y() >= 2, where + ": the drop off the rung is no fall: " + points);
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					where + ": not a clean drop off: " + run.phases() + ", feet " + run.feet());
+			assertTrue(run.feet().stream().anyMatch(p -> p.x() == rung.x() && p.z() == rung.z() && p.y() == rung.y()),
+					where + ": the body never stood on the rung it dropped from: " + run.feet());
+			// The drop's cell is the goal's: pin the whole cell rather than the
+			// radius the walker releases its keys inside.
+			assertEquals(off, PaperServer.onMain(() -> Point.of(bot.body().getLocation())),
+					where + ": not at rest in the cell the drop fell to");
+			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					where + ": health changed");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotDropsDiagonallyOffAClimbingRung() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			rungDiagonalDropWalk(pace);
 		}
 	}
 }

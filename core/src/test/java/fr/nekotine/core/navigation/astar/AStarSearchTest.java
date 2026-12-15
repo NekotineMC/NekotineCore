@@ -28,7 +28,8 @@ import org.junit.jupiter.api.Test;
  * and determinism. Story 5.4: the rule's passage overrides. Story 7.2: diagonal
  * steps up and drops. Story 7.4: gap jumps and costs at the search's pace.
  * Story 7.13: the expanded-node count and path cost a search reports. Story
- * 7.18: post cells and post moves, fences and walls passed beside.
+ * 7.15: scaffolding columns, walked like floors and climbed one level at a
+ * time. Story 7.18: post cells and post moves, fences and walls passed beside.
  */
 class AStarSearchTest {
 
@@ -224,6 +225,14 @@ class AStarSearchTest {
 
 		Grid solid(int x1, int y1, int z1, int x2, int y2, int z2) {
 			return set(Cell.SOLID, x1, y1, z1, x2, y2, z2);
+		}
+
+		/**
+		 * A scaffolding column: a body hangs in each block and stands on the one below,
+		 * the way the fake holds no block states to read.
+		 */
+		Grid scaffold(int x, int y1, int y2, int z) {
+			return set(Cell.SCAFFOLD, x, y1, z, x, y2, z);
 		}
 
 		@Override
@@ -1969,15 +1978,25 @@ class AStarSearchTest {
 		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.CLIMB,
 				PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB), List.of(up.moves()));
 		var down = search(grid, PathRule.ANY, top, ground);
-		assertTrue(down.reached(), "the vine was not slid down: " + points(down));
-		// The column is entered from the floor beside its top and left at its foot.
-		assertEquals(List.of(top, new Point(3, 5, 0), new Point(3, 4, 0), new Point(3, 3, 0), new Point(3, 2, 0),
-				new Point(3, 1, 0), new Point(2, 1, 0), new Point(1, 1, 0), ground), points(down));
-		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB,
-				PathMove.CLIMB, PathMove.WALK, PathMove.WALK, PathMove.WALK), List.of(down.moves()));
+		assertTrue(down.reached(), "the vine was not come down: " + points(down));
+		// The column is entered from the floor beside its top, slid one rung, then left
+		// for the fall Story 7.15's decision prefers: three blocks to the ground cost
+		// less than sliding the rest of the way down, and cost no damage.
+		assertEquals(
+				List.of(top, new Point(3, 5, 0), new Point(3, 4, 0), new Point(2, 1, 0), new Point(1, 1, 0), ground),
+				points(down));
+		assertEquals(
+				List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
+				List.of(down.moves()));
 		for (var result : List.of(up, down)) {
 			assertClimbedColumn(result, 3, 0);
-			assertFalse(List.of(result.moves()).contains(PathMove.DROP), "a column was fallen off");
+		}
+		assertFalse(List.of(up.moves()).contains(PathMove.DROP), "the way up fell");
+		// The fall never takes the column: no point of the path hangs in a rung the
+		// body
+		// could have held.
+		for (var point : points(down)) {
+			assertTrue(point.x != 3 || point.y >= 4, "the column was fallen down: " + points(down));
 		}
 	}
 
@@ -1993,9 +2012,13 @@ class AStarSearchTest {
 					pace + ": up is not 3 walks and 5 blocks climbed");
 			var down = search(grid, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, top, ground);
 			assertTrue(down.reached(), pace + ": down not reached: " + points(down));
-			// A walk into the column's top, 5 blocks slid, and 3 walks out.
-			assertEquals(3 * walk(pace) + AStarSearch.WALK_COST + 5 * AStarSearch.CLIMB_DOWN_COST, down.cost(), 1e-9,
-					pace + ": down is not a walk and 5 blocks slid and 3 walks");
+			assertEquals(List.of(top, new Point(3, 5, 0), new Point(3, 4, 0), new Point(2, 1, 0), new Point(1, 1, 0),
+					ground), points(down), pace + ": the way down");
+			// A walk into the column's top and two rungs slid, neither of them scaled by
+			// the pace, then Story 7.15's decision: a 3-block drop and two walks out,
+			// both scaled.
+			assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + (2.5 + 2) * walk(pace), down.cost(),
+					1e-9, pace + ": down is not a walk, two blocks slid, a drop and two walks");
 		}
 	}
 
@@ -2116,19 +2139,23 @@ class AStarSearchTest {
 
 	@Test
 	void noDropFallsIntoOrThroughAColumn() {
-		// The matrix's Drop row, at a height where a fall is otherwise allowed: a
-		// 3-high wall, its top one drop from the ground. A body beside the column
-		// cannot fall down its rungs, it slides: the shaft stops at the first climb
-		// cell and the only way down is the column.
+		// A 3-high wall, its top one drop from the ground: a body beside the column
+		// cannot fall down its rungs, the shaft stops the fall at the first climb cell.
+		// It is handed to the column, and Story 7.15's decision takes it off the rung
+		// the
+		// moment the fall beats sliding: no point of the path hangs in a rung below the
+		// one the body entered.
 		var grid = ladderWall(3);
 		var result = search(grid, PathRule.ANY, new Point(4, 4, 0), new Point(0, 1, 0));
 		assertTrue(result.reached(), "the ground was not reached off the wall top: " + points(result));
-		assertEquals(List.of(new Point(4, 4, 0), new Point(3, 3, 0), new Point(3, 2, 0), new Point(3, 1, 0),
-				new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0)), points(result));
-		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.WALK,
-				PathMove.WALK, PathMove.WALK), List.of(result.moves()));
+		assertEquals(List.of(new Point(4, 4, 0), new Point(3, 3, 0), new Point(2, 1, 0), new Point(1, 1, 0),
+				new Point(0, 1, 0)), points(result));
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
+				List.of(result.moves()));
 		assertClimbedColumn(result, 3, 0);
-		assertFalse(List.of(result.moves()).contains(PathMove.DROP), "the column was fallen down: " + points(result));
+		for (var point : points(result)) {
+			assertTrue(point.x != 3 || point.y == 3, "the column was fallen down: " + points(result));
+		}
 	}
 
 	// Story 7.14 Package D: the routes the Hangar and the Camion's ladder actually
@@ -2253,13 +2280,18 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void slidesOffTheBottomRungOntoTheFloorUnderIt() {
+	void slidesOffTheBottomRungOnlyWhenTheFallIsForbidden() {
 		// The Camion's ladder coming back down: its lowest rung hangs a block over the
-		// floor, so no cell of the column is left to walk out of. The body slides off
-		// that rung onto the floor under it, and the column ends there: never a drop,
-		// which would take it past the floor it has to land on.
+		// floor, so no cell of the column is left to walk out of, and the column ends
+		// by
+		// sliding off that rung onto the floor under it. Story 7.15's decision takes
+		// the
+		// fall off a rung as soon as it beats sliding, so the route which keeps the
+		// slide
+		// is the one where the rule forbids the body the levels of its own fall.
 		var grid = new Grid(5, 0).solid(4, 1, 0, 4, 5, 0).ladder(3, 2, 5, 0, BlockModel.EAST);
-		var result = search(grid, PathRule.ANY, new Point(4, 6, 0), new Point(0, 1, 0));
+		PathRule noFall = (view, x, y, z) -> !(x == 2 && y >= 2 && y <= 4 && z == 0);
+		var result = search(grid, noFall, new Point(4, 6, 0), new Point(0, 1, 0));
 		assertTrue(result.reached(), "the floor under the rungs was not reached: " + points(result));
 		assertEquals(List.of(new Point(4, 6, 0), new Point(3, 5, 0), new Point(3, 4, 0), new Point(3, 3, 0),
 				new Point(3, 2, 0), new Point(3, 1, 0), new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0)),
@@ -2269,6 +2301,16 @@ class AStarSearchTest {
 		assertFalse(List.of(result.moves()).contains(PathMove.DROP),
 				"the column was fallen off its last rung: " + points(result));
 		assertEquals(new Point(3, 1, 0), points(result).get(5), "the descent does not end on the floor");
+		// The same wall and the same ladder with the fall open: the body leaves the
+		// column three blocks above the ground, which a rung at a time never matches.
+		var dropped = search(grid, PathRule.ANY, new Point(4, 6, 0), new Point(0, 1, 0));
+		assertTrue(dropped.reached(), "the ground was not reached off the ladder: " + points(dropped));
+		assertEquals(List.of(new Point(4, 6, 0), new Point(3, 5, 0), new Point(3, 4, 0), new Point(2, 1, 0),
+				new Point(1, 1, 0), new Point(0, 1, 0)), points(dropped), "the Camion's way down");
+		assertEquals(
+				List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
+				List.of(dropped.moves()));
+		assertClimbedColumn(dropped, 3, 0);
 	}
 
 	@Test
@@ -2301,5 +2343,393 @@ class AStarSearchTest {
 		for (var point : points(search(grid, PathRule.ANY, DROP_FROM, DROP_TO))) {
 			assertFalse(point.x == 1 && point.y == 2 && point.z == 1, "the column was dropped into");
 		}
+	}
+
+	// Story 7.15: scaffolding columns. A SCAFFOLD cell holds the body's feet and
+	// is the floor of the cell above it: the column is walked in, out and along
+	// like a floor, and only its two vertical moves are its own, both CLIMB.
+
+	/** The field of the matrix's Up row: a 4-high scaffolding column at x 0. */
+	private static Grid scaffoldColumn() {
+		return new Grid(5, 5).scaffold(0, 1, 4, 0);
+	}
+
+	@Test
+	void aScaffoldingColumnIsClimbedUpAndDown() {
+		var up = search(scaffoldColumn(), PathRule.ANY, new Point(3, 1, 0), new Point(0, 5, 0));
+		assertTrue(up.reached(), "the top of a scaffolding column was not reached: " + points(up));
+		assertEquals(
+				List.of(new Point(3, 1, 0), new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0),
+						new Point(0, 2, 0), new Point(0, 3, 0), new Point(0, 4, 0), new Point(0, 5, 0)),
+				points(up), "the way up");
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.CLIMB,
+				PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB), List.of(up.moves()), "up moves");
+		assertEquals(3 + 4 * AStarSearch.CLIMB_UP_COST, up.cost(), 1e-9, "up cost");
+		var down = search(scaffoldColumn(), PathRule.ANY, new Point(0, 5, 0), new Point(3, 1, 0));
+		assertTrue(down.reached(), "the foot of a scaffolding column was not reached: " + points(down));
+		// Story 7.15's decision: the cell over the top is a block too high to fall
+		// from,
+		// so the body sinks one level and takes the rest of the way down as the drop
+		// that
+		// four climbs never match.
+		assertEquals(List.of(new Point(0, 5, 0), new Point(0, 4, 0), new Point(1, 1, 0), new Point(2, 1, 0),
+				new Point(3, 1, 0)), points(down), "the way down");
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
+				List.of(down.moves()), "down moves");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + 2.5 + 2, down.cost(), 1e-9, "down cost");
+		// Nothing is stepped out of the column, and no body hangs in a cell with no
+		// floor
+		// under it.
+		for (var moves : List.of(List.of(up.moves()), List.of(down.moves()))) {
+			assertFalse(moves.contains(PathMove.STEP_UP), "a rise out of the column was stepped: " + moves);
+		}
+		assertFalse(List.of(up.moves()).contains(PathMove.DROP), "the way up fell: " + List.of(up.moves()));
+		var grid = scaffoldColumn();
+		for (var point : points(down)) {
+			if (grid.cell(point.x, point.y, point.z) == Cell.SCAFFOLD) {
+				assertTrue(grid.cell(point.x, point.y - 1, point.z).floor(),
+						"a body hung in the column: " + points(down));
+			}
+		}
+	}
+
+	@Test
+	void theClimbsOfAScaffoldingColumnCostTheSameAtEveryPace() {
+		// The Cost row: walks scale with the pace, the climbs do not. Story 7.15's
+		// decision makes the way down one block slid and a fall, so the drop scales
+		// with
+		// the pace like a walk, and the one block slid off the column's top does not.
+		var scale = AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+		var up = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(3, 1, 0), new Point(0, 5, 0));
+		assertEquals(
+				List.of(new Point(3, 1, 0), new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0),
+						new Point(0, 2, 0), new Point(0, 3, 0), new Point(0, 4, 0), new Point(0, 5, 0)),
+				points(up), "the pace changed the way up");
+		assertEquals(3 * scale + 4 * AStarSearch.CLIMB_UP_COST, up.cost(), 1e-9, "the climbs up were scaled");
+		var down = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(0, 5, 0), new Point(3, 1, 0));
+		assertEquals(List.of(new Point(0, 5, 0), new Point(0, 4, 0), new Point(1, 1, 0), new Point(2, 1, 0),
+				new Point(3, 1, 0)), points(down), "the pace changed the way down");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + (2.5 + 2) * scale, down.cost(), 1e-9,
+				"down is not one block slid, a fall and two walks at the pace");
+	}
+
+	@Test
+	void aScaffoldingColumnIsWalkedIntoAndOutOfLikeAFloor() {
+		// The Mid side entry/exit row: a ledge at the column's 3rd level.
+		var ledge = new Grid(5, 0).solid(1, 2, 0, 3, 2, 0).scaffold(0, 1, 4, 0);
+		var in = search(ledge, PathRule.ANY, new Point(3, 3, 0), new Point(0, 5, 0));
+		assertTrue(in.reached(), "the column was not entered beside a ledge: " + points(in));
+		assertEquals(List.of(new Point(3, 3, 0), new Point(2, 3, 0), new Point(1, 3, 0), new Point(0, 3, 0),
+				new Point(0, 4, 0), new Point(0, 5, 0)), points(in), "the way in");
+		assertEquals(
+				List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.CLIMB, PathMove.CLIMB),
+				List.of(in.moves()), "the entry was not a walk: " + List.of(in.moves()));
+		assertEquals(3 + 2 * AStarSearch.CLIMB_UP_COST, in.cost(), 1e-9, "the way in cost");
+		var out = search(ledge, PathRule.ANY, new Point(0, 3, 0), new Point(3, 3, 0));
+		assertTrue(out.reached(), "the column was not left beside a ledge: " + points(out));
+		assertEquals(List.of(new Point(0, 3, 0), new Point(1, 3, 0), new Point(2, 3, 0), new Point(3, 3, 0)),
+				points(out), "the way out");
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK), List.of(out.moves()),
+				"the exit was not a walk: " + List.of(out.moves()));
+	}
+
+	@Test
+	void theTopOfAScaffoldingColumnIsLeftLikeAFloor() {
+		// The Top walk-off row, as Story 7.15's decision widens it: the cell over the
+		// column's top holds a body standing on a full block's top, and it leaves that
+		// cell as it leaves any floor. The diagonal onto the ledge beside it costs
+		// sqrt(2)
+		// where the two walks around its corner cost 2, so the search takes it.
+		var grid = new Grid(2, 1).scaffold(0, 1, 4, 0).solid(1, 4, 0, 1, 4, 1);
+		var off = search(grid, PathRule.ANY, new Point(0, 5, 0), new Point(1, 5, 1));
+		assertTrue(off.reached(), "the ledge beside the column's top was not reached: " + points(off));
+		assertEquals(List.of(new Point(0, 5, 0), new Point(1, 5, 1)), points(off), "the way off the top");
+		assertEquals(List.of(PathMove.START, PathMove.WALK), List.of(off.moves()),
+				"the top was not left on a diagonal walk: " + List.of(off.moves()));
+		assertEquals(AStarSearch.DIAGONAL_COST, off.cost(), 1e-9, "the diagonal off the column's top");
+		// And it falls off it diagonally: a floor a drop below the ledge, which the two
+		// straight moves beside the column never reach at the price.
+		var ledge = new Grid(3, 3).scaffold(0, 1, 4, 0).solid(1, 2, 1, 1, 2, 1);
+		var down = search(ledge, PathRule.ANY, new Point(0, 5, 0), new Point(1, 3, 1));
+		assertTrue(down.reached(), "the floor beside the column was not reached: " + points(down));
+		assertEquals(List.of(new Point(0, 5, 0), new Point(1, 3, 1)), points(down), "the fall off the top");
+		assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(down.moves()),
+				"the top was not dropped off diagonally: " + List.of(down.moves()));
+		// The column itself keeps the frozen rule: a body hanging inside it turns
+		// straight. The diagonal fall out of its 2nd cell is the cheaper way to the
+		// floor
+		// beside it and stays refused, so the body drops straight off the side it came
+		// in
+		// on and walks the rest of the way.
+		var out = search(scaffoldColumn(), PathRule.ANY, new Point(0, 2, 0), new Point(1, 1, 1));
+		assertTrue(out.reached(), "the floor beside the column was not reached from inside: " + points(out));
+		assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 0), new Point(1, 1, 1)), points(out),
+				"the way out of the column");
+		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK), List.of(out.moves()),
+				"a diagonal left the column: " + List.of(out.moves()));
+		assertEquals(AStarSearch.WALK_COST + AStarSearch.DROP_COST_PER_BLOCK + AStarSearch.WALK_COST, out.cost(), 1e-9,
+				"the fall out of the column");
+		// And from the field, the way up leaves the column at its top: the cell
+		// over it is climbed to, never jumped onto from two cells down its side.
+		var up = search(grid, PathRule.ANY, new Point(2, 1, 0), new Point(0, 5, 0));
+		assertTrue(up.reached(), "the column's top was not reached from the field: " + points(up));
+		assertEquals(List.of(new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0), new Point(0, 2, 0),
+				new Point(0, 3, 0), new Point(0, 4, 0), new Point(0, 5, 0)), points(up), "the way up");
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.CLIMB, PathMove.CLIMB,
+				PathMove.CLIMB, PathMove.CLIMB), List.of(up.moves()), "the way up's moves");
+	}
+
+	@Test
+	void aBodyInsideAScaffoldingColumnDropsOutAndDropsLandOnItsTop() {
+		// The Start inside row: the column holds a body whose feet are in its 2nd cell,
+		// and Story 7.15's decision has it step off the side it came in on: the 1-block
+		// fall to the floor is cheaper than sliding down and walking back out.
+		var in = search(scaffoldColumn(), PathRule.ANY, new Point(0, 2, 0), new Point(3, 1, 0));
+		assertTrue(in.reached(), "a body inside the column was stuck: " + points(in));
+		assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0)),
+				points(in), "the way out from inside");
+		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK, PathMove.WALK), List.of(in.moves()),
+				"the body left the column another way: " + List.of(in.moves()));
+		assertEquals(AStarSearch.WALK_COST + AStarSearch.DROP_COST_PER_BLOCK + 2, in.cost(), 1e-9,
+				"the way out from inside");
+		// The Drop onto top row: a wall block beside a column ending a level below
+		// the ledge: the fall lands on the column's top, never inside it.
+		var grid = new Grid(4, 0).scaffold(0, 1, 3, 0).solid(1, 3, 0, 1, 4, 0);
+		var down = search(grid, PathRule.ANY, new Point(1, 5, 0), new Point(4, 1, 0));
+		assertTrue(down.reached(), "the floor under the column was not reached: " + points(down));
+		assertEquals(List.of(new Point(1, 5, 0), new Point(0, 4, 0), new Point(0, 3, 0), new Point(0, 2, 0),
+				new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0), new Point(4, 1, 0)),
+				points(down), "the way down the column");
+		assertEquals(
+				List.of(PathMove.START, PathMove.DROP, PathMove.CLIMB, PathMove.CLIMB, PathMove.CLIMB, PathMove.WALK,
+						PathMove.WALK, PathMove.WALK, PathMove.WALK),
+				List.of(down.moves()), "the column's top was not landed on: " + List.of(down.moves()));
+	}
+
+	@Test
+	void aBlockedHeadStopsTheClimbUpAScaffoldingColumn() {
+		// The Head blocked row: a solid block above the column's top cell. That
+		// cell is not standable, so no path reaches it, nor the block's own top;
+		// the climb stops at the last cell with room.
+		var capped = scaffoldColumn().solid(0, 6, 0, 0, 6, 0);
+		assertFalse(search(capped, PathRule.ANY, new Point(3, 1, 0), new Point(0, 5, 0)).reached(),
+				"climbed into a blocked head");
+		assertFalse(search(capped, PathRule.ANY, new Point(3, 1, 0), new Point(0, 7, 0)).reached(),
+				"the block above the column was reached");
+		var to = search(capped, PathRule.ANY, new Point(3, 1, 0), new Point(0, 4, 0));
+		assertTrue(to.reached(), "the column below the block was not reached: " + points(to));
+		assertEquals(new Point(0, 4, 0), last(to), "the climb did not stop under the block");
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK, PathMove.WALK, PathMove.CLIMB,
+				PathMove.CLIMB, PathMove.CLIMB), List.of(to.moves()), "up to the last open cell");
+	}
+
+	@Test
+	void aScaffoldingColumnOverAVoidIsEnteredAboveItsFoot() {
+		// The foot of a hanging column holds nothing: no body stands in it, and the
+		// column is reached by the usual jump onto the block above, then climbed. On
+		// real
+		// blocks that foot is vanilla's bottom=true, which reads as a full floor, so
+		// this
+		// grid of bare cells models the shape only: what is pinned is that the search
+		// settles no body into a scaffolding cell with no floor under it.
+		var grid = new Grid(5, 5).set(Cell.OPEN, 0, 0, 0, 0, 0, 0).scaffold(0, 1, 3, 0);
+		var result = search(grid, PathRule.ANY, new Point(3, 1, 0), new Point(0, 4, 0));
+		assertTrue(result.reached(), "the column was not reached from the field: " + points(result));
+		assertFalse(points(result).contains(new Point(0, 1, 0)),
+				"a body stood in a foot over the void: " + points(result));
+		assertTrue(List.of(result.moves()).contains(PathMove.STEP_UP),
+				"the column was not entered by a jump: " + List.of(result.moves()));
+		assertFalse(List.of(result.moves()).contains(PathMove.DROP),
+				"the body fell onto the column: " + List.of(result.moves()));
+	}
+
+	// Story 7.15 Package A: the matrix's Drop off row. A body walks off any block
+	// it
+	// stands on, whichever kind it is, and the search takes the fall as soon as it
+	// beats sliding down or climbing; the two kinds it keeps from dropping are the
+	// two
+	// a body physically cannot leave that way, each pinned with its reason.
+
+	@Test
+	void dropsOffADoorOrEdgeCellDiagonally() {
+		// The body squeezed against a block at its feet still turns straight, but a
+		// fall
+		// off the block it stands on needs no room to turn in: a 1-block diagonal drop
+		// costs sqrt(2) + 0.5 where the straight drop and the walk cost 2.5.
+		for (var cell : List.of(Cell.DOOR, Cell.EDGE)) {
+			var grid = new Grid(3, 3).solid(0, 1, 0, 0, 1, 0).set(cell, 0, 2, 0, 0, 2, 0);
+			var result = search(grid, PathRule.ANY, new Point(0, 2, 0), new Point(1, 1, 1));
+			assertTrue(result.reached(), cell + ": the floor was not reached off the block: " + points(result));
+			assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 1)), points(result), cell + ": the way down");
+			assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()),
+					cell + ": the block was not dropped off diagonally: " + List.of(result.moves()));
+			assertEquals(AStarSearch.DIAGONAL_COST + AStarSearch.DROP_COST_PER_BLOCK, result.cost(), 1e-9,
+					cell + ": the diagonal fall");
+			// The same block one level higher, in the body's head: held there against it,
+			// it never turns on a diagonal, and the fall it takes is the straight one.
+			var capped = grid.set(cell, 0, 3, 0, 0, 3, 0);
+			var around = search(capped, PathRule.ANY, new Point(0, 2, 0), new Point(1, 1, 1));
+			assertTrue(around.reached(), cell + ": the floor was not reached under the block: " + points(around));
+			assertFalse(hops(around, new Point(0, 2, 0), new Point(1, 1, 1)),
+					cell + ": a diagonal fell out of a " + cell + " head: " + points(around));
+		}
+	}
+
+	@Test
+	void aDropOffAColumnStopsAtTheHighestFall() {
+		// The Drop off row's bound: the field lies 4 blocks under the rung the body
+		// steps
+		// into from the wall's top, one past the highest fall. The fall would be the
+		// cheaper way (3 against sliding then falling), so the route pins MAX_DROP and
+		// not
+		// the cost: one rung slid, and the 3-block drop the search is allowed.
+		var result = search(ladderWall(5), PathRule.ANY, new Point(4, 6, 0), new Point(0, 1, 0));
+		assertTrue(result.reached(), "the field was not reached off the ladder: " + points(result));
+		assertEquals(List.of(new Point(4, 6, 0), new Point(3, 5, 0), new Point(3, 4, 0), new Point(2, 1, 0),
+				new Point(1, 1, 0), new Point(0, 1, 0)), points(result), "the way down");
+		assertEquals(
+				List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
+				List.of(result.moves()), "the descent: " + List.of(result.moves()));
+		assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + 2.5 + 2, result.cost(), 1e-9,
+				"the descent's cost");
+		assertClimbedColumn(result, 3, 0);
+		for (var point : points(result)) {
+			assertTrue(point.x != 3 || point.y >= 4, "the column was fallen down: " + points(result));
+		}
+	}
+
+	@Test
+	void aDiagonalDropNeverLandsInAScaffoldingColumn() {
+		// The corner's fall with a scaffolding column in it: the cell the body would
+		// land
+		// in hangs in the block, and no diagonal enters one, so the fall goes straight
+		// down the pillar's side and the column is walked out of its own top instead.
+		var grid = new Grid(2, 2).solid(0, 1, 0, 0, 3, 0).scaffold(1, 2, 3, 1);
+		var result = search(grid, PathRule.ANY, DROP_FROM, DROP_TO);
+		assertTrue(result.reached(), "the floor was not reached under the column: " + points(result));
+		assertFalse(hops(result, DROP_FROM, DROP_TO), "a column was dropped into: " + points(result));
+		for (var point : points(result)) {
+			assertTrue(point.x != 1 || point.y < 2 || point.y > 3 || point.z != 1,
+					"a column was fallen through: " + points(result));
+		}
+	}
+
+	@Test
+	void noDropLeavesASneakCell() {
+		// The kinds a body keeps from dropping, first the sneak cell: a sneaking body
+		// backs off an edge, so it never steps off one into a fall. The diagonal drop
+		// out of its cell is the cheapest way to the ground beside it, and the path
+		// goes
+		// straight out of the cell first, on the floor it can stand up on.
+		var grid = new Grid(4, 4).solid(0, 1, 0, 1, 1, 0).shape(BlockModelTest.TOP_SLAB, 1, 3, 0);
+		var result = search(grid, PathRule.ANY, new Point(1, 2, 0), new Point(2, 1, 1));
+		assertTrue(result.reached(), "the ground beside the sneak cell was not reached: " + points(result));
+		assertEquals(List.of(new Point(1, 2, 0), new Point(0, 2, 0), new Point(0, 1, 1), new Point(1, 1, 1),
+				new Point(2, 1, 1)), points(result), "the way out of the sneak cell");
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.DROP, PathMove.WALK, PathMove.WALK),
+				List.of(result.moves()), "the sneak cell was left by a fall: " + List.of(result.moves()));
+	}
+
+	@Test
+	void noDropLeavesAPostCell() {
+		// Then the post cell: a body between posts leaves only along the window it was
+		// threaded through, and the search models no fall past a post. The cell stands
+		// on
+		// a ledge over the ground a block below; the diagonal drop down there is
+		// refused,
+		// so the body walks out along the ledge and drops off the block beside it.
+		var grid = new Grid(4, 4).solid(0, 1, 0, 1, 1, 0).post(1, 2, 0, FENCE);
+		var result = search(grid, PathRule.ANY, new Point(1, 2, 0), new Point(2, 1, 1));
+		assertTrue(result.reached(), "the ground beside the post was not reached: " + points(result));
+		assertEquals(new Point(0, 2, 0), points(result).get(1), "the post cell was not left along its window");
+		assertEquals(PathMove.WALK, result.moves()[1], "the post cell was left by a fall: " + List.of(result.moves()));
+		assertFalse(hops(result, new Point(1, 2, 0), new Point(2, 1, 1)),
+				"a post cell was dropped off diagonally: " + points(result));
+		assertFalse(hops(result, new Point(1, 2, 0), new Point(2, 1, 0)),
+				"a post cell was dropped off straight: " + points(result));
+	}
+
+	@Test
+	void noDiagonalDropThroughALeafAtItsSource() {
+		// A fall off the edge a body stands on crosses that block, and a diagonal
+		// leaves through the two faces of the axes it runs along: the drop here runs
+		// east and south, so a leaf on the pillar's east face lies on its way out and
+		// stops it, one on the west face is behind the body and leaves it free. The
+		// straight drop reads the same faces through crosses, which is why the
+		// diagonal one must too.
+		for (var shape : List.of(Map.entry("east", BlockModelTest.DOOR_EAST),
+				Map.entry("west", BlockModelTest.OPEN_TRAPDOOR_WEST))) {
+			var onTheWayOut = shape.getKey().equals("east");
+			// The block holding the body, as a wooden door and as a lone leaf: the two
+			// cells a diagonal drop out of a faced source takes, its feet and head.
+			for (var kind : List.of("door", "leaf")) {
+				var pillar = dropCorner();
+				if (kind.equals("door")) {
+					pillar.door(shape.getValue(), 0, 4, 0).set(Cell.OPEN, 0, 5, 0, 0, 5, 0);
+				} else {
+					pillar.shape(shape.getValue(), 0, 4, 0);
+				}
+				var message = "a " + shape.getKey() + " " + kind + ": ";
+				var result = search(pillar, PathRule.ANY, DROP_FROM, DROP_TO);
+				assertTrue(result.reached(), message + "the floor was not reached off the pillar: " + points(result));
+				if (onTheWayOut) {
+					assertFalse(hops(result, DROP_FROM, DROP_TO),
+							message + "dropped diagonally out through the leaf it stands in: " + points(result));
+					// The straight drop east, the other way off this side of the pillar, is
+					// refused by the same face: the body goes down the free side instead.
+					assertFalse(hops(result, DROP_FROM, new Point(1, 1, 0)),
+							message + "dropped straight out through the leaf: " + points(result));
+					assertAdjacent(result);
+				} else {
+					assertEquals(List.of(DROP_FROM, DROP_TO), points(result), message + "the way down");
+					assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()),
+							message + "the pillar was not dropped off diagonally: " + List.of(result.moves()));
+					assertEquals(AStarSearch.DIAGONAL_COST + 3 * AStarSearch.DROP_COST_PER_BLOCK, result.cost(), 1e-9,
+							message + "the diagonal fall");
+				}
+			}
+		}
+	}
+
+	@Test
+	void aHangingColumnIsLeftByADiagonalDrop() {
+		// The Drop off row's diagonal out of a climb cell: a vine nailed to a pillar,
+		// its lowest rung a block over the field, so the column holds a body with
+		// nothing under it. The field lies diagonally below the rung the body sinks
+		// into, and the fall beats the rungs it would slide; no diagonal ever goes
+		// down a column.
+		var grid = new Grid(3, 3).solid(0, 1, 0, 0, 4, 0).vine(1, 2, 4, 0, BlockModel.WEST);
+		var result = search(grid, PathRule.ANY, new Point(0, 5, 0), new Point(2, 1, 1));
+		assertTrue(result.reached(), "the field was not reached off the vine: " + points(result));
+		assertEquals(List.of(new Point(0, 5, 0), new Point(1, 4, 0), new Point(2, 1, 1)), points(result),
+				"the way down");
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP), List.of(result.moves()),
+				"the vine was not left by a diagonal fall: " + List.of(result.moves()));
+		assertEquals(
+				AStarSearch.WALK_COST + AStarSearch.CLIMB_DOWN_COST
+						+ (AStarSearch.DIAGONAL_COST + 3 * AStarSearch.DROP_COST_PER_BLOCK),
+				result.cost(), 1e-9, "the descent's cost");
+		assertClimbedColumn(result, 1, 0);
+	}
+
+	@Test
+	void noDiagonalWalkOrStepEntersAScaffoldingCell() {
+		// The frozen Never read from outside: a column is entered straight, from below
+		// or
+		// by a corner jump into a foot over a void, never by a diagonal walk or step.
+		// Both
+		// of its cells stand where the body would come in across a corner: one on the
+		// level of the field, one a level over it, and a diagonal only runs through
+		// OPEN
+		// cells, which a block the body hangs in is not.
+		var grid = new Grid(3, 3).scaffold(1, 1, 2, 1);
+		var ground = new Point(0, 1, 0);
+		var walk = search(grid, PathRule.ANY, ground, new Point(1, 1, 1));
+		assertTrue(walk.reached(), "the column was not entered at all: " + points(walk));
+		assertFalse(hops(walk, ground, new Point(1, 1, 1)), "a column was entered by a diagonal walk: " + points(walk));
+		var rung = search(grid, PathRule.ANY, ground, new Point(1, 2, 1));
+		assertTrue(rung.reached(), "the column was not climbed into at all: " + points(rung));
+		assertFalse(hops(rung, ground, new Point(1, 2, 1)),
+				"a column was entered by a diagonal step up: " + points(rung));
 	}
 }

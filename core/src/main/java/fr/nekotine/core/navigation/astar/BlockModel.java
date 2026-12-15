@@ -10,6 +10,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.util.BoundingBox;
 
 /**
@@ -30,8 +31,10 @@ import org.bukkit.util.BoundingBox;
  * blocks. Glass panes, iron bars and chains are no posts: they keep the reading
  * of their collision shape. The blocks whose collision shape depends on their
  * position are classified by material too (moving pistons and bamboo block,
- * scaffolding is a full floor, firefly bushes are open). Every other block is
- * read from its collision shape, the boxes of
+ * firefly bushes are open, scaffolding: a block that stands on something,
+ * vanilla's {@code bottom=false}, is a {@link Kind#SCAFFOLD} block the body
+ * hangs in and stands on, one held up sideways over air ({@code bottom=true}) a
+ * full floor). Every other block is read from its collision shape, the boxes of
  * {@link BlockData#getCollisionShape}, in block coordinates:
  * <ul>
  * <li>no box: {@link Kind#OPEN};</li>
@@ -129,7 +132,16 @@ public final class BlockModel {
 		 * A fence or a wall: a thin post, neither a floor nor passable; the body passes
 		 * it beside, never through it or on top of it.
 		 */
-		POST
+		POST,
+
+		/**
+		 * A scaffolding block that stands on something (vanilla's
+		 * {@code bottom=false}): the body passes through it, and its top is a floor to
+		 * the cell above, which it holds at 1.0. Kept last: {@link Cell#SCAFFOLD} and
+		 * {@link AStarSearch}'s packed cell hold eight values, the grid reads seven
+		 * kinds.
+		 */
+		SCAFFOLD
 	}
 
 	/**
@@ -157,11 +169,12 @@ public final class BlockModel {
 	 * @param kind
 	 *            what it is
 	 * @param low
-	 *            for a {@link Kind#FLOOR}, the lowest top under the body's
-	 *            footprint, in blocks above the block's bottom; 1 otherwise
+	 *            for a {@link Kind#FLOOR} or a {@link Kind#SCAFFOLD}, the lowest
+	 *            top under the body's footprint, in blocks above the block's
+	 *            bottom; 1 otherwise
 	 * @param high
-	 *            for a {@link Kind#FLOOR}, the highest top of its boxes; 1
-	 *            otherwise
+	 *            for a {@link Kind#FLOOR} or a {@link Kind#SCAFFOLD}, the highest
+	 *            top of its boxes; 1 otherwise
 	 * @param faces
 	 *            for an {@link Kind#EDGE} or a {@link Kind#DOOR}, the faces the
 	 *            body may not cross ({@link #NORTH}, {@link #EAST}, {@link #SOUTH},
@@ -183,6 +196,12 @@ public final class BlockModel {
 
 		/** An open block. */
 		public static final Reading OPEN = new Reading(Kind.OPEN, 1, 1, 0);
+
+		/**
+		 * A scaffolding block with another one under it ({@code bottom=false}) a body
+		 * hangs in, a floor to the cell above.
+		 */
+		public static final Reading SCAFFOLD = new Reading(Kind.SCAFFOLD, 1, 1, 0);
 
 		/** A blocked block. */
 		public static final Reading BLOCKED = new Reading(Kind.BLOCKED, 1, 1, 0);
@@ -221,6 +240,18 @@ public final class BlockModel {
 			return Reading.BLOCKED;
 		}
 		var material = data.getMaterial();
+		switch (material) {
+			case WATER, LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
+					SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, COBWEB, POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE,
+					POINTED_DRIPSTONE, SULFUR_SPIKE, MOVING_PISTON, BAMBOO :
+				return Reading.BLOCKED;
+			case MOSS_CARPET, PALE_MOSS_CARPET, FIREFLY_BUSH :
+				return Reading.OPEN;
+			case SCAFFOLDING :
+				return scaffold(data);
+			default :
+				break;
+		}
 		if (Tag.WOODEN_DOORS.isTagged(material)) {
 			var open = data.clone();
 			if (open instanceof Openable openable) {
@@ -238,18 +269,6 @@ public final class BlockModel {
 			}
 			return new Reading(Kind.POST, 1, 1, 0);
 		}
-		switch (material) {
-			case WATER, LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
-					SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, COBWEB, POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE,
-					POINTED_DRIPSTONE, SULFUR_SPIKE, MOVING_PISTON, BAMBOO :
-				return Reading.BLOCKED;
-			case MOSS_CARPET, PALE_MOSS_CARPET, FIREFLY_BUSH :
-				return Reading.OPEN;
-			case SCAFFOLDING :
-				return Reading.FULL_FLOOR;
-			default :
-				break;
-		}
 		if (Tag.WOOL_CARPETS.isTagged(material)) {
 			return Reading.OPEN;
 		}
@@ -258,6 +277,28 @@ public final class BlockModel {
 			return Reading.BLOCKED;
 		}
 		return reading;
+	}
+
+	/**
+	 * The reading of a scaffolding block, which no collision shape tells. Vanilla's
+	 * {@code bottom} is whether the block stands on nothing: a block with no
+	 * scaffolding under it, held up sideways over air, is {@code bottom=true}, and
+	 * a column standing on the ground is {@code bottom=false} all the way up. So
+	 * the {@code bottom=true} block is read as a full floor, never one to hang in,
+	 * and a {@code bottom=false} one is a {@link Kind#SCAFFOLD} block a body passes
+	 * through and stands on, full of water it blocks like any other passable block.
+	 *
+	 * @param data
+	 *            the scaffolding block
+	 * @return what it is to the body
+	 */
+	private static Reading scaffold(BlockData data) {
+		if (!(data instanceof Scaffolding scaffolding) || scaffolding.isBottom()) {
+			return Reading.FULL_FLOOR;
+		}
+		return data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()
+				? Reading.BLOCKED
+				: Reading.SCAFFOLD;
 	}
 
 	/**
