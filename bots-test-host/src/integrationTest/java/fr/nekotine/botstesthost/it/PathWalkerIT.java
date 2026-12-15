@@ -2936,4 +2936,312 @@ class PathWalkerIT {
 			rungDiagonalDropWalk(pace);
 		}
 	}
+
+	// Story 7.16: parkour jumps. A real walk per kind at the fastest pace, the leaf
+	// edge and the gap over water at walking pace, and the STUCK rows: a jump the
+	// walking pace cannot make leaves the bot on its take-off, never fallen.
+
+	/**
+	 * A parkour walk: the walker's phases, the moves of the searched path, its
+	 * points and the bot's health before and after, relative to the centre column
+	 * ({@code x} and {@code z}), with the lowest feet level reached and the number
+	 * of {@code PlayerFailMoveEvent}s.
+	 */
+	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Point> points, double lowestFeet,
+			Point end, double healthBefore, double healthAfter, int fails, String trace) {
+	}
+
+	/**
+	 * Builds {@code build}, searches a path from {@code start} to {@code goal} at
+	 * {@code searchPace} (both relative to the centre column, the y absolute), then
+	 * spawns the bot on {@code start} and follows the path at {@code walkPace}.
+	 * Waits for the walk to end and 10 ticks more.
+	 */
+	private static Parkour parkourWalk(Consumer<Structure> build, Point start, Point goal, Pace searchPace,
+			Pace walkPace) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				build.accept(structure);
+				return null;
+			});
+			var from = at(structure, start.x(), start.y(), start.z());
+			var to = at(structure, goal.x(), goal.y(), goal.z());
+			// Searched before the bot exists, so the path cannot depend on how long the
+			// search takes to run.
+			var path = find(from, to, searchPace);
+			var hinted = assertInstanceOf(HintedPathResult.class, path);
+			var moves = new ArrayList<PathMove>();
+			for (int i = 0; i < path.getPoints().size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, from);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(walkPace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			return PaperServer.onMain(() -> {
+				var end = bot.player().getLocation();
+				double lowest = w.locations.stream().mapToDouble(Location::getY).min().orElse(end.getY());
+				var points = path.getPoints().stream().map(Point::of)
+						.map(p -> new Point(p.x() - structure.cx, p.y(), p.z() - structure.cz)).toList();
+				var trace = new StringBuilder();
+				for (int i = 0; i < w.locations.size(); i++) {
+					var l = w.locations.get(i);
+					trace.append(String.format("%n  tick %d %s at (%.2f, %.2f, %.2f) yaw %.0f sprint %b jump %b", i,
+							w.statuses.get(i), l.getX(), l.getY(), l.getZ(), l.getYaw(), w.sprinting.get(i),
+							w.jumpHeld.get(i)));
+				}
+				return new Parkour(w.phases(), moves, points, Math.min(lowest, end.getY()),
+						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
+						health[0], bot.player().getHealth(), events.fails.size(), trace.toString());
+			});
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	/**
+	 * A clean parkour walk: phases {@code WALKING, ARRIVED}, the bot ended on the
+	 * landing block, never went below the feet level {@code FEET_Y}, took no damage
+	 * and no {@code PlayerFailMoveEvent}, and (if {@code parkour}) its path has a
+	 * {@link PathMove#PARKOUR} stride.
+	 */
+	private static void assertParkourWalk(Parkour run, String what, Point landing, boolean parkour) {
+		if (parkour) {
+			assertTrue(run.moves().contains(PathMove.PARKOUR), what + ": no PARKOUR move: " + run);
+		}
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
+		assertEquals(landing, run.end(), what + ": ended away from the landing: " + run);
+		assertTrue(run.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + run.lowestFeet() + ": " + run);
+		assertEquals(run.healthBefore(), run.healthAfter(), 1e-3, what + ": health changed: " + run);
+		assertEquals(0, run.fails(), what + ": PlayerFailMoveEvent fired: " + run);
+	}
+
+	/**
+	 * A jump the walking pace cannot make: phases {@code WALKING, STUCK}, the bot
+	 * stopped on its take-off, never fallen, and the path it was given had a
+	 * {@link PathMove#PARKOUR} stride.
+	 */
+	private static void assertStuckOnTheTakeOff(Parkour run, String what, Point takeOff) {
+		assertTrue(run.moves().contains(PathMove.PARKOUR), what + ": no PARKOUR move: " + run);
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), run.phases(), what + ": not stuck: " + run);
+		assertEquals(takeOff, run.end(), what + ": not stopped on the take-off: " + run);
+		assertTrue(run.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + run.lowestFeet() + ": " + run);
+		assertEquals(0, run.fails(), what + ": PlayerFailMoveEvent fired: " + run);
+	}
+
+	/**
+	 * A floor of {@code lx} by {@code lz} blocks from the take-off at the origin,
+	 * with the void rectangle between them (every column the hop sweeps) dug out
+	 * and the landing corner left as floor. The rest of the platform stays, so a
+	 * way round exists.
+	 */
+	private static void diagonalGap(Structure structure, int lx, int lz) {
+		structure.platform();
+		for (int dx = 1; dx <= lx; dx++) {
+			for (int dz = 1; dz <= lz; dz++) {
+				if (dx != lx || dz != lz) {
+					dig(structure, dx, FLOOR_Y, dz);
+				}
+			}
+		}
+	}
+
+	@Test
+	void theBotLandsADiagonalGapAtFastestPace() throws Exception {
+		for (var landing : List.of(new Point(2, FEET_Y, 2), new Point(3, FEET_Y, 1))) {
+			var run = parkourWalk(s -> diagonalGap(s, landing.x(), landing.z()), new Point(0, FEET_Y, 0), landing,
+					Pace.FASTEST, Pace.FASTEST);
+			assertParkourWalk(run, "diagonal gap to " + landing + " at FASTEST", landing, true);
+		}
+	}
+
+	/**
+	 * A stone pillar two high on the take-off's row, the side column clear, and a
+	 * void beyond it on that row (a neo swings over a gap, a walk round a pillar on
+	 * solid ground is no hop).
+	 */
+	private static void neoPillar(Structure structure) {
+		structure.platform();
+		var stone = Bukkit.createBlockData("minecraft:stone");
+		place(structure, 1, FEET_Y, 0, stone);
+		place(structure, 1, FEET_Y + 1, 0, stone);
+		dig(structure, 2, FLOOR_Y, 0);
+	}
+
+	@Test
+	void theBotSwingsRoundAPillarOnItsTakeOffsRowAtFastestPace() throws Exception {
+		var landing = new Point(2, FEET_Y, 1);
+		var run = parkourWalk(PathWalkerIT::neoPillar, new Point(0, FEET_Y, 0), landing, Pace.FASTEST, Pace.FASTEST);
+		assertParkourWalk(run, "neo at FASTEST", landing, true);
+	}
+
+	/**
+	 * A 1-wide floor lane along dx -1 to 2 at the floor level, a 1-block void gap
+	 * at dx 1 (stone far below it, so a fall is one block), a stone wall at dx 3
+	 * two high from feet level, and a climbable column at dx 2 against it, feet
+	 * level up three blocks.
+	 */
+	private static void climbJumpOff(Structure structure, BlockData climbable) {
+		structure.fill(-3, FLOOR_Y, 0, 2, FLOOR_Y, 0);
+		dig(structure, 1, FLOOR_Y, 0);
+		structure.fill(1, FLOOR_Y - 1, 0, 1, FLOOR_Y - 1, 0);
+		structure.fill(3, FEET_Y, 0, 3, FEET_Y + 2, 0);
+		for (int dy = 0; dy <= 2; dy++) {
+			place(structure, 2, FEET_Y + dy, 0, climbable);
+		}
+	}
+
+	@Test
+	void theBotLeavesALadderOrAVineForAJumpAcrossAGapAtFastestPace() throws Exception {
+		var ladder = Bukkit.createBlockData("minecraft:ladder[facing=west]");
+		var vine = Material.VINE.createBlockData(data -> ((MultipleFacing) data).setFace(BlockFace.EAST, true));
+		for (var climbable : List.of(ladder, vine)) {
+			var landing = new Point(0, FEET_Y, 0);
+			var run = parkourWalk(s -> climbJumpOff(s, climbable), new Point(2, FEET_Y, 0), landing, Pace.FASTEST,
+					Pace.FASTEST);
+			assertParkourWalk(run, climbable.getAsString() + " jump at FASTEST", landing, true);
+		}
+	}
+
+	/**
+	 * A 3-wide floor lane with a 1-block gap at dz 0 under a stone ceiling at feet
+	 * + 2 over the take-off and the gap, the landing open.
+	 */
+	private static void lowCeilingGap(Structure structure) {
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, -1);
+		structure.fill(-1, FLOOR_Y, 1, 1, FLOOR_Y, 10);
+		structure.fill(-1, FLOOR_Y - 1, 0, 1, FLOOR_Y - 1, 0);
+		structure.fill(-1, FEET_Y + 2, -10, 1, FEET_Y + 2, 0);
+	}
+
+	@Test
+	void theBotClearsAGapUnderALowCeilingAtFastestPace() throws Exception {
+		var landing = new Point(0, FEET_Y, 3);
+		var run = parkourWalk(PathWalkerIT::lowCeilingGap, new Point(0, FEET_Y, -4), landing, Pace.FASTEST,
+				Pace.FASTEST);
+		assertParkourWalk(run, "gap under a low ceiling at FASTEST", landing, true);
+	}
+
+	/**
+	 * The Secretariat window: a bottom slab take-off at feet + 0.5 on the lane's
+	 * end (dz 0), a 1-block void at dz 1 with stone far below it, a stone ledge
+	 * from dz 2 whose top is 0.5 above the take-off's feet, and a stone ceiling
+	 * whose bottom is 2.5 above the take-off's floor (the slab's top) over the
+	 * take-off and the gap, the ledge open above: an apex of 0.7 over the slab,
+	 * landing top 0.2 under it.
+	 */
+	private static void windowRise(Structure structure) {
+		var bottomSlab = Bukkit.createBlockData("minecraft:stone_slab[type=bottom]");
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, 0);
+		for (int dx = -1; dx <= 1; dx++) {
+			place(structure, dx, FEET_Y, 0, bottomSlab);
+		}
+		structure.fill(-1, FLOOR_Y - 1, 1, 1, FLOOR_Y - 1, 1);
+		structure.fill(-1, FLOOR_Y, 2, 1, FEET_Y, 10);
+		structure.fill(-1, FEET_Y + 3, 0, 1, FEET_Y + 3, 1);
+	}
+
+	@Test
+	void theBotRisesThroughTheSecretariatWindowAtFastestPace() throws Exception {
+		var landing = new Point(0, FEET_Y + 1, 2);
+		var run = parkourWalk(PathWalkerIT::windowRise, new Point(0, FEET_Y, -4), landing, Pace.FASTEST, Pace.FASTEST);
+		assertParkourWalk(run, "Secretariat window at FASTEST", landing, true);
+	}
+
+	/**
+	 * An open trapdoor row along dz -2 to 2 at feet level, facing east (each leaf
+	 * on its west face, so the row is a continuous edge), stone walls two high on
+	 * both sides of it, and the floor beyond its south end at dz 3. The bot stands
+	 * on the edge.
+	 */
+	private static void leafRow(Structure structure) {
+		structure.platform();
+		var leaf = Bukkit.createBlockData("minecraft:oak_trapdoor[facing=east,open=true]");
+		var stone = Bukkit.createBlockData("minecraft:stone");
+		for (int dz = -2; dz <= 2; dz++) {
+			place(structure, 0, FEET_Y, dz, leaf);
+			for (int dy = 0; dy <= 1; dy++) {
+				place(structure, -1, FEET_Y + dy, dz, stone);
+				place(structure, 1, FEET_Y + dy, dz, stone);
+			}
+		}
+	}
+
+	@Test
+	void theBotWalksAlongALeafsTopEdgeAndDropsOffAtWalkingPace() throws Exception {
+		var landing = new Point(0, FEET_Y, 3);
+		var run = parkourWalk(PathWalkerIT::leafRow, new Point(0, FEET_Y + 1, -2), landing, Pace.WALK, Pace.WALK);
+		assertParkourWalk(run, "leaf edge at WALK", landing, false);
+		assertTrue(run.points().contains(new Point(0, FEET_Y + 1, 0)), "not walked along the edge: " + run.points());
+	}
+
+	/**
+	 * A 3-wide lane whose 1-block water gap at dz 1 (water at the floor level) lies
+	 * between a bank at dz 0 and a far bank from dz 2, with an open trapdoor leaf
+	 * at feet level on the far bank's first block: its top edge is the landing, a
+	 * block up.
+	 */
+	private static void pondWithLeaf(Structure structure) {
+		var water = Bukkit.createBlockData("minecraft:water");
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, 0);
+		for (int dx = -1; dx <= 1; dx++) {
+			place(structure, dx, FLOOR_Y, 1, water);
+		}
+		structure.fill(-1, FLOOR_Y, 2, 1, FLOOR_Y, 10);
+		place(structure, 0, FEET_Y, 2, Bukkit.createBlockData("minecraft:oak_trapdoor[facing=east,open=true]"));
+	}
+
+	@Test
+	void theBotJumpsTheGapOverWaterOntoALeafsEdgeAtWalkingPace() throws Exception {
+		var landing = new Point(0, FEET_Y + 1, 2);
+		var run = parkourWalk(PathWalkerIT::pondWithLeaf, new Point(0, FEET_Y, -3), landing, Pace.WALK, Pace.WALK);
+		assertTrue(run.moves().contains(PathMove.GAP_JUMP) || run.moves().contains(PathMove.PARKOUR),
+				"not jumped: " + run);
+		assertParkourWalk(run, "gap over water at WALK", landing, false);
+	}
+
+	@Test
+	void aDiagonalTheWalkingPaceCannotMakeStopsTheBotOnTheTakeOff() throws Exception {
+		var takeOff = new Point(0, FEET_Y, 0);
+		var run = parkourWalk(s -> diagonalGap(s, 2, 2), takeOff, new Point(2, FEET_Y, 2), Pace.FASTEST, Pace.WALK);
+		assertStuckOnTheTakeOff(run, "diagonal gap searched at FASTEST, walked at WALK", takeOff);
+	}
+
+	@Test
+	void aNeoTheWalkingPaceCannotMakeStopsTheBotOnTheTakeOff() throws Exception {
+		var takeOff = new Point(0, FEET_Y, 0);
+		var run = parkourWalk(PathWalkerIT::neoPillar, takeOff, new Point(2, FEET_Y, 1), Pace.FASTEST, Pace.WALK);
+		assertStuckOnTheTakeOff(run, "neo searched at FASTEST, walked at WALK", takeOff);
+	}
+
+	@Test
+	void aHeadHitterTheWalkingPaceCannotMakeStopsTheBotOnTheTakeOff() throws Exception {
+		var takeOff = new Point(0, FEET_Y, -1);
+		var run = parkourWalk(PathWalkerIT::lowCeilingGap, new Point(0, FEET_Y, -4), new Point(0, FEET_Y, 3),
+				Pace.FASTEST, Pace.WALK);
+		assertStuckOnTheTakeOff(run, "gap under a low ceiling searched at FASTEST, walked at WALK", takeOff);
+	}
+
+	@Test
+	void theSecretariatWindowIsStuckOnItsSlabAtWalkingPace() throws Exception {
+		var takeOff = new Point(0, FEET_Y, 0);
+		var run = parkourWalk(PathWalkerIT::windowRise, new Point(0, FEET_Y, -4), new Point(0, FEET_Y + 1, 2),
+				Pace.FASTEST, Pace.WALK);
+		assertStuckOnTheTakeOff(run, "Secretariat window searched at FASTEST, walked at WALK", takeOff);
+	}
 }

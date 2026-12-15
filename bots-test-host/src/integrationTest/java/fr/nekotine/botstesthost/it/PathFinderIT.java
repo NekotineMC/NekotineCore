@@ -149,6 +149,23 @@ class PathFinderIT {
 	}
 
 	/**
+	 * As {@link #assertAdjacent}, but a {@link PathMove#PARKOUR} stride may be
+	 * non-adjacent (Story 7.16).
+	 */
+	private static void assertWalkedOrHopped(PathResult path) {
+		var points = points(path);
+		var moves = moves(path);
+		for (int i = 1; i < points.size(); i++) {
+			var a = points.get(i - 1);
+			var b = points.get(i);
+			assertTrue(
+					moves.get(i) == PathMove.PARKOUR || Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1
+							&& (a.x != b.x || a.z != b.z) && b.y - a.y <= 1 && a.y - b.y <= 3,
+					"not walked or hopped: " + a + " -> " + b);
+		}
+	}
+
+	/**
 	 * A 3-high wall along dz = 0 across the platform, with gaps at the given dx.
 	 */
 	static Consumer<Structure> wallWithGaps(int... gaps) {
@@ -732,7 +749,7 @@ class PathFinderIT {
 		try {
 			var walking = findAt(structure, PathFinderIT::trench, 0, -5, 0, FEET_Y, 5, Pace.WALK);
 			assertTrue(walking.canReachFinalPoint(), "no detour at walking pace: " + points(walking));
-			assertAdjacent(walking);
+			assertWalkedOrHopped(walking);
 			assertFalse(moves(walking).contains(PathMove.GAP_JUMP), "jumped at walking pace: " + points(walking));
 			assertTrue(points(walking).stream().anyMatch(p -> p.x() >= structure.cx + 6 && p.z() == structure.cz),
 					"not over the bridge: " + points(walking));
