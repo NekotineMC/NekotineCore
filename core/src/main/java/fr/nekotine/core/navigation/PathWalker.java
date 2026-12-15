@@ -175,19 +175,26 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@link PathMove#CLIMB} points are what a slide, a traverse along the wall and
  * the three entries above ask for, since a cell a body can stand in is often
  * climbable (a vine hangs in a walkable cell). Points are aimed at their block
- * centre, except past a post: the points of the move through a cell whose feet
- * or head block is a {@link Kind#POST} — that cell and the neighbours one step
- * away along its axis, a path that turns at a post not being aimed — are aimed
- * at the middle of the band they share on the axis across the move, and reached
- * only with the body inside it. The band is the overlap of the
- * {@link BlockModel#postGap}s of all those points, on the side, {@code +1}
- * tried first, that is open and allowed by the rule at their feet and holds no
- * post one below, and at least {@link BlockModel#POST_SLACK} wide; posts aiming
- * one point together intersect their bands, and a point whose bands share too
- * little takes the later post's. The blocks are read as a line reads them,
- * through the walk's rule, and the aim is frozen with the path. How the body
- * moves there is unchanged: the pace still sprints, and jumps where a jump is
- * allowed.
+ * centre, except past a post and onto a leaf: the points of the move through a
+ * cell whose feet or head block is a {@link Kind#POST} — that cell and the
+ * neighbours one step away along its axis, a path that turns at a post not
+ * being aimed — are aimed at the middle of the band they share on the axis
+ * across the move, and reached only with the body inside it. The band is the
+ * overlap of the {@link BlockModel#postGap}s of all those points, on the side,
+ * {@code +1} tried first, that is open and allowed by the rule at their feet
+ * and holds no post one below, and at least {@link BlockModel#POST_SLACK} wide;
+ * posts aiming one point together intersect their bands, and a point whose
+ * bands share too little takes the later post's. A point whose floor block
+ * reads {@link Kind#EDGE} and is not climbable — the plate of an open trapdoor
+ * or iron door, whose top edge is the only floor of its cell, the same one
+ * {@code AStarSearch} holds a body on — has nothing under the cell's centre: it
+ * is aimed at the middle of the band of centres whose box still overlaps that
+ * plate by {@link BlockModel#FLOOR_OVERLAP} block, on the axis of the face it
+ * stands against, and reached only inside that band. A point a leaf and a post
+ * both aims keeps the post's band, or the two intersected when they share an
+ * axis. The blocks are read as a line reads them, through the walk's rule, and
+ * the aim is frozen with the path. How the body moves there is unchanged: the
+ * pace still sprints, and jumps where a jump is allowed.
  *
  * <h2>Lines</h2>
  *
@@ -198,19 +205,19 @@ import org.bukkit.inventory.EquipmentSlot;
  * its cursor jumps to that point. A line goes to a point P at most
  * {@value #LOOKAHEAD} points past the current one, and replaces only walks and
  * 1-block steps up: a drop, a gap jump, a sneak point, a climb point, a point
- * aimed past a post, or a door (open or closed) in a point's feet or head block
- * ends the lines before that point; no line is taken while the body sneaks,
- * climbs or heads for an aimed point. It is only taken from the ground, when
- * shorter than the path stretch it replaces, and when it holds against the
- * blocks: the body's box, widened by {@value #LINE_MARGIN} block on each side,
- * swept along it, overlaps only columns with a floor and open feet and head
- * blocks (doors excluded) at their level, as {@code AStarPathFinder} reads
- * blocks ({@link BlockModel}), at every point over a column of the line's level
- * there; the level rises by one block at a time, never falls, and the column
- * the body passes over above its own level (after a rise, or while it may jump
- * one) has its blocks open up to the body's head. In {@link #walkTo}, the
- * walker's rule applies as in a search: its {@link PathRule#passage} overrides
- * the blocks (read through a {@link BlockView} of the live world),
+ * aimed past a post or onto a leaf, or a door (open or closed) in a point's
+ * feet or head block ends the lines before that point; no line is taken while
+ * the body sneaks, climbs or heads for an aimed point. It is only taken from
+ * the ground, when shorter than the path stretch it replaces, and when it holds
+ * against the blocks: the body's box, widened by {@value #LINE_MARGIN} block on
+ * each side, swept along it, overlaps only columns with a floor and open feet
+ * and head blocks (doors excluded) at their level, as {@code AStarPathFinder}
+ * reads blocks ({@link BlockModel}), at every point over a column of the line's
+ * level there; the level rises by one block at a time, never falls, and the
+ * column the body passes over above its own level (after a rise, or while it
+ * may jump one) has its blocks open up to the body's head. In {@link #walkTo},
+ * the walker's rule applies as in a search: its {@link PathRule#passage}
+ * overrides the blocks (read through a {@link BlockView} of the live world),
  * {@link PathRule#allows} must hold for each swept column at its level (and at
  * each level the body crosses above it), and {@link PathRule#cost} must be 0
  * there unless it is one of the points the lines replace, from the one before
@@ -570,8 +577,8 @@ public final class PathWalker {
 	/**
 	 * A copied path: feet block positions, read-only, which points are sneak
 	 * points, which are climb points, and which are aimed off their block centre
-	 * because they pass a post (their aim, the move's axis and the lateral band
-	 * they must stay in).
+	 * because they pass a post or stand on a leaf (their aim, the axis the band
+	 * runs across, and the band they must stay in).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, double[] ax, double[] az, boolean[] aimed, boolean[] alongX, double[] gapLo,
@@ -1145,7 +1152,8 @@ public final class PathWalker {
 
 	/**
 	 * Copies {@code path}'s points, checking they are all in {@code world}, marks
-	 * its sneak points, and aims the ones that pass a post under {@code walkRule}.
+	 * its sneak points, and aims the ones that pass a post or stand on a leaf under
+	 * {@code walkRule}.
 	 */
 	private Track copy(PathResult path, World world, PathRule walkRule) {
 		var points = path.getPoints();
@@ -1187,8 +1195,10 @@ public final class PathWalker {
 			ax[i] = xs[i] + 0.5;
 			az[i] = zs[i] + 0.5;
 		}
-		aimPosts(new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule), xs, ys, zs, ax, az, aimed, alongX,
-				gapLo, gapHi);
+		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
+		aimLeaves(blocks, world, xs, ys, zs, aimed, alongX, gapLo, gapHi);
+		aimPosts(blocks, xs, ys, zs, aimed, alongX, gapLo, gapHi);
+		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, ax, az, aimed, alongX, gapLo, gapHi,
 				path.canReachFinalPoint());
 	}
@@ -1230,14 +1240,14 @@ public final class PathWalker {
 	 * {@link BlockModel#postGap} of that end's own posts and floor leaves a range,
 	 * and where the ranges of all the ends overlap by at least
 	 * {@link BlockModel#POST_SLACK}: that intersection is their band, in world
-	 * coordinates on the axis across the move. A point an earlier post already aims
-	 * keeps the intersection of the two bands when they run along the same axis and
-	 * it is wide enough, and takes this post's band and axis otherwise. With no
-	 * such side, nothing around the post is aimed, and the body walks to the block
-	 * centres as to any other point.
+	 * coordinates on the axis across the move. A point a leaf or an earlier post
+	 * already aims keeps the intersection of the two bands when they run along the
+	 * same axis and it is wide enough, and takes this post's band and axis
+	 * otherwise. With no such side, nothing around the post is aimed, and the body
+	 * walks to the block centres as to any other point.
 	 */
-	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, double[] ax, double[] az, boolean[] aimed,
-			boolean[] alongX, double[] gapLo, double[] gapHi) {
+	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] aimed, boolean[] alongX,
+			double[] gapLo, double[] gapHi) {
 		int n = xs.length;
 		var feet = new Shape[n];
 		var head = new Shape[n];
@@ -1312,11 +1322,61 @@ public final class PathWalker {
 				}
 			}
 		}
-		for (int j = 0; j < n; j++) {
-			if (aimed[j]) {
-				double mid = (gapLo[j] + gapHi[j]) / 2;
-				ax[j] = alongX[j] ? xs[j] + 0.5 : mid;
-				az[j] = alongX[j] ? mid : zs[j] + 0.5;
+	}
+
+	/**
+	 * Aims the points that stand on a leaf: a point whose floor block reads
+	 * {@link Kind#EDGE} and is not climbable is the plate of an open trapdoor or
+	 * iron door, and {@code AStarSearch} holds a body on its top edge, the only
+	 * floor that cell has. Such a point has no floor under its centre: a body there
+	 * stands on the plate, so it is aimed at the middle of the centres whose box
+	 * still overlaps the plate by at least {@link BlockModel#FLOOR_OVERLAP} block,
+	 * the range {@link BlockModel#postGap} takes from a floor, on the axis of the
+	 * face the plate stands against, and reached only inside that band. The other
+	 * axis keeps the block centre. A cell the rule overrides, a climbable
+	 * {@link Kind#EDGE} block (a ladder or vine, which holds no body) and a plate
+	 * as thin along one axis as along the other leave the point unaimed, at the
+	 * block centre. {@link #aimPosts} runs after this: it intersects a leaf point's
+	 * band when the post aims across the same axis, and replaces it when it aims
+	 * across the other.
+	 */
+	private void aimLeaves(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] aimed,
+			boolean[] alongX, double[] gapLo, double[] gapHi) {
+		for (int i = 0; i < xs.length; i++) {
+			var floor = blocks.shape(xs[i], ys[i] - 1, zs[i]);
+			if (floor.reading().kind() != Kind.EDGE || clearance.climbable(world, xs[i], ys[i] - 1, zs[i])) {
+				continue;
+			}
+			var plate = floor.footprint();
+			double spanX = plate.maxX() - plate.minX();
+			double spanZ = plate.maxZ() - plate.minZ();
+			if (spanX == spanZ) {
+				continue;
+			}
+			// The plate is a thin box against one face of the cell: the axis it is thin on
+			// is the one the band runs across, the other the free axis.
+			boolean along = spanZ < spanX;
+			double base = along ? zs[i] : xs[i];
+			aimed[i] = true;
+			alongX[i] = along;
+			gapLo[i] = base + (along ? plate.minZ() : plate.minX()) - BlockModel.BODY_HALF_WIDTH
+					+ BlockModel.FLOOR_OVERLAP;
+			gapHi[i] = base + (along ? plate.maxZ() : plate.maxX()) + BlockModel.BODY_HALF_WIDTH
+					- BlockModel.FLOOR_OVERLAP;
+		}
+	}
+
+	/**
+	 * Writes the aim of every aimed point: the middle of its band across the move,
+	 * the block's centre on the free axis.
+	 */
+	private static void writeAims(int[] xs, int[] zs, double[] ax, double[] az, boolean[] aimed, boolean[] alongX,
+			double[] gapLo, double[] gapHi) {
+		for (int i = 0; i < xs.length; i++) {
+			if (aimed[i]) {
+				double mid = (gapLo[i] + gapHi[i]) / 2;
+				ax[i] = alongX[i] ? xs[i] + 0.5 : mid;
+				az[i] = alongX[i] ? mid : zs[i] + 0.5;
 			}
 		}
 	}
@@ -1530,8 +1590,8 @@ public final class PathWalker {
 	 * Whether the body stands in point {@code i}'s block (landed, for a drop), or
 	 * is in the air one block above it, for a flat point. A climb point needs no
 	 * ground: its rungs hold the body at its level as it passes. An aimed point is
-	 * reached with the body beside its post: on the move's axis in the point's
-	 * block, and within the point's gap band across it.
+	 * reached with the body in its band: on the free axis in the point's block, and
+	 * within the band across it (the gap beside a post, the plate of a leaf).
 	 */
 	private boolean reached(int i, Location location, int level, boolean onGround) {
 		if (track.aimed()[i]) {
