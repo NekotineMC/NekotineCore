@@ -190,11 +190,12 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@code AStarSearch} holds a body on — has nothing under the cell's centre: it
  * is aimed at the middle of the band of centres whose box still overlaps that
  * plate by {@link BlockModel#FLOOR_OVERLAP} block, on the axis of the face it
- * stands against, and reached only inside that band. A point a leaf and a post
- * both aims keeps the post's band, or the two intersected when they share an
- * axis. The blocks are read as a line reads them, through the walk's rule, and
- * the aim is frozen with the path. How the body moves there is unchanged: the
- * pace still sprints, and jumps where a jump is allowed.
+ * stands against, and reached only inside that band; a final point is arrived
+ * at only inside it too. A point a leaf and a post both aims keeps the post's
+ * band, or the two intersected when they share an axis. The blocks are read as
+ * a line reads them, through the walk's rule, and the aim is frozen with the
+ * path. How the body moves there is unchanged: the pace still sprints, and
+ * jumps where a jump is allowed.
  *
  * <h2>Lines</h2>
  *
@@ -240,15 +241,15 @@ import org.bukkit.inventory.EquipmentSlot;
  *
  * <p>
  * {@link WalkStatus#ARRIVED}: the body stands within {@value #ARRIVAL_RADIUS}
- * blocks horizontally of the final point's block centre, at its level, and the
- * path reaches its goal; at the end of a path whose
- * {@link PathResult#canReachFinalPoint()} is false, the walker reports
- * {@link WalkStatus#STUCK} instead. {@link WalkStatus#STUCK} also when, for the
- * stuck delay, the body reached no new point and got no {@value #PROGRESS_STEP}
- * block closer to the current one; and at once when the body stands on the
- * ground with a gap that needs sprint as its current point, and cannot sprint
- * for it (at {@link Pace#WALK}, or {@link Body#canSprint()} false), so it never
- * jumps a gap it cannot clear and stops on the take-off.
+ * blocks horizontally of the final point's aim, at its level, inside its band
+ * when one aims it past a post or onto a leaf, and the path reaches its goal;
+ * at the end of a path whose {@link PathResult#canReachFinalPoint()} is false,
+ * the walker reports {@link WalkStatus#STUCK} instead. {@link WalkStatus#STUCK}
+ * also when, for the stuck delay, the body reached no new point and got no
+ * {@value #PROGRESS_STEP} block closer to the current one; and at once when the
+ * body stands on the ground with a gap that needs sprint as its current point,
+ * and cannot sprint for it (at {@link Pace#WALK}, or {@link Body#canSprint()}
+ * false), so it never jumps a gap it cannot clear and stops on the take-off.
  *
  * <h2>Goal</h2>
  *
@@ -1594,14 +1595,10 @@ public final class PathWalker {
 	 * within the band across it (the gap beside a post, the plate of a leaf).
 	 */
 	private boolean reached(int i, Location location, int level, boolean onGround) {
-		if (track.aimed()[i]) {
-			double along = track.alongX()[i] ? location.getX() : location.getZ();
-			double lateral = track.alongX()[i] ? location.getZ() : location.getX();
-			if ((int) Math.floor(along) != (track.alongX()[i] ? track.xs()[i] : track.zs()[i])
-					|| lateral < track.gapLo()[i] || lateral > track.gapHi()[i]) {
-				return false;
-			}
-		} else if (location.getBlockX() != track.xs()[i] || location.getBlockZ() != track.zs()[i]) {
+		if (!inAim(i, location)) {
+			return false;
+		}
+		if (!track.aimed()[i] && (location.getBlockX() != track.xs()[i] || location.getBlockZ() != track.zs()[i])) {
 			return false;
 		}
 		if (track.climbs()[i]) {
@@ -1614,10 +1611,25 @@ public final class PathWalker {
 		return !onGround && level == track.ys()[i] + 1 && track.isFlat(i);
 	}
 
+	/**
+	 * Whether the body stands in the point's aim: an aimed point (past a post, or
+	 * on a leaf) wants the body in its block along the axis the move runs, and
+	 * inside its band along the other; any body is in an unaimed point's aim.
+	 */
+	private boolean inAim(int i, Location location) {
+		if (!track.aimed()[i]) {
+			return true;
+		}
+		double along = track.alongX()[i] ? location.getX() : location.getZ();
+		double lateral = track.alongX()[i] ? location.getZ() : location.getX();
+		return (int) Math.floor(along) == (track.alongX()[i] ? track.xs()[i] : track.zs()[i])
+				&& lateral >= track.gapLo()[i] && lateral <= track.gapHi()[i];
+	}
+
 	private boolean arrived(Location location, int level, boolean onGround) {
 		int last = track.size() - 1;
-		return level == track.ys()[last] && horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS
-				&& (onGround || !track.needsGround(last));
+		return level == track.ys()[last] && inAim(last, location)
+				&& horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS && (onGround || !track.needsGround(last));
 	}
 
 	private void drive(Location location, int level, boolean onGround, Climb climb) {
