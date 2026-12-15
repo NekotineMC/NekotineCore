@@ -4081,4 +4081,139 @@ class PathWalkerTest {
 		assertEquals(headingFrom(1.20, 2.90, 2.5, 3.5), yaw(movement(body.applied())), 0.01,
 				"an unhinted diagonal swung");
 	}
+	// Story 7.16 B4: a body hanging in a climbable column (its feet in the take-off
+	// cell, off the ground) takes off the rungs: a climb jump's PARKOUR press is
+	// immediate and aimed at the landing, the held keys are forward (sprint as the
+	// pace asks), and a hop the body cannot clear from the rungs is STUCK on the
+	// take-off, never falling. The take-off cell is (0,1,0), its face NORTH.
+
+	/** A body hanging at (0.5, 1.4, 0.5) in the column, following {@code path}. */
+	private PathWalker hangingWalker(Pace pace, PathResult path) {
+		body.at(0.5, 1.4, 0.5);
+		body.onGround = false;
+		var walker = walker();
+		walker.setPace(pace);
+		walker.follow(path);
+		return walker;
+	}
+
+	/**
+	 * Puts the column (0,1,0) on the fake world: a climbable take-off facing north.
+	 */
+	private void climbColumn() {
+		climbable.add("0 1 0");
+		climbFaces.put("0 1 0", BlockModel.NORTH);
+	}
+
+	@Test
+	void aClimbJumpFliesAtWalkingPaceTwoOutWithItsKeysPerPhase() {
+		// Case 1: (0,1,0) to (0,1,2), PARKOUR at 1, walked at WALK from the rungs.
+		climbColumn();
+		var walker = hangingWalker(Pace.WALK, new Parkour(path(0, 1, 0, 0, 1, 2), Set.of(1)));
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(0, true, false, movement(body.applied()));
+		// In the air, the gap between: forward held, jump released, not reached.
+		body.at(0.5, 2.3, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(0, false, false, movement(body.applied()));
+		// Grounded on the landing: arrived.
+		body.onGround = true;
+		body.at(0.5, 1.0, 2.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker));
+	}
+
+	@Test
+	void aClimbJumpThreeOutIsSprintJumpedAtSprintAndFastestPace() {
+		// Case 2: (0,1,0) to (0,1,3), a sprint pace holds sprint with the jump.
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			climbColumn();
+			var walker = hangingWalker(pace, new Parkour(path(0, 1, 0, 0, 1, 3), Set.of(1)));
+			assertEquals(WalkStatus.WALKING, step(walker), pace.toString());
+			assertHopKeys(0, true, true, movement(body.applied()));
+		}
+	}
+
+	@Test
+	void aClimbJumpThreeOutIsStuckHangingAtWalkingPace() {
+		// Case 3: out of reach at WALK, the body hangs: STUCK on the rungs, keys
+		// neutral.
+		climbColumn();
+		var walker = hangingWalker(Pace.WALK, new Parkour(path(0, 1, 0, 0, 1, 3), Set.of(1)));
+		assertEquals(WalkStatus.STUCK, step(walker));
+		assertEquals(NEUTRAL, body.applied());
+	}
+
+	@Test
+	void aClimbJumpThatNeedsSprintIsStuckHangingForABodyThatCannotSprint() {
+		// Case 3: a body that cannot sprint refuses a three-out climb jump at FASTEST.
+		climbColumn();
+		body.canSprint = false;
+		var walker = hangingWalker(Pace.FASTEST, new Parkour(path(0, 1, 0, 0, 1, 3), Set.of(1)));
+		assertEquals(WalkStatus.STUCK, step(walker));
+		assertEquals(NEUTRAL, body.applied());
+	}
+
+	@Test
+	void aCappedClimbJumpIsStuckHangingAtWalkingPace() {
+		// Case 3: a ceiling at (0,3,1) caps the two-out leap's arc, hanging at WALK.
+		climbColumn();
+		blocked.add("0 3 1");
+		var walker = hangingWalker(Pace.WALK, new Parkour(path(0, 1, 0, 0, 1, 2), Set.of(1)));
+		try {
+			assertEquals(WalkStatus.STUCK, step(walker));
+			assertEquals(NEUTRAL, body.applied());
+		} finally {
+			blocked.clear();
+		}
+	}
+
+	@Test
+	void aClimbJumpLandingOneLevelLowerIsPressedAndArrivedOnTheGround() {
+		// Case 4: (0,1,0) to (0,0,2): the press is immediate, not repeated in the air,
+		// and the landing is reached only once grounded.
+		climbColumn();
+		var walker = hangingWalker(Pace.WALK, new Parkour(path(0, 1, 0, 0, 0, 2), Set.of(1)));
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "not pressed off the rungs");
+		body.at(0.5, 0.9, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "re-pressed in the air");
+		body.onGround = true;
+		body.at(0.5, 0.0, 2.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker));
+	}
+
+	@Test
+	void aHangingBodyPressesNoClimbJumpWhenNotAClimbJumpOrNotOnTheRungs() {
+		// Case 5: three negatives, all walked, no jump pressed and no refusal.
+		// (a) An unhinted three-out path while hanging is walked, not leaped.
+		climbColumn();
+		var plain = hangingWalker(Pace.WALK, path(0, 1, 0, 0, 1, 3));
+		assertEquals(WalkStatus.WALKING, step(plain));
+		assertFalse(movement(body.applied()).contains("jump true"), "an unhinted path jumped");
+		// (b) The hinted path, but no column: the body is not on climbable rungs.
+		climbable.clear();
+		var noColumn = hangingWalker(Pace.WALK, new Parkour(path(0, 1, 0, 0, 1, 3), Set.of(1)));
+		assertEquals(WalkStatus.WALKING, step(noColumn));
+		assertFalse(movement(body.applied()).contains("jump true"), "a climb jump off no column");
+		// (c) Feet one level below the take-off cell: the body is not in the column.
+		climbColumn();
+		body.at(0.5, 0.4, 0.5);
+		var below = walker();
+		below.setPace(Pace.WALK);
+		below.follow(new Parkour(path(0, 1, 0, 0, 1, 3), Set.of(1)));
+		assertEquals(WalkStatus.WALKING, step(below));
+		assertFalse(movement(body.applied()).contains("jump true"), "a climb jump from one level below");
+	}
+
+	@Test
+	void aHangingBodyOnAPlainClimbStillPressesNorthAndDoesNotJump() {
+		// Case 6, the climb regression: hanging, a plain path straight up the column
+		// is climbed as before, forward held into the north face, no jump.
+		climbColumn();
+		var walker = hangingWalker(Pace.WALK, path(0, 1, 0, 0, 2, 0));
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(180, Math.abs(yaw(movement(body.applied()))), 0.01, "not pressing north");
+		assertFalse(movement(body.applied()).contains("jump true"), "a plain climb jumped");
+	}
 }
