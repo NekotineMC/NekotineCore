@@ -34,11 +34,12 @@ import org.bukkit.plugin.Plugin;
  * the body may be partial (slabs, stairs, closed trapdoors, snow layers), feet
  * and head in blocks with no collision, a carpet, a wooden door, or an edge
  * cell (an open trapdoor, a ladder, an iron door) crossed only through its free
- * faces; thin blocks (end rods, chains, lanterns, pane posts) are floors the
- * body cannot be in. 8-way walks, steps one level up and drops of up to 3
- * blocks, straight or diagonal (a diagonal only when both sides are clear at
- * every level the body passes through, and never into or out of a door or an
- * edge cell); a rise within the body's step height (the search's, see
+ * faces; chains and lanterns are floors the body cannot be in, and fences,
+ * walls, glass panes, iron bars and end rods are posts passed beside (no body
+ * stands on one). 8-way walks, steps one level up and drops of up to 3 blocks,
+ * straight or diagonal (a diagonal only when both sides are clear at every
+ * level the body passes through, and never into or out of a door or an edge
+ * cell); a rise within the body's step height (the search's, see
  * {@link #find(Location, Location, PathRule, Pace, double)}, otherwise
  * {@link #VANILLA_STEP_HEIGHT}) is walked and costs a walk, a higher one up to
  * {@link BlockModel#JUMP_RISE} is jumped, and axis-aligned jumps over gaps of 1

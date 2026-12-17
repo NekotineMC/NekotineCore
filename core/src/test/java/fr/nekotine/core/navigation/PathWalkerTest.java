@@ -2880,6 +2880,141 @@ class PathWalkerTest {
 				"a line was taken from an aimed point");
 	}
 
+	// Story 7.16 side job: glass panes and end rods are posts too. A north-south
+	// pane is 2/16 wide across x, so a run along z past it is aimed across x.
+
+	/** A north-south pane's footprint: 2/16 wide across x, full depth in z. */
+	private static final BlockModel.Footprint PANE_NS = new BlockModel.Footprint(7 / 16.0, 9 / 16.0, 0, 1);
+
+	/** An east-facing end rod's footprint: full width in x, 4/16 across z. */
+	private static final BlockModel.Footprint ROD_EAST = new BlockModel.Footprint(0, 1, 6 / 16.0, 10 / 16.0);
+
+	/**
+	 * The middle of the gap beside a {@link #PANE_NS} post, on its +X side:
+	 * {@code BlockModel.postGap} gives {0.8625, 1.25} for it.
+	 */
+	private static final double PANE_GAP = 1.05625;
+
+	/**
+	 * The middle of the gap beside a {@link #PANE_NS} post, on its -X side:
+	 * {@code BlockModel.postGap} gives {-0.25, 0.1375} for it.
+	 */
+	private static final double PANE_GAP_MINUS = -0.05625;
+
+	/**
+	 * The middle of the gap beside an east-facing {@link #ROD_EAST} post, in the
+	 * block to its +Z side: {@code BlockModel.postGap} gives {0.925, 1.25} for it,
+	 * the same band as {@link #FENCE_GAP}'s.
+	 */
+	private static final double ROD_GAP = 1.0875;
+
+	/**
+	 * Floors the fake world along a 1-wide run at x 0 from z 0 to z 9, with the
+	 * posts already in {@link #posts} standing in its column.
+	 *
+	 * @return the A* path straight along the run
+	 */
+	private Path zRun() {
+		floor(-1, -1, 2, 10);
+		var xyz = new int[10 * 3];
+		for (int i = 0; i < 10; i++) {
+			xyz[i * 3 + 2] = i;
+		}
+		return path(xyz);
+	}
+
+	/**
+	 * Asserts the {@link #movement} of a walking tick aimed at {@code yaw}, the
+	 * heading compared within {@code 1e-3}: a body sitting on the aim line, heading
+	 * straight along z, sees the yaw written as a float rounding artefact near 0
+	 * where the aim is right; the rest of the movement is compared against
+	 * {@link #walking} strictly.
+	 */
+	private void assertAimedWalking(float yaw, boolean jump, String message) {
+		var applied = movement(body.applied());
+		assertEquals(yaw, yaw(applied), 1e-3, message);
+		var expected = walking(yaw, jump);
+		assertEquals(expected.subList(1, expected.size()), applied.subList(1, applied.size()), message);
+	}
+
+	@Test
+	void aPaneStripAlongZIsAimedIntoItsGap() {
+		// Posts at points 3 to 6 of a run along z: every point beside the strip, the
+		// strip's own included, aims into the gap on +X.
+		for (int z = 3; z <= 6; z++) {
+			posts.put("0 0 " + z, PANE_NS);
+		}
+		var walker = walker();
+		body.at(0.5, 0, 0.5);
+		walker.follow(zRun());
+		walker.tick();
+		assertEquals(walking(yawTo(0, 1), false), movement(body.applied()), "the first point was not a centre");
+		body.at(0.5, 0, 1.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP, 2.5), false), movement(body.applied()),
+				"the point before the strip was not aimed into its gap");
+		body.at(PANE_GAP, 0, 2.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP, 3.5), false), movement(body.applied()),
+				"the strip's first point was not aimed into its gap");
+		body.at(PANE_GAP, 0, 3.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP, 4.5), false), movement(body.applied()),
+				"a strip point was not aimed into its gap");
+		body.at(PANE_GAP, 0, 4.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP, 5.5), false), movement(body.applied()),
+				"a strip point was not aimed into its gap");
+		body.at(PANE_GAP, 0, 5.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP, 6.5), false), movement(body.applied()),
+				"the strip's last point was not aimed into its gap");
+		body.at(PANE_GAP, 0, 6.5);
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP, 7.5), false), movement(body.applied()),
+				"the point after the strip was not aimed into its gap");
+	}
+
+	@Test
+	void aPaneStripAlongZIsAimedOnItsMinusXSideWhenThePlusXIsBlocked() {
+		// The +X column beside the strip is blocked: the strip is passed on -X.
+		for (int z = 3; z <= 6; z++) {
+			posts.put("0 0 " + z, PANE_NS);
+		}
+		for (int z = 2; z <= 7; z++) {
+			blocked.add("1 0 " + z);
+			blocked.add("1 1 " + z);
+		}
+		var walker = walker();
+		body.at(0.5, 0, 1.5);
+		walker.follow(zRun());
+		walker.tick();
+		assertEquals(walking(yawToAim(PANE_GAP_MINUS, 2.5), false), movement(body.applied()),
+				"the point before the strip was not aimed on the open side");
+		body.at(PANE_GAP_MINUS, 0, 2.5);
+		walker.tick();
+		// The body is on the aim line: the yaw is a float artefact near 0, so the
+		// heading holds within a tolerance, the rest of the movement is exact.
+		assertAimedWalking(yawToAim(PANE_GAP_MINUS, 3.5), false,
+				"the strip's first point was not aimed on the open side");
+	}
+
+	@Test
+	void anEastRodAlongItsAxisIsAimedIntoItsGap() {
+		// A run along x past an east-facing rod: its band is across z, as a fence's is.
+		posts.put("4 0 0", ROD_EAST);
+		var walker = walker();
+		body.at(2.5, 0, 0.5);
+		walker.follow(postsRun());
+		walker.tick();
+		assertEquals(walking(yawToAim(3.5, ROD_GAP), false), movement(body.applied()),
+				"the point before the rod was not aimed into its gap");
+		body.at(3.5, 0, ROD_GAP);
+		walker.tick();
+		assertEquals(walking(yawToAim(4.5, ROD_GAP), false), movement(body.applied()),
+				"the rod's own point was not aimed into its gap");
+	}
+
 	// Story 7.14 Package D: the entries into a column that no move of Packages A to
 	// C reaches. The lowest rung of a ladder nailed above the floor is jumped into
 	// from the ground, held into its wall; the foot of a column hung over a shaft

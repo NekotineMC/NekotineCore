@@ -1968,6 +1968,126 @@ class AStarSearchTest {
 		assertEquals(List.of(new Point(1, 0, 1)), points(result));
 	}
 
+	// Pane, bar and rod posts (Story 7.16 side job: glass panes, iron bars and end
+	// rods are posts too, passed beside through their footprint).
+
+	/**
+	 * A north-south pane connected to the panes north and south: 2/16 wide, full
+	 * depth.
+	 */
+	private static final BlockModel.Footprint PANE_NS = new BlockModel.Footprint(7 / 16.0, 9 / 16.0, 0, 1);
+
+	/**
+	 * An east-west pane connected to the panes east and west: full width, 2/16
+	 * deep.
+	 */
+	private static final BlockModel.Footprint PANE_EW = new BlockModel.Footprint(0, 1, 7 / 16.0, 9 / 16.0);
+
+	/**
+	 * An unconnected pane, or iron bars: a 2/16 square in the middle of the block.
+	 */
+	private static final BlockModel.Footprint PANE_POST = new BlockModel.Footprint(7 / 16.0, 9 / 16.0, 7 / 16.0,
+			9 / 16.0);
+
+	/**
+	 * A vertical end rod: a 4/16 square in the middle of the block, full height.
+	 */
+	private static final BlockModel.Footprint ROD_UP = new BlockModel.Footprint(6 / 16.0, 10 / 16.0, 6 / 16.0,
+			10 / 16.0);
+
+	/** An end rod facing east or west: full width along x, 4/16 across z. */
+	private static final BlockModel.Footprint ROD_EAST = new BlockModel.Footprint(0, 1, 6 / 16.0, 10 / 16.0);
+
+	@Test
+	void aBodyWalksAlongAPaneStripWithoutStandingOnIt() {
+		// A 1-wide ledge along z at x 0, void to the east, a 2-high north-south pane
+		// strip at z 1 to 6: the body walks the strip leaning over the void, feet on
+		// the ledge, never on top of the panes.
+		var ledge = new Grid(2, 8).set(Cell.OPEN, 1, 0, 0, 2, 0, 8);
+		for (int z = 1; z <= 6; z++) {
+			ledge.post(0, 1, z, PANE_NS).post(0, 2, z, PANE_NS);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 7);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not walked along the pane strip: " + points(result));
+		assertAdjacent(result);
+		assertEquals(List.of(from, new Point(0, 1, 1), new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 4),
+				new Point(0, 1, 5), new Point(0, 1, 6), to), points(result));
+		assertEquals(7, result.cost(), 1e-9, "post moves are not walks at the pace");
+		for (var p : points(result)) {
+			assertEquals(1, p.y, "stood on or in the pane strip: " + p);
+		}
+	}
+
+	@Test
+	void aConnectedPaneStripAcrossTheWayIsNotPassed() {
+		// A 3-wide corridor along z, closed at z 3 by east-west panes connected along
+		// x: a move along z through them has no gap on either side of the panes.
+		var corridor = new Grid(2, 6);
+		for (int x = 0; x <= 2; x++) {
+			corridor.post(x, 1, 3, PANE_EW).post(x, 2, 3, PANE_EW);
+		}
+		var from = new Point(1, 1, 0);
+		var to = new Point(1, 1, 6);
+		var result = search(corridor, PathRule.ANY, from, to);
+		assertFalse(result.reached(), "passed through a connected pane strip: " + points(result));
+		assertTrue(search(new Grid(2, 6), PathRule.ANY, from, to).reached(), "the open corridor is not walked");
+	}
+
+	@Test
+	void anUnconnectedPaneOrIronBarsPostIsPassedBeside() {
+		// An unconnected pane post (iron bars share its footprint): passed beside
+		// like a fence post, its cell walked through, never stood on.
+		var grid = new Grid(4, 1).post(2, 1, 0, PANE_POST).post(2, 2, 0, PANE_POST);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertAdjacent(result);
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		assertEquals(4, result.cost(), 1e-9, "post moves are not walks at the pace");
+	}
+
+	@Test
+	void aVerticalEndRodIsPassedBeside() {
+		// A vertical end rod, full height: passed beside along x, never on its top.
+		var grid = new Grid(4, 1).post(2, 1, 0, ROD_UP).post(2, 2, 0, ROD_UP);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+	}
+
+	@Test
+	void aHorizontalEndRodIsWalkedAlongItsAxisNotAcrossIt() {
+		// An east-facing rod is a band across z: a body walks past it along x, its
+		// axis, but no move along z crosses it, not even in a 1-wide corridor.
+		var ledge = new Grid(4, 1).post(2, 1, 0, ROD_EAST);
+		var result = search(ledge, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not walked past along its axis: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		var corridor = new Grid(0, 2).post(0, 1, 1, ROD_EAST);
+		assertFalse(search(corridor, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 2)).reached(),
+				"crossed an east-facing rod along z");
+	}
+
+	@Test
+	void noPathStandsOnTopOfAPaneStrip() {
+		// A 2-high north-south pane strip across a 1-wide ledge: the top of the panes,
+		// feet at y 3, has no floor, so no path stands there.
+		var grid = new Grid(4, 1).post(2, 1, 0, PANE_NS).post(2, 2, 0, PANE_NS);
+		assertFalse(search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(2, 3, 0)).reached(),
+				"stood on top of a pane strip");
+		var across = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		for (var p : points(across)) {
+			assertFalse(p.x == 2 && p.y != 1, "a path point on or in the pane strip: " + p);
+		}
+	}
+
 	// Story 7.14: climb cells, climb moves and their costs.
 
 	/** The walk cost of a pace (a climb's cost never scales with it). */

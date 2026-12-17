@@ -40,6 +40,7 @@ import org.bukkit.World;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
@@ -791,9 +792,10 @@ class PathFinderIT {
 			assertTrue(path.canReachFinalPoint(), "no path: " + points(path));
 			assertAdjacent(path);
 			var points = points(path);
-			for (int dz : new int[]{-3, 0}) {
-				assertFalse(points.contains(point(structure, 0, FEET_Y, dz)), "through the thin block at dz " + dz);
-			}
+			// End rods are posts now (Story 7.16): the body may walk past the rods at dz -3
+			// beside them, but never stands on them. The chain at dz 0 is still no cell.
+			assertFalse(points.contains(point(structure, 0, FEET_Y, 0)), "through the chain at dz 0");
+			assertFalse(points.contains(point(structure, 0, FEET_Y + 2, -3)), "stood on the end rods at dz -3");
 			// The open trapdoor: on the path, no diagonal into or out of it, never through
 			// its west face.
 			var trapdoor = point(structure, 0, FEET_Y, 3);
@@ -1023,6 +1025,90 @@ class PathFinderIT {
 					"stood on the post: " + points(path));
 			assertAdjacent(path);
 			assertEquals(10, ((SearchStats) path).getCost(), 1e-9, "post moves are not walks at the pace");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	/** A connected north-south glass pane: its north and south faces set. */
+	private static BlockData pane(Material material) {
+		return material.createBlockData(d -> {
+			var panes = (MultipleFacing) d;
+			panes.setFace(BlockFace.NORTH, true);
+			panes.setFace(BlockFace.SOUTH, true);
+		});
+	}
+
+	/**
+	 * A 3-high stone wall at dx 1, from dz -4 to 3: the strip's east side, so the
+	 * body can only pass the strip on its west side.
+	 */
+	private static void eastWall(Structure structure) {
+		structure.fill(1, FEET_Y, -4, 1, FEET_Y + 2, 3);
+	}
+
+	@Test
+	void aBodyWalksAlongAGlassPaneStrip() throws Exception {
+		var structure = structure();
+		try {
+			// A 2-high strip of north-south panes at dx 0, dz -3 to 2, the body starting
+			// in its first pane. Nothing leaves the strip sideways but to the west.
+			Consumer<Structure> build = s -> {
+				eastWall(s);
+				for (int dz = -3; dz <= 2; dz++) {
+					place(s, 0, FEET_Y, dz, pane(Material.WHITE_STAINED_GLASS_PANE));
+					place(s, 0, FEET_Y + 1, dz, pane(Material.WHITE_STAINED_GLASS_PANE));
+				}
+			};
+			var inside = find(structure, build, 0, -3, 0, 1, PathRule.ANY).result();
+			assertTrue(inside.canReachFinalPoint(), "not reached along the pane strip: " + points(inside));
+			assertAdjacent(inside);
+			for (var p : points(inside)) {
+				if (p.x() == structure.cx) {
+					assertEquals(FEET_Y, p.y(), "on or in the panes: " + p);
+				}
+			}
+			assertTrue(points(inside).contains(point(structure, 0, FEET_Y, 1)), "not through the panes");
+			// Past the strip's end: the body walks out of its last pane to the south.
+			var beyond = find(structure, build, 0, -3, 0, 3, PathRule.ANY).result();
+			assertTrue(beyond.canReachFinalPoint(), "not reached past the strip: " + points(beyond));
+			assertAdjacent(beyond);
+			// On top of the strip, feet over its head pane: no floor there.
+			var top = find(structure, build, 0, FEET_Y, -3, 0, FEET_Y + 2, 0, PathRule.ANY, s -> {
+			}).result();
+			assertFalse(top.canReachFinalPoint(), "stood on top of the panes: " + points(top));
+			assertFalse(points(top).contains(point(structure, 0, FEET_Y + 2, 0)), "on top of the panes");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aBodyWalksAlongBarsAndAVerticalEndRod() throws Exception {
+		var structure = structure();
+		try {
+			// The same strip: iron bars at dz -3 and -2, a vertical end rod column at dz -1
+			// and 0, glass panes at dz 1 and 2.
+			Consumer<Structure> build = s -> {
+				eastWall(s);
+				var rod = Material.END_ROD.createBlockData(d -> ((Directional) d).setFacing(BlockFace.UP));
+				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+					place(s, 0, y, -3, pane(Material.IRON_BARS));
+					place(s, 0, y, -2, pane(Material.IRON_BARS));
+					place(s, 0, y, -1, rod);
+					place(s, 0, y, 0, rod);
+					place(s, 0, y, 1, pane(Material.WHITE_STAINED_GLASS_PANE));
+					place(s, 0, y, 2, pane(Material.WHITE_STAINED_GLASS_PANE));
+				}
+			};
+			var path = find(structure, build, 0, -3, 0, 2, PathRule.ANY).result();
+			assertTrue(path.canReachFinalPoint(), "not reached past bars and a rod: " + points(path));
+			assertAdjacent(path);
+			for (var p : points(path)) {
+				if (p.x() == structure.cx) {
+					assertEquals(FEET_Y, p.y(), "on or in the posts: " + p);
+				}
+			}
 		} finally {
 			clear(structure);
 		}

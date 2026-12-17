@@ -1427,10 +1427,22 @@ class PathWalkerIT {
 		}, AStarPathFinder.VANILLA_STEP_HEIGHT, 7, FEET_Y);
 		var structure = structure();
 		try {
-			for (int dz : new int[]{-3, 0, 3}) {
-				var thin = new Point(structure.cx, FEET_Y, structure.cz + dz);
-				assertFalse(runs.getFirst().feet().contains(thin),
-						"walked into " + thin + ": " + runs.getFirst().feet());
+			// The chain is no post: its cell is never stood in.
+			var chain = new Point(structure.cx, FEET_Y, structure.cz);
+			assertFalse(runs.getFirst().feet().contains(chain), "walked into " + chain + ": " + runs.getFirst().feet());
+			// The rods and the pane are posts (Story 7.16): the body may pass them beside,
+			// so only its box is checked against their collision boxes.
+			var thin = PaperServer.onMain(() -> {
+				var boxes = new ArrayList<BoundingBox>();
+				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+					boxes.addAll(collisionBoxes(structure, 0, y, -3));
+				}
+				boxes.addAll(collisionBoxes(structure, 0, FEET_Y, 3));
+				return boxes;
+			});
+			for (var location : runs.getFirst().locations()) {
+				var body = bodyBox(location);
+				assertTrue(thin.stream().noneMatch(body::overlaps), "the body met a post at " + location);
 			}
 		} finally {
 			clear(structure);
@@ -1699,6 +1711,123 @@ class PathWalkerIT {
 	void theBotWalksPastThinPostsOnALedge() throws Exception {
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			postLedgeWalk(pace);
+		}
+	}
+
+	/** A connected north-south glass pane: its north and south faces set. */
+	private static BlockData paneData() {
+		return Material.WHITE_STAINED_GLASS_PANE.createBlockData(d -> {
+			var panes = (MultipleFacing) d;
+			panes.setFace(BlockFace.NORTH, true);
+			panes.setFace(BlockFace.SOUTH, true);
+		});
+	}
+
+	/**
+	 * The collision boxes of the block at {@code (dx, y, dz)} relative to the
+	 * centre column, in world coordinates. Read on the main thread.
+	 */
+	private static List<BoundingBox> collisionBoxes(Structure structure, int dx, int y, int dz) {
+		var block = structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz);
+		var shape = block.getBlockData().getCollisionShape(new Location(structure.world, 0, 0, 0));
+		return shape.getBoundingBoxes().stream().map(box -> box.clone().shift(block.getX(), block.getY(), block.getZ()))
+				.toList();
+	}
+
+	/**
+	 * The box a bot's body fills at a feet location, as {@link #postLedgeWalk}
+	 * checks it.
+	 */
+	private static BoundingBox bodyBox(Location feet) {
+		return new BoundingBox(feet.getX() - 0.3, feet.getY(), feet.getZ() - 0.3, feet.getX() + 0.3, feet.getY() + 1.8,
+				feet.getZ() + 0.3);
+	}
+
+	/**
+	 * A 1-wide stone ledge along z at dx 0, feet {@code LEDGE_Y} above the
+	 * platform, a stone wall 3 high along its west side and air to the east.
+	 * Connected glass panes, 2 high, stand on the ledge from dz -3 to 2: the bot
+	 * walks the strip along z, leaning east past the panes, and never on them.
+	 * Searches a path along the ledge at {@code pace}, spawns the bot on its start
+	 * and follows it. Asserts the path runs through the strip, the walk arrives
+	 * clean with no fall, no {@code PlayerFailMoveEvent} and no health change, and
+	 * on no recorded tick does the body box intersect a pane's collision box.
+	 */
+	private static void paneStripWalk(Pace pace) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				structure.platform();
+				structure.fill(0, LEDGE_Y - 1, LEDGE_FROM, 0, LEDGE_Y - 1, LEDGE_TO);
+				structure.fill(-1, LEDGE_Y, LEDGE_FROM, -1, LEDGE_Y + 2, LEDGE_TO);
+				for (int dz = -3; dz <= 2; dz++) {
+					for (int dy = 0; dy <= 1; dy++) {
+						place(structure, 0, LEDGE_Y + dy, dz, paneData());
+					}
+				}
+				return null;
+			});
+			var start = at(structure, 0, LEDGE_Y, LEDGE_FROM);
+			var goal = at(structure, 0, LEDGE_Y, LEDGE_TO);
+			// Searched before the bot exists, so the path cannot depend on how long the
+			// search takes to run.
+			var path = find(start, goal, pace);
+			assertTrue(path.canReachFinalPoint(), pace + ": no path along the panes: " + path.getPoints());
+			var points = path.getPoints().stream().map(Point::of).toList();
+			for (int dz = -3; dz <= 2; dz++) {
+				assertTrue(points.contains(new Point(structure.cx, LEDGE_Y, structure.cz + dz)),
+						pace + ": the path does not pass the pane at dz " + dz + ": " + points);
+			}
+			register(events);
+			var health = new double[1];
+			walk = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, start);
+				health[0] = spawned.player().getHealth();
+				return start(spawned, w -> {
+					w.setPace(pace);
+					w.follow(path);
+				});
+			});
+			var bot = walk.bot;
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			var run = PaperServer.onMain(() -> new Run(List.copyOf(w.feet), w.phases()));
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+					pace + ": not a clean walk: " + run.phases() + ", feet " + run.feet());
+			var locations = PaperServer.onMain(() -> List.copyOf(w.locations));
+			assertTrue(locations.stream().mapToDouble(Location::getY).min().orElseThrow() >= LEDGE_Y - 0.01,
+					pace + ": fell off the ledge: " + locations);
+			assertEquals(List.of(), List.copyOf(events.fails), pace + ": PlayerFailMoveEvent fired");
+			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
+					pace + ": health changed");
+			var panes = PaperServer.onMain(() -> {
+				var boxes = new ArrayList<BoundingBox>();
+				for (int dz = -3; dz <= 2; dz++) {
+					for (int dy = 0; dy <= 1; dy++) {
+						boxes.addAll(collisionBoxes(structure, 0, LEDGE_Y + dy, dz));
+					}
+				}
+				return boxes;
+			});
+			var touched = locations.stream().filter(l -> {
+				var body = bodyBox(l);
+				return panes.stream().anyMatch(body::overlaps);
+			}).toList();
+			assertEquals(List.of(), touched, pace + ": body box intersected a pane");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	@Test
+	void theBotWalksAlongAGlassPaneStrip() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			paneStripWalk(pace);
 		}
 	}
 
