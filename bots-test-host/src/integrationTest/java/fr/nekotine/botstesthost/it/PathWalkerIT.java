@@ -3323,16 +3323,23 @@ class PathWalkerIT {
 	 * A 3-wide lane whose 1-block water gap at dz 1 (water at the floor level) lies
 	 * between a bank at dz 0 and a far bank from dz 2, with an open trapdoor leaf
 	 * at feet level on the far bank's first block: its top edge is the landing, a
-	 * block up.
+	 * block up. The bank goes on past the leaf and one level higher from dz 3, so
+	 * the body that overshoots the leaf stands on real floor as high as the leaf's
+	 * own top: under Story 7.16's Package A5 that is what makes a leaf the body
+	 * does not come from a landing, the reading the map's Jardin bank gives. The
+	 * plate stands opposite its facing, so {@code facing=east} nails it to the west
+	 * edge, a side edge for a hop that runs south.
 	 */
 	private static void pondWithLeaf(Structure structure) {
 		var water = Bukkit.createBlockData("minecraft:water");
+		var leaf = Bukkit.createBlockData("minecraft:oak_trapdoor[facing=east,open=true]");
 		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, 0);
+		structure.fill(-1, FLOOR_Y, 2, 1, FLOOR_Y, 10);
+		structure.fill(-1, FEET_Y, 3, 1, FEET_Y, 10);
 		for (int dx = -1; dx <= 1; dx++) {
 			place(structure, dx, FLOOR_Y, 1, water);
 		}
-		structure.fill(-1, FLOOR_Y, 2, 1, FLOOR_Y, 10);
-		place(structure, 0, FEET_Y, 2, Bukkit.createBlockData("minecraft:oak_trapdoor[facing=east,open=true]"));
+		place(structure, 0, FEET_Y, 2, leaf);
 	}
 
 	@Test

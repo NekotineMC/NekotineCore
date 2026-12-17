@@ -668,6 +668,13 @@ class AStarSearchTest {
 	}
 
 	/**
+	 * Whether the search at that pace hops straight from one point to the other.
+	 */
+	private static boolean hops(CellGrid grid, PathRule rule, Pace pace, Point from, Point to) {
+		return hops(search(grid, rule, pace, from, to), from, to);
+	}
+
+	/**
 	 * Asserts the path does not hop straight from one point to the other, yet
 	 * reaches the goal some other way.
 	 */
@@ -3416,27 +3423,39 @@ class AStarSearchTest {
 	/**
 	 * The Jardin's pond: a 1-block gap whose column is water two levels under the
 	 * take-off's feet (the take-off's floor at y 1, the water at y 0), and the
-	 * landing (0,2,0) a cell holding an open trapdoor's leaf on its north edge, the
-	 * leaf's top the floor the body lands on. The jump comes from the south, so the
-	 * leaf is on the far edge.
+	 * landing (0,2,0) a cell holding an open trapdoor's leaf, the leaf's top the
+	 * floor the body lands on. The jump comes from the south, so a leaf on the
+	 * landing's south edge faces the take-off, a north one faces away, and an east
+	 * or west one is on the side (Story 7.16's Package A5).
 	 */
-	private static Grid pond() {
-		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1)
-				.shape(BlockModelTest.DOOR_NORTH, 0, 1, 0);
+	private static Grid pond(List<BoundingBox> leaf) {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1).shape(leaf, 0, 1, 0);
 	}
+
+	/**
+	 * A leaf standing on its cell's south edge (the shapes {@code BlockModelTest}
+	 * names).
+	 */
+	private static final List<BoundingBox> LEAF_SOUTH = List.of(new BoundingBox(0, 0, 13 / 16.0, 1, 1, 1));
+
+	private static final List<BoundingBox> LEAF_NORTH = BlockModelTest.DOOR_NORTH;
+
+	private static final List<BoundingBox> LEAF_EAST = BlockModelTest.DOOR_EAST;
+
+	private static final List<BoundingBox> LEAF_WEST = BlockModelTest.OPEN_TRAPDOOR_WEST;
 
 	private static final Point POND_FROM = new Point(0, 2, 2);
 
 	private static final Point POND_LANDING = new Point(0, 2, 0);
 
 	@Test
-	void aOneBlockGapOverWaterIsJumpedOntoALeafsFarEdgeAtEveryPace() {
-		// The matrix's Gap over water row, the Jardin landing: jumped at every pace,
-		// the
-		// landing reached on the leaf's top. The straight gap is the 7.4 gap jump: the
-		// water column holds no floor to walk on, and the far-edge leaf is a floor.
+	void aOneBlockGapOverWaterIsJumpedOntoALeafsNearEdgeAtEveryPace() {
+		// The matrix's Gap over water row, the landing on the leaf's top: jumped at
+		// every pace now that the leaf is nailed to the edge the body comes from. The
+		// straight gap is the 7.4 gap jump: the water column holds no floor to walk on,
+		// and the near-edge leaf is a floor.
 		for (var pace : Pace.values()) {
-			var result = search(pond(), PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			var result = search(pond(LEAF_SOUTH), PathRule.ANY, pace, POND_FROM, POND_LANDING);
 			var message = "the water gap at " + pace + ": " + points(result) + " " + List.of(result.moves());
 			assertTrue(result.reached(), "not jumped: " + message);
 			assertEquals(List.of(POND_FROM, POND_LANDING), points(result), "wrong landing: " + message);
@@ -3445,13 +3464,150 @@ class AStarSearchTest {
 			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
 		}
 		// Through a leaf in the gap column: a block the leap hits, so no jump.
-		var leaf = pond().shape(BlockModelTest.DOOR_NORTH, 0, 1, 1);
+		var leaf = pond(LEAF_SOUTH).shape(BlockModelTest.DOOR_NORTH, 0, 1, 1);
 		assertFalse(hops(search(leaf, PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM, POND_LANDING),
 				"jumped a leaf in the water gap");
 		// Rule forbids the water column: no jump over it.
 		PathRule forbidWater = (view, x, y, z) -> !(x == 0 && y == 2 && z == 1);
-		assertFalse(hops(search(pond(), forbidWater, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM, POND_LANDING),
-				"jumped over a column the rule forbids");
+		assertFalse(hops(search(pond(LEAF_SOUTH), forbidWater, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM,
+				POND_LANDING), "jumped over a column the rule forbids");
+	}
+
+	@Test
+	void aLeafsFarOrSideEdgeOverAVoidIsNoLanding() {
+		// Story 7.16's Package A5: the same pond, the leaf nailed to the edge the body
+		// does not come from, and nothing past the landing to catch it. The body would
+		// hang over the gap it crossed, so the landing is refused at every pace.
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			for (var pace : Pace.values()) {
+				var result = search(pond(leaf), PathRule.ANY, pace, POND_FROM, POND_LANDING);
+				assertFalse(result.reached(),
+						"jumped onto " + leaf + " at " + pace + ": " + points(result) + " " + List.of(result.moves()));
+			}
+		}
+	}
+
+	/**
+	 * The same pond one cell wider, so the cell beyond the landing at z −1 can hold
+	 * the ground, or a second leaf, or a slab that stops short of the landing's
+	 * feet.
+	 */
+	private static Grid pondBeyond(List<BoundingBox> leaf, List<BoundingBox> beyond) {
+		var grid = new Grid(0, -1, 0, 2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1).shape(leaf, 0, 1,
+				0);
+		return beyond == null ? grid : grid.shape(beyond, 0, 1, -1);
+	}
+
+	@Test
+	void aLeafsFarEdgeIsLandedOnWhenTheGroundBeyondCatchesIt() {
+		// The Jardin as the map has it: the bank goes on past the landing and its floor
+		// is as high as the leaf's top, so the overshoot stands there and the far-edge
+		// leaf is a landing after all.
+		for (var pace : Pace.values()) {
+			var grid = pondBeyond(LEAF_NORTH, null).solid(0, 1, -1, 0, 1, -1);
+			var result = search(grid, PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			var message = "the far leaf over ground at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(hops(result, POND_FROM, POND_LANDING), "not jumped: " + message);
+			assertEquals(POND_LANDING, last(result), "wrong landing: " + message);
+		}
+		// A second leaf catches nothing: it is no floor to stand past.
+		assertFalse(
+				hops(search(pondBeyond(LEAF_NORTH, LEAF_NORTH), PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING),
+						POND_FROM, POND_LANDING),
+				"caught on a second leaf");
+		// A floor half a block under the landing's feet catches nothing either. The
+		// goal
+		// is still reached, by walking the slab, never by a hop onto the leaf.
+		var slabbed = search(pondBeyond(LEAF_NORTH, BlockModelTest.BOTTOM_SLAB), PathRule.ANY, Pace.FASTEST, POND_FROM,
+				POND_LANDING);
+		assertFalse(hops(slabbed, POND_FROM, POND_LANDING),
+				"caught on a floor under the feet level: " + points(slabbed));
+	}
+
+	/**
+	 * A take-off on a bank at z 6..7 and a landing at (a, 2, 6 − b) held by a leaf
+	 * alone: the strip z 2..5 is void on its floor level and the ground stops at z
+	 * 2, so nothing catches the body and a hop is the only way onto the landing.
+	 */
+	private static Grid leafIsland(int a, int b, List<BoundingBox> leaf) {
+		var grid = new Grid(0, 1, 1, 3, 7).solid(0, 1, 6, 3, 1, 7).set(Cell.OPEN, 0, 1, 2, 3, 1, 5);
+		return grid.shape(leaf, a, 1, 6 - b);
+	}
+
+	private static final Point ISLAND_FROM = new Point(0, 2, 6);
+
+	@Test
+	void aDiagonalHopTakesTheLeafOnItsDominantAxisNearEdge() {
+		// 1 along x, 2 along z: the z hop decides, so the landing's south edge is the
+		// near one, and its west edge is a side one.
+		var to = new Point(1, 2, 4);
+		assertTrue(hops(search(leafIsland(1, 2, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM,
+				to), "refused the diagonal's near leaf");
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			assertFalse(
+					hops(search(leafIsland(1, 2, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM, to),
+					"hopped onto the diagonal's " + leaf);
+		}
+		// 2 along x, 1 along z: now the x hop decides, and its near edge is the west
+		// one.
+		var wide = new Point(2, 2, 5);
+		assertTrue(hops(search(leafIsland(2, 1, LEAF_WEST), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, wide), ISLAND_FROM,
+				wide), "refused the wide diagonal's near leaf");
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_SOUTH)) {
+			assertFalse(hops(search(leafIsland(2, 1, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, wide), ISLAND_FROM,
+					wide), "hopped onto the wide diagonal's " + leaf);
+		}
+	}
+
+	@Test
+	void anEqualDiagonalTakesEitherLeafEdgeFacingTheTakeOff() {
+		// 2 along both axes: either of the two near edges, west or south, is a landing,
+		// and neither far one is.
+		var to = new Point(2, 2, 4);
+		for (var leaf : List.of(LEAF_WEST, LEAF_SOUTH)) {
+			assertTrue(
+					hops(search(leafIsland(2, 2, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM, to),
+					"refused the equal diagonal's " + leaf);
+		}
+		for (var leaf : List.of(LEAF_EAST, LEAF_NORTH)) {
+			assertFalse(
+					hops(search(leafIsland(2, 2, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM, to),
+					"hopped onto the equal diagonal's " + leaf);
+		}
+	}
+
+	@Test
+	void theWindowDiagonalRefusesTheLeafOnItsSideEdgeAndTakesTheNearOne() {
+		// The Secretariat's hole as the map has it: 1 along x, 3 along z, onto the leaf
+		// of the trapdoor at 198 12 147. Its facing is west, so the plate stands on the
+		// cell's east edge: a side edge for a hop the z axis decides, and no landing.
+		// Facing north (the plate on the south edge) is the jump the human makes.
+		var to = new Point(1, 2, 3);
+		var from = new Point(0, 2, 6);
+		assertFalse(hops(search(leafIsland(1, 3, LEAF_EAST), PathRule.ANY, Pace.FASTEST, from, to), from, to),
+				"the window's east leaf was hopped");
+		assertTrue(hops(search(leafIsland(1, 3, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, from, to), from, to),
+				"the window's near leaf was refused");
+	}
+
+	@Test
+	void aHopOneLevelUpTakesALeafsNearEdgeOnly() {
+		// The bank at (0, 1, 6), void at z 4..5, and the landing (0,3,4) a leaf's top
+		// one level up on a column whose own floor is gone. The plain gap jump asks no
+		// landing face, so the leaf's own edge is the whole ruling here.
+		var from = new Point(0, 2, 6);
+		var to = new Point(0, 3, 4);
+		assertTrue(hops(upPond(LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, from, to),
+				"the up hop's near leaf was refused");
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			assertFalse(hops(upPond(leaf), PathRule.ANY, Pace.FASTEST, from, to),
+					"the up hop's " + leaf + " was taken");
+		}
+	}
+
+	/** The bank at z 6, void at z 4..5, and (0,2,4) a leaf with air under it. */
+	private static Grid upPond(List<BoundingBox> leaf) {
+		return new Grid(0, 3, 1, 0, 6).set(Cell.OPEN, 0, 1, 4, 0, 1, 5).shape(leaf, 0, 2, 4);
 	}
 
 	@Test

@@ -105,7 +105,11 @@ import java.util.Arrays;
  * Faces are asked for as the body crosses them ({@link #entersFree}), never
  * ahead of a landing it stops at, which is what lets it land under an open
  * trapdoor leaf; and the rule allows every swept cell at the feet levels the
- * arc takes it through.
+ * arc takes it through. A landing with nothing but a leaf under its feet is a
+ * landing by that leaf's edge alone: the edge facing the take-off along the
+ * hop's dominant axis, unless the ground beyond the landing is as high as its
+ * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
+ * Package A5).
  *
  * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
@@ -1264,7 +1268,8 @@ final class AStarSearch {
 			int lx = x + (n + 1) * dx;
 			int lz = z + (n + 1) * dz;
 			int ly = landing(lx, y, lz);
-			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)) {
+			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)
+					|| !leafLanding(dx, dz, lx, ly, lz)) {
 				continue;
 			}
 			if (ly >= y && grid.low(lx, ly - 1, lz) > grid.high(x, y - 1, z) + EPSILON) {
@@ -1291,7 +1296,9 @@ final class AStarSearch {
 	 * as short and as low as that apex makes it (a head-hitter); or a gap column
 	 * holds water, over which the body flies and on whose far side it lands (one
 	 * that falls in is Story 7.17's). Faces are asked for as a body crosses them,
-	 * never ahead of a landing it stops at, and the rule allows every swept cell.
+	 * never ahead of a landing it stops at, and the rule allows every swept cell: a
+	 * landing on a leaf with no floor under it is kept to that leaf's edge by
+	 * {@link #leafLanding}.
 	 */
 	private void parkourJumps(int current, int x, int y, int z, int dx, int dz, int exit, int entry, double top) {
 		double floor = y - 1 + top;
@@ -1331,7 +1338,10 @@ final class AStarSearch {
 	 */
 	private void parkourLanding(int current, int x, int y, int z, int dx, int dz, int n, int lx, int lz, int ly,
 			double floor, double rise, int exit, int entry) {
-		if (ly == NO_LANDING || ly > y && n > MAX_GAP_UP || !parkourStand(lx, ly, lz)) {
+		if (ly == NO_LANDING || ly > y && n > MAX_GAP_UP || !parkourStand(lx, ly, lz)
+				|| !leafLanding(dx, dz, lx, ly, lz)) {
+			// A leaf with no floor under it is a landing by its edge alone (Story 7.16's
+			// Package A5, see leafLanding).
 			return;
 		}
 		if (ly < y && (!gapsClear(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
@@ -1413,9 +1423,14 @@ final class AStarSearch {
 		}
 		int lx = x + a * sx;
 		int lz = z + b * sz;
-		if (landing(lx, y, lz) != y || !parkourStand(lx, y, lz) || !allowed(lx, y, lz)) {
+		int hx = a >= b ? sx : 0;
+		int hz = b >= a ? sz : 0;
+		if (landing(lx, y, lz) != y || !parkourStand(lx, y, lz) || !allowed(lx, y, lz)
+				|| !leafLanding(hx, hz, lx, y, lz)) {
 			// Same level only: the floor under the landing is the take-off's own. And
 			// never a column: a jump lands where a body stands, not in rungs to hang in.
+			// A landing on a leaf alone is kept to the leaf's near edge, the hop's
+			// dominant axis choosing it (Story 7.16's Package A5).
 			return;
 		}
 		double rise = takeOffRise;
@@ -1629,7 +1644,14 @@ final class AStarSearch {
 	 *         {@link #crosses} the face ahead of the body is not asked for: a
 	 *         jumping body lands in the column and stops there, so a leaf on its
 	 *         far edge is a trapdoor the body lands under rather than one its
-	 *         momentum carries it into (Story 7.16's Jardin bank).
+	 *         momentum carries it into (Story 7.16's Jardin bank). The levels asked
+	 *         for are the body's feet and head, so a landing one level up includes
+	 *         its own support cell: a leaf standing on the edge the body enters
+	 *         through refuses it head-on, and the near edge Story 7.16's Package A5
+	 *         accepts ({@link #leafLanding}) is that edge. The plain gap jump asks
+	 *         no landing face and judges its leaf by {@link #leafLanding} alone. No
+	 *         map case needs an up-landing on a leaf's near edge, and it is left
+	 *         refused.
 	 */
 	private boolean entersFree(int x, int z, int nx, int nz, int exit, int entry, int from, int to) {
 		for (int level = from; level <= to; level++) {
@@ -1796,6 +1818,51 @@ final class AStarSearch {
 	private static boolean holds(CellGrid grid, int x, int y, int z) {
 		var cell = grid.cell(x, y, z);
 		return cell.floor() || cell == Cell.EDGE && !grid.climbable(x, y, z);
+	}
+
+	/**
+	 * Whether a hop's landing stands on the support it is given. A real floor under
+	 * its feet is one. The leaf of an open trapdoor with no floor below the body is
+	 * one only when it is nailed to the cell's edge the body came from, along the
+	 * axis the hop travels: standing on the leaf's top edge is what the jump
+	 * reaches, and it is the same reading as the one a body walks along a leaf row
+	 * with. On an equal diagonal, whose direction is as far on both axes, either of
+	 * the two near edges serves. A far or a side leaf is nothing to land on, the
+	 * body would hang over the gap it has just crossed: it is a landing only if the
+	 * cell just beyond it along that axis holds a real floor as high as the
+	 * landing's own feet, which catches the overshoot (Story 7.16's Jardin bank,
+	 * whose landing's leaf faces away from the pond and whose landing opens on
+	 * mycelium at the feet level). Callers have already asked {@link #holds}, so a
+	 * climb cell's rung, which holds nobody up, is never a support (Story 7.16's
+	 * Package A5).
+	 */
+	private boolean leafLanding(int dx, int dz, int lx, int ly, int lz) {
+		if (grid.cell(lx, ly - 1, lz).floor()) {
+			return true;
+		}
+		int near = dx != 0 && dz != 0 ? BlockModel.face(-dx, 0) | BlockModel.face(0, -dz) : BlockModel.face(-dx, -dz);
+		if ((grid.faces(lx, ly - 1, lz) & near) != 0) {
+			return true;
+		}
+		return caught(dx, dz, lx, ly, lz);
+	}
+
+	/**
+	 * @return whether the cell beyond {@code (lx, ly, lz)} along {@code (dx, dz)}
+	 *         (either of the two, on a diagonal) holds a real floor as high as the
+	 *         landing's feet: the ground the overshoot stands on (see
+	 *         {@link #leafLanding})
+	 */
+	private boolean caught(int dx, int dz, int lx, int ly, int lz) {
+		return dx != 0 && floored(lx + dx, ly, lz) || dz != 0 && floored(lx, ly, lz + dz);
+	}
+
+	/**
+	 * @return whether {@code (x, y - 1, z)} is a real floor whose top reaches
+	 *         {@code y}: ground a body stands on at that level
+	 */
+	private boolean floored(int x, int y, int z) {
+		return grid.cell(x, y - 1, z).floor() && y - 1 + grid.high(x, y - 1, z) + EPSILON >= y;
 	}
 
 	private boolean allowed(int x, int y, int z) {
