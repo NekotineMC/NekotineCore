@@ -1104,6 +1104,70 @@ final class AStarSearch {
 	}
 
 	/**
+	 * The band beside a landing's posts that a hop's body stops in (Story 7.16's
+	 * Package A6): the cell holds a post the flight runs into and the body comes to
+	 * rest on the take-off's side of it, the way the Story 7.18 walker then walks
+	 * it on. Only the landing is relaxed this way: a post in a gap column still
+	 * ends the arc, and a body never leaps out of a post cell (see
+	 * {@link #expand}).
+	 *
+	 * @param dx
+	 *            the hop's direction along x, {@code 0} for one along z
+	 * @param dz
+	 *            its direction along z, {@code 0} for one along x (a diagonal asks
+	 *            its dominant axis, the way a leaf's edge does)
+	 * @return the band, or {@code null} when the cell stands a body on its own,
+	 *         holds no post the flight runs into, or leaves the body no room its
+	 *         floor still holds
+	 */
+	private double[] postBand(int x, int y, int z, int dx, int dz) {
+		return postEnd(x, y, z) && holds(x, y - 1, z) && !climbCell(x, y, z) ? gapBand(x, y, z, dx, dz) : null;
+	}
+
+	/**
+	 * @return the band the cell's own posts leave toward {@code (dx, dz)}, asked
+	 *         along the axis the hop travels: {@link BlockModel#postGap} names the
+	 *         move's axis and answers across it, so a flight along x asks it for x
+	 *         by moving along z
+	 */
+	private double[] gapBand(int x, int y, int z, int dx, int dz) {
+		var feet = grid.cell(x, y, z);
+		var head = grid.cell(x, y + 1, z);
+		if (feet != Cell.POST && head != Cell.POST) {
+			return null;
+		}
+		boolean alongX = dx != 0;
+		return BlockModel.postGap(feet == Cell.POST ? grid.footprint(x, y, z) : null,
+				head == Cell.POST ? grid.footprint(x, y + 1, z) : null, grid.footprint(x, y - 1, z), !alongX,
+				(alongX ? dx : dz) > 0 ? -1 : 1);
+	}
+
+	/**
+	 * @param band
+	 *            a post landing's band along the axis the hop travels
+	 * @param d
+	 *            the hop's direction on that axis
+	 * @return what to add to a hop's cell offset to measure its reach to the band
+	 *         instead of the cell's centre: how far past the cell's near face the
+	 *         body's centre has to come, plus the half width
+	 *         {@link #parkourReaches} takes back off
+	 */
+	private static double bandOffset(double[] band, int d) {
+		return (d > 0 ? band[0] : 1 - band[1]) + PARKOUR_EDGE;
+	}
+
+	/**
+	 * @return whether the column a diagonal hop sweeps is a cell of the strip its
+	 *         landing stands in (Story 7.16's Package A6): the landing's own file,
+	 *         a post cell leaving the same band, so the body's box flies along the
+	 *         gap it walks on. A post across that gap is no strip, and no hop
+	 *         passes through it.
+	 */
+	private boolean fliesTheStrip(int x, int y, int z, int lx, int lz, int dx, int dz) {
+		return (dx != 0 ? x == lx : z == lz) && postCell(x, y, z) && gapBand(x, y, z, dx, dz) != null;
+	}
+
+	/**
 	 * @return the cost of a post move: a walk at the search's pace (the walker
 	 *         sprints or walks past posts)
 	 */
@@ -1299,7 +1363,8 @@ final class AStarSearch {
 	 * that falls in is Story 7.17's). Faces are asked for as a body crosses them,
 	 * never ahead of a landing it stops at, and the rule allows every swept cell: a
 	 * landing on a leaf with no floor under it is kept to that leaf's edge by
-	 * {@link #leafLanding}.
+	 * {@link #leafLanding}, and one whose cell holds a post to the band that post
+	 * leaves toward the take-off by {@link #postBand}.
 	 */
 	private void parkourJumps(int current, int x, int y, int z, int dx, int dz, int exit, int entry, double top) {
 		double floor = y - 1 + top;
@@ -1331,7 +1396,8 @@ final class AStarSearch {
 	/**
 	 * Offers one parkour landing, if the arc reaches it: a floor to stand on (a
 	 * leaf's edge included, see {@link #floor}) with room for the body and no
-	 * column to hang in, a level up only within the up-gap the jump clears
+	 * column to hang in, or a post cell the body stops beside (see
+	 * {@link #postBand}), a level up only within the up-gap the jump clears
 	 * ({@link #MAX_GAP_UP}), the gap columns clear of a floor the body would fall
 	 * on and allowed by the rule, faces free where the body crosses them
 	 * ({@link #entersFree}, never the face ahead of the cell it stops at), and a
@@ -1339,11 +1405,20 @@ final class AStarSearch {
 	 */
 	private void parkourLanding(int current, int x, int y, int z, int dx, int dz, int n, int lx, int lz, int ly,
 			double floor, double rise, int exit, int entry) {
-		if (ly == NO_LANDING || ly > y && n > MAX_GAP_UP || !parkourStand(lx, ly, lz)
-				|| !leafLanding(dx, dz, lx, ly, lz)) {
+		if (ly == NO_LANDING || ly > y && n > MAX_GAP_UP || !leafLanding(dx, dz, lx, ly, lz)) {
 			// A leaf with no floor under it is a landing by its edge alone (Story 7.16's
 			// Package A5, see leafLanding).
 			return;
+		}
+		double band = 0;
+		if (!parkourStand(lx, ly, lz)) {
+			// Story 7.16's Package A6: the landing may instead be a post cell the body
+			// stops short of, in the band its posts leave toward the take-off.
+			var gap = postBand(lx, ly, lz, dx, dz);
+			if (gap == null) {
+				return;
+			}
+			band = bandOffset(gap, dx != 0 ? dx : dz);
 		}
 		if (ly < y && (!gapsClear(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
 			// The body falls past the gap columns: air or water all the way down, and
@@ -1367,7 +1442,7 @@ final class AStarSearch {
 		if (apex <= 0) {
 			return;
 		}
-		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1) || !allowed(lx, ly, lz)
+		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band) || !allowed(lx, ly, lz)
 				|| !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 			return;
 		}
@@ -1388,7 +1463,9 @@ final class AStarSearch {
 	 * ground and lands on ground the flight does not hang off may cut the
 	 * take-off's and landing's corners off its reach: the others rub the box on an
 	 * obstacle's face and cost the body's full offset, past what a walking body
-	 * reaches across.
+	 * reaches across. The strip the landing stands in is the one post column flown
+	 * along (Story 7.16's Package A6): it is ground beside the line, and the body
+	 * comes down in the same gap it walks on.
 	 */
 	private void diagonalParkour(int current, int x, int y, int z, double top) {
 		double floor = y - 1 + top;
@@ -1426,14 +1503,17 @@ final class AStarSearch {
 		int lz = z + b * sz;
 		int hx = a >= b ? sx : 0;
 		int hz = b >= a ? sz : 0;
-		if (landing(lx, y, lz) != y || !parkourStand(lx, y, lz) || !allowed(lx, y, lz)
-				|| !leafLanding(hx, hz, lx, y, lz)) {
+		var gap = postBand(lx, y, lz, hx, hz);
+		if (landing(lx, y, lz) != y || !allowed(lx, y, lz) || !leafLanding(hx, hz, lx, y, lz)
+				|| !parkourStand(lx, y, lz) && gap == null) {
 			// Same level only: the floor under the landing is the take-off's own. And
 			// never a column: a jump lands where a body stands, not in rungs to hang in.
 			// A landing on a leaf alone is kept to the leaf's near edge, the hop's
-			// dominant axis choosing it (Story 7.16's Package A5).
+			// dominant axis choosing it (Story 7.16's Package A5), and a landing beside a
+			// post to the band its posts leave toward the take-off (Package A6).
 			return;
 		}
+		double band = gap == null ? 0 : bandOffset(gap, hx != 0 ? hx : hz);
 		double rise = takeOffRise;
 		int walls = 0;
 		int platforms = 0;
@@ -1465,6 +1545,12 @@ final class AStarSearch {
 					// box swings past, the one blocked column a neo clears. A leaf, a
 					// door, a post: no jump passes through one (Story 7.15's rule).
 					continue;
+				} else if (gap != null && fliesTheStrip(cx, y, cz, lx, lz, hx, hz)) {
+					// The strip the body lands in: its posts stand along the flight, and the
+					// box flies the gap it will walk on, as the Secretariat's diagonal reaches
+					// its window (Story 7.16's Package A6). The ceiling over it still caps.
+					platforms++;
+					column = ceilingRise(cx, cz, y, floor);
 				} else {
 					return;
 				}
@@ -1495,7 +1581,7 @@ final class AStarSearch {
 			}
 		}
 		double apex = Math.min(rise, ceilingRise(lx, lz, y, floor));
-		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset)) {
+		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset + band)) {
 			return;
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, offset * gapCostPerBlock);

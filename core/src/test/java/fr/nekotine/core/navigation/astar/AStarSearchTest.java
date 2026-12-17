@@ -1877,8 +1877,10 @@ class AStarSearchTest {
 
 	@Test
 	void noGapJumpEntersAPostCell() {
-		// A post cell landing one block past a 1-block gap: the plain gap is
-		// jumped, the post is not landed on.
+		// A post cell landing one block past a 1-block gap: 7.4's plain gap is never
+		// taken into it, its column asks for air at the body's feet. Story 7.16's
+		// Package A6 lands a parkour hop there instead, in the band the fence leaves
+		// toward the take-off (see aHopLandsBesideAPostAndWalksTheStripOn).
 		var gap = new Grid(0, 4).set(Cell.OPEN, 0, 0, 2, 0, 0, 2);
 		var control = search(gap, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3));
 		assertTrue(control.reached(), "the plain gap is not jumped: " + points(control));
@@ -1886,8 +1888,9 @@ class AStarSearchTest {
 		assertEquals(PathMove.GAP_JUMP, control.moves()[2]);
 		gap.post(0, 1, 3, FENCE);
 		var result = search(gap, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3));
-		assertFalse(result.reached(), "gap-jumped into a post cell: " + points(result));
-		assertFalse(points(result).contains(new Point(0, 1, 3)), "gap-jumped into a post cell: " + points(result));
+		assertEquals(List.of(), gapJumps(result), "a gap jump into a post cell: " + List.of(result.moves()));
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.PARKOUR), List.of(result.moves()),
+				"the band beside the post was not landed: " + points(result) + " " + List.of(result.moves()));
 	}
 
 	@Test
@@ -3721,5 +3724,210 @@ class AStarSearchTest {
 		assertTrue(points.containsAll(List.of(new Point(1, 2, 3), new Point(1, 2, 4))),
 				"not walked along the leaf's top: " + points);
 		assertEquals(to, points.getLast(), "not dropped off the leaf: " + points);
+	}
+
+	// Story 7.16: a hop landing beside a post (Package A6). The Secretariat's
+	// window
+	// jump, route (a) straight and route (b) diagonal, comes down beside the pane
+	// strip the 7.18 walker then walks along: the cell's post must leave room for
+	// the
+	// body on the take-off's side, its floor must hold the body there, and the arc
+	// is
+	// asked to reach that band rather than the cell's centre.
+
+	/** The window's take-off, on its bottom slab (Story 7.16's {@code window}). */
+	private static final Point WINDOW_FROM = new Point(1, 2, 2);
+
+	/**
+	 * A pane against the window's west jamb: 2/16 thick, leaving no room beside it.
+	 */
+	private static final BlockModel.Footprint NARROW_PANE = new BlockModel.Footprint(2 / 16.0, 4 / 16.0, 0, 1);
+
+	/** A wall's post from the cell's west face: only its far side is free. */
+	private static final BlockModel.Footprint WEST_WALL = new BlockModel.Footprint(0, 9 / 16.0, 0, 1);
+
+	/**
+	 * What a post move costs at that pace: a walk, scaled as every walked move is
+	 * (Story 7.18's {@code AStarSearch.postCost}).
+	 */
+	private static double postCost(Pace pace) {
+		return AStarSearch.WALK_COST * (pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED);
+	}
+
+	/**
+	 * The Secretariat's window with its pane, as route (a) jumps it: feet at y 2 on
+	 * a bottom slab at x 1 whose top is 1.5, a 1-block void at x 2, a full block 2
+	 * levels above the feet cell over both (an apex of 0.70, a reach of 2.50 cells
+	 * of box), and the window's edge at x 3, z 0 to 2: a floor half a block over
+	 * the slab's top, carrying a 2-high pane strip along z. {@code pane} is the
+	 * strip's footprint, so the same fixture stands a gap too narrow for the body
+	 * or a wall flush with the jamb.
+	 */
+	private static Grid windowPane(BlockModel.Footprint pane) {
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 2, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 2, 0, 2).solid(3, 1, 0, 3, 1, 2);
+		for (int z = 0; z <= 2; z++) {
+			grid.post(3, 2, z, pane).post(3, 3, z, pane);
+		}
+		return grid;
+	}
+
+	/**
+	 * {@link #windowPane} with a fence post left standing at the slab's north face,
+	 * so the only hop onto the strip leaves the slab straight east: a post is no
+	 * pillar a diagonal swings past, and the (2,1) corner's sweep crosses it.
+	 */
+	private static Grid windowJamb() {
+		return windowPane(PANE_NS).post(1, 2, 1, FENCE);
+	}
+
+	@Test
+	void aHopLandsBesideAPostAndWalksTheStripOn() {
+		// The matrix's pane row, route (a): one PARKOUR onto the window's edge, west of
+		// the pane, then the 7.18 post walk along it. The stride is costed its cell
+		// distance as any other hop is.
+		var edge = new Point(3, 2, 2);
+		var hop = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		assertEquals(List.of(WINDOW_FROM, edge), points(hop), "not hopped beside the pane: " + points(hop));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(hop.moves()),
+				"not a parkour stride: " + List.of(hop.moves()));
+		assertEquals(parkourCost(Pace.FASTEST, 2), hop.cost(), 1e-9, "wrong cost: " + points(hop));
+		// The same stride with a fence post left standing at the slab's north face: the
+		// (2,1) diagonal is gone, so the way onto the strip is the hop and the walk.
+		var strip = new Point(3, 2, 1);
+		var along = search(windowJamb(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, strip);
+		assertEquals(List.of(WINDOW_FROM, edge, strip), points(along), "the strip was not walked on: " + points(along));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK), List.of(along.moves()),
+				"wrong moves: " + List.of(along.moves()));
+		assertEquals(parkourCost(Pace.FASTEST, 2) + postCost(Pace.FASTEST), along.cost(), 1e-9,
+				"wrong cost: " + points(along));
+		// The sprint paces both, and no plain gap jump crosses the window: its landing
+		// cell holds a post, and 7.4's gap asks an open column.
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(windowJamb(), PathRule.ANY, pace, WINDOW_FROM, strip);
+			assertTrue(hops(result, WINDOW_FROM, edge), "not hopped at " + pace + ": " + points(result));
+			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
+		}
+		// Walking has no run to clear the ceiling with, so it holds no capped apex: the
+		// window is cut at WALK, the pane being landed on or not.
+		var walked = search(windowJamb(), PathRule.ANY, Pace.WALK, WINDOW_FROM, strip);
+		assertFalse(hops(walked, WINDOW_FROM, edge), "a capped hop landed beside a post at WALK: " + points(walked));
+		assertEquals(List.of(), parkourJumps(walked), "a parkour stride at WALK: " + List.of(walked.moves()));
+		assertFalse(walked.reached(), "the window was crossed on foot: " + points(walked));
+	}
+
+	@Test
+	void aDiagonalHopLandsBesideThePostsItFliesAlong() {
+		// Route (b): the same jump off both axes, onto (3, 2, 0). Its sweep crosses the
+		// strip's own cells, which the body flies along as the ground beside the line
+		// it
+		// is, and it comes down west of the pane the same way the straight hop does.
+		var landing = new Point(3, 2, 0);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(windowPane(PANE_NS), PathRule.ANY, pace, WINDOW_FROM, landing);
+			var message = "the (2,2) diagonal at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertEquals(List.of(WINDOW_FROM, landing), points(result), "not hopped diagonally: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(parkourCost(pace, Math.hypot(2, 2)), result.cost(), 1e-9, "wrong cost: " + message);
+			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
+		}
+		// One cell short along the strip, the (2,1) corner is landed on beside the pane
+		// all the same, and the strip is walked on from either cell.
+		var next = new Point(3, 2, 1);
+		var along = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, landing, next);
+		assertEquals(List.of(landing, next), points(along),
+				"the strip was not walked from the landing: " + points(along));
+		assertTrue(hops(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, next),
+				"the (2,1) diagonal was not landed beside the pane");
+		// The same diagonal at a walking pace hops nothing under a ceiling, and a wall
+		// standing from the strip's west face refuses it at every pace: the body flies
+		// along posts, it never crosses one.
+		var walked = search(windowPane(PANE_NS), PathRule.ANY, Pace.WALK, WINDOW_FROM, next);
+		assertEquals(List.of(), parkourJumps(walked),
+				"a capped diagonal was leapt at WALK: " + List.of(walked.moves()));
+		assertFalse(walked.reached(), "the window was crossed diagonally on foot: " + points(walked));
+		var walled = search(windowPane(WEST_WALL), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
+		assertFalse(hops(walled, WINDOW_FROM, landing),
+				"a diagonal flew across a wall: " + points(walled) + " " + List.of(walled.moves()));
+	}
+
+	@Test
+	void noHopLandsInOrAcrossAPost() {
+		// The band must be the take-off's own, and wide enough for the body: a pane
+		// against the jamb leaves 3/16 of the block where the body needs its
+		// {@code BODY_HALF_WIDTH} on either side of its centre, and a wall standing
+		// from
+		// the west face is free only past the pane, across it. Neither is a landing,
+		// and
+		// the window's edge is nowhere else to come down on.
+		for (var pane : List.of(NARROW_PANE, WEST_WALL, PANE_EW)) {
+			var grid = windowPane(pane);
+			var edge = new Point(3, 2, 2);
+			for (var pace : Pace.values()) {
+				var result = search(grid, PathRule.ANY, pace, WINDOW_FROM, edge);
+				assertFalse(hops(result, WINDOW_FROM, edge),
+						"hopped onto " + pane + " at " + pace + ": " + points(result));
+				assertEquals(List.of(), parkourJumps(result),
+						"a parkour stride onto " + pane + " at " + pace + ": " + List.of(result.moves()));
+			}
+			assertFalse(search(grid, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1)).reached(),
+					"a way onto the strip past " + pane + ": "
+							+ points(search(grid, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1))));
+		}
+	}
+
+	/** A floor that holds a body only from the block's x 8/16 east: a sill. */
+	private static final List<BoundingBox> SILL = List.of(new BoundingBox(0.5, 0, 0, 1, 1, 1));
+
+	/** A pane standing on that sill: 2/16 thick at the block's x 11/16. */
+	private static final BlockModel.Footprint SILL_PANE = new BlockModel.Footprint(11 / 16.0, 13 / 16.0, 0, 1);
+
+	/**
+	 * The same window over a sill: the take-off's slab under its block of a
+	 * ceiling, {@code gap} void columns, then the pane cell on a floor that leaves
+	 * the body's band at the block's x 8/16 to 11/16, and ground beyond.
+	 */
+	private static Grid sillWindow(int gap) {
+		return new Grid(8, 8).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 1 + gap, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 1 + gap, 0, 2).shape(SILL, 2 + gap, 1, 2).post(2 + gap, 2, 2, SILL_PANE)
+				.post(2 + gap, 3, 2, SILL_PANE);
+	}
+
+	@Test
+	void aPostLandingsReachIsMeasuredToTheBand() {
+		// A floor holding the body only past its own middle pushes the band in with it,
+		// and the arc is asked to reach the band: 1.75 of the 2.50 a capped arc carries
+		// two cells on, landed, and 2.75 of them three cells on, refused. The cell's
+		// centre would have asked 1.20 and 2.20: a pane 3 cells out is past the jump.
+		var near = new Point(3, 2, 2);
+		var straight = search(sillWindow(1), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, near);
+		assertEquals(List.of(WINDOW_FROM, near), points(straight), "the band was not reached: " + points(straight));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(straight.moves()),
+				"not a parkour stride: " + List.of(straight.moves()));
+		var far = new Point(4, 2, 2);
+		var longer = search(sillWindow(2), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, far);
+		assertFalse(hops(longer, WINDOW_FROM, far), "a band past the capped reach was landed: " + points(longer));
+		assertEquals(List.of(), parkourJumps(longer), "a hop reached the cell centre only: " + List.of(longer.moves()));
+	}
+
+	@Test
+	void noHopTakesOffFromAPostCell() {
+		// Story 7.18's rule, which this package keeps: a body in a post cell only walks
+		// out along it, never off it over a gap. The pane strip ends beside a void the
+		// paces would otherwise jump; the way round is walked, at every pace.
+		var grid = new Grid(2, 6).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).post(0, 1, 2, PANE_NS).post(0, 2, 2, PANE_NS);
+		var from = new Point(0, 1, 2);
+		var to = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, to);
+			var message = "a hop left a post cell at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "no way out of the post cell: " + message);
+			assertEquals(new Point(0, 1, 1), points(result).get(1), "not walked out of the post cell: " + message);
+			assertEquals(PathMove.WALK, result.moves()[1], "a stride left the post cell: " + message);
+		}
+		// The very same void, hopped from the cell beside the strip: it is the post the
+		// search refuses to leave, not the gap.
+		var plain = new Grid(2, 6).set(Cell.OPEN, 0, 0, 3, 0, 0, 3);
+		assertTrue(hops(plain, PathRule.ANY, Pace.FASTEST, from, to), "the same gap was not hopped off a floor");
 	}
 }
