@@ -1427,15 +1427,14 @@ class PathWalkerIT {
 		}, AStarPathFinder.VANILLA_STEP_HEIGHT, 7, FEET_Y);
 		var structure = structure();
 		try {
-			// The chain is no post: its cell is never stood in.
-			var chain = new Point(structure.cx, FEET_Y, structure.cz);
-			assertFalse(runs.getFirst().feet().contains(chain), "walked into " + chain + ": " + runs.getFirst().feet());
-			// The rods and the pane are posts (Story 7.16): the body may pass them beside,
-			// so only its box is checked against their collision boxes.
+			// The rods, the chain and the pane are posts (Story 7.16 and Posts 2): the
+			// body may pass them beside, so only its box is checked against their
+			// collision boxes.
 			var thin = PaperServer.onMain(() -> {
 				var boxes = new ArrayList<BoundingBox>();
 				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
 					boxes.addAll(collisionBoxes(structure, 0, y, -3));
+					boxes.addAll(collisionBoxes(structure, 0, y, 0));
 				}
 				boxes.addAll(collisionBoxes(structure, 0, FEET_Y, 3));
 				return boxes;

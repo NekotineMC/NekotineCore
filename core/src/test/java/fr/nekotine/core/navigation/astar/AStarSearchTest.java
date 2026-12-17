@@ -2095,6 +2095,99 @@ class AStarSearchTest {
 		}
 	}
 
+	// Posts 2 (Story 7.16 side job: copper bars, lightning rods and chains are
+	// posts too, read by their Bukkit tags in BlockModel.read).
+
+	/**
+	 * An iron or copper chain column: a 13/32 square in the middle of the block.
+	 */
+	private static final BlockModel.Footprint CHAIN_COLUMN = new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 6.5 / 16,
+			9.5 / 16);
+
+	/** A chain lying along z: the chain's band, full depth. */
+	private static final BlockModel.Footprint CHAIN_NS = new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 0, 1);
+
+	/** A chain lying along x: the chain's band, full width. */
+	private static final BlockModel.Footprint CHAIN_EW = new BlockModel.Footprint(0, 1, 6.5 / 16, 9.5 / 16);
+
+	@Test
+	void aCopperBarColumnStripIsWalkedAlongWithoutStandingOnIt() {
+		// A strip of unconnected copper bars: the pane post's 2/16 square, full height
+		// (a connected bar is the north-south pane's band): the body walks the ledge
+		// through every bar cell, never on top of the strip.
+		var ledge = new Grid(2, 8).set(Cell.OPEN, 1, 0, 0, 2, 0, 8);
+		for (int z = 1; z <= 6; z++) {
+			ledge.post(0, 1, z, PANE_POST).post(0, 2, z, PANE_POST);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 7);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not walked along the bar strip: " + points(result));
+		assertAdjacent(result);
+		assertEquals(List.of(from, new Point(0, 1, 1), new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 4),
+				new Point(0, 1, 5), new Point(0, 1, 6), to), points(result));
+		assertEquals(7, result.cost(), 1e-9, "post moves are not walks at the pace");
+		for (var p : points(result)) {
+			assertEquals(1, p.y, "stood on or in the bar strip: " + p);
+		}
+	}
+
+	@Test
+	void aVerticalChainIsPassedBeside() {
+		// A chain column: passed beside like a fence post, its cell walked through,
+		// its top never stood on.
+		var grid = new Grid(4, 1).post(2, 1, 0, CHAIN_COLUMN).post(2, 2, 0, CHAIN_COLUMN);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		for (var p : points(result)) {
+			assertFalse(p.x == 2 && p.y != 1, "stood on the chain: " + p);
+		}
+	}
+
+	@Test
+	void aHorizontalChainIsWalkedAlongItsAxisNotAcrossIt() {
+		// A chain lying along z is the pane strip's shape: walked along its axis the
+		// same way, beside its band through every cell, never on top.
+		var ledge = new Grid(2, 8).set(Cell.OPEN, 1, 0, 0, 2, 0, 8);
+		for (int z = 1; z <= 6; z++) {
+			ledge.post(0, 1, z, CHAIN_NS).post(0, 2, z, CHAIN_NS);
+		}
+		var along = search(ledge, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 7));
+		assertTrue(along.reached(), "not walked past along its axis: " + points(along));
+		for (var p : points(along)) {
+			assertEquals(1, p.y, "stood on or in the chain: " + p);
+		}
+		// And no move crosses a band along its width, in either lying direction, not
+		// even in a 1-wide corridor.
+		assertFalse(search(new Grid(2, 0).post(1, 1, 0, CHAIN_NS), PathRule.ANY, new Point(0, 1, 0), new Point(2, 1, 0))
+				.reached(), "crossed a z-axis chain along x");
+		assertFalse(search(new Grid(0, 2).post(0, 1, 1, CHAIN_EW), PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 2))
+				.reached(), "crossed an x-axis chain along z");
+	}
+
+	@Test
+	void aLightningRodIsPassedBesideLikeAnEndRod() {
+		// Every lightning rod, in every oxidation state: the end rod's footprints to
+		// the
+		// pixel (a vertical one the 4/16 column, a horizontal one the centred band), so
+		// it is passed beside in both, and no move along z crosses the band.
+		var column = new Grid(4, 1).post(2, 1, 0, ROD_UP).post(2, 2, 0, ROD_UP);
+		var result = search(column, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached past a lightning rod: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		for (var p : points(result)) {
+			assertFalse(p.x == 2 && p.y != 1, "stood on the lightning rod: " + p);
+		}
+		var corridor = new Grid(0, 2).post(0, 1, 1, ROD_EAST);
+		assertFalse(search(corridor, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 2)).reached(),
+				"crossed an east-facing lightning rod along z");
+	}
+
 	// Story 7.14: climb cells, climb moves and their costs.
 
 	/** The walk cost of a pace (a climb's cost never scales with it). */

@@ -143,22 +143,23 @@ import java.util.Arrays;
  * <p>
  * A body may also pass a post cell: a {@link Cell#SOLID} floor below with feet
  * and head each {@link Cell#OPEN} or {@link Cell#POST} (a fence, a wall, a
- * glass pane, iron bars or an end rod, see {@link BlockModel}), one of them a
- * post. Post cells are entered and left only by straight post moves on the same
- * level, costed a walk at the pace ({@link #postCost()}): the target is a
- * standable or post cell, both ends hold the body with only open or post
- * blocks, the rise onto it is walked, and on one side (tried {@code +1} first)
- * both ends' side columns are {@link Cell#OPEN} at the feet and head, no post
- * one below the feet, and allowed at their feet, and the gap
- * {@link BlockModel#postGap} leaves past both ends' posts is at least
- * {@link BlockModel#POST_SLACK} wide. Leaving a post cell the body came to on a
- * step, the cell before it is a third end of that window (the one the walker
- * aims, p-1, p and p+1), so its side must hold there too and a path never
- * switches sides inside a post cell. A move out of a post cell keeps the axis
- * the body came on: no path turns at a post cell. No diagonal, step up, drop,
- * gap jump or door move enters or leaves one (a body between posts leaves only
- * along the window it was threaded through: the search models no fall past a
- * post), and no body stands on top of a post (a post is never a floor).
+ * glass pane, bars, an end rod, a lightning rod or a chain, see
+ * {@link BlockModel}), one of them a post. Post cells are entered and left only
+ * by straight post moves on the same level, costed a walk at the pace
+ * ({@link #postCost()}): the target is a standable or post cell, both ends hold
+ * the body with only open or post blocks, the rise onto it is walked, and on
+ * one side (tried {@code +1} first) both ends' side columns are
+ * {@link Cell#OPEN} at the feet and head, no post one below the feet, and
+ * allowed at their feet, and the gap {@link BlockModel#postGap} leaves past
+ * both ends' posts is at least {@link BlockModel#POST_SLACK} wide. Leaving a
+ * post cell the body came to on a step, the cell before it is a third end of
+ * that window (the one the walker aims, p-1, p and p+1), so its side must hold
+ * there too and a path never switches sides inside a post cell. A move out of a
+ * post cell keeps the axis the body came on: no path turns at a post cell. No
+ * diagonal, step up, drop, gap jump or door move enters or leaves one (a body
+ * between posts leaves only along the window it was threaded through: the
+ * search models no fall past a post), and no body stands on top of a post (a
+ * post is never a floor).
  *
  * <p>
  * A body may also climb a column: a {@link CellGrid#climbable climbable} feet

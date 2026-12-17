@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.bukkit.Axis;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -43,6 +44,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
+import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Ladder;
@@ -792,9 +794,10 @@ class PathFinderIT {
 			assertTrue(path.canReachFinalPoint(), "no path: " + points(path));
 			assertAdjacent(path);
 			var points = points(path);
-			// End rods are posts now (Story 7.16): the body may walk past the rods at dz -3
-			// beside them, but never stands on them. The chain at dz 0 is still no cell.
-			assertFalse(points.contains(point(structure, 0, FEET_Y, 0)), "through the chain at dz 0");
+			// End rods are posts (Story 7.16) and so are chains now (Posts 2): the body
+			// may walk past them in their cells, beside their columns, but never stands
+			// on top of one.
+			assertFalse(points.contains(point(structure, 0, FEET_Y + 2, 0)), "stood on the chain at dz 0");
 			assertFalse(points.contains(point(structure, 0, FEET_Y + 2, -3)), "stood on the end rods at dz -3");
 			// The open trapdoor: on the path, no diagonal into or out of it, never through
 			// its west face.
@@ -1115,6 +1118,42 @@ class PathFinderIT {
 	}
 
 	@Test
+	void aBodyWalksAlongCopperBarsChainsAndLightningRods() throws Exception {
+		var structure = structure();
+		try {
+			// Posts 2: the same strip, copper bars at dz -3 and -2 (connected
+			// north-south, like the panes), a vertical iron chain at dz -1, a chain
+			// lying along z at dz 0, a lightning rod facing south at dz 1 and a
+			// vertical waxed one at dz 2.
+			Consumer<Structure> build = s -> {
+				eastWall(s);
+				var lying = Material.COPPER_CHAIN.createBlockData(d -> ((Orientable) d).setAxis(Axis.Z));
+				var south = Material.LIGHTNING_ROD.createBlockData(d -> ((Directional) d).setFacing(BlockFace.SOUTH));
+				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+					place(s, 0, y, -3, pane(Material.COPPER_BARS));
+					place(s, 0, y, -2, pane(Material.OXIDIZED_COPPER_BARS));
+					place(s, 0, y, -1, Material.IRON_CHAIN.createBlockData());
+					place(s, 0, y, 0, lying);
+					place(s, 0, y, 1, south);
+					place(s, 0, y, 2, Material.WAXED_LIGHTNING_ROD.createBlockData());
+				}
+			};
+			var path = find(structure, build, 0, -3, 0, 2, PathRule.ANY).result();
+			assertTrue(path.canReachFinalPoint(), "not reached past bars, chains and rods: " + points(path));
+			assertAdjacent(path);
+			assertTrue(points(path).contains(point(structure, 0, FEET_Y, 0)),
+					"not through the chain lying along z: " + points(path));
+			for (var p : points(path)) {
+				if (p.x() == structure.cx) {
+					assertEquals(FEET_Y, p.y(), "on or in the posts: " + p);
+				}
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
 	void aWaterloggedPostOnALedgeStillBlocks() throws Exception {
 		// The same ledge, where a dry post is passed: a waterlogged wall or
 		// fence reads blocked, not a post, and stops the body short.
@@ -1123,6 +1162,28 @@ class PathFinderIT {
 			try {
 				var wet = material.createBlockData();
 				((Waterlogged) wet).setWaterlogged(true);
+				var path = findAt(structure, s -> {
+					s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
+					s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);
+					place(s, 0, FEET_Y, 0, wet);
+					place(s, 0, FEET_Y + 1, 0, wet);
+				}, -5, 0, 5, FEET_Y, 0, Pace.WALK);
+				assertFalse(path.canReachFinalPoint(),
+						"passed the waterlogged " + material + " on the ledge: " + points(path));
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
+	void aWaterloggedBarChainOrRodStillBlocks() throws Exception {
+		// The same ledge, its drop still open: Posts 2's families hold water (chains
+		// and lightning rods like the bars), and waterlogged they block, not post.
+		for (var material : List.of(Material.COPPER_BARS, Material.IRON_CHAIN, Material.LIGHTNING_ROD)) {
+			var structure = structure();
+			try {
+				var wet = material.createBlockData(d -> ((Waterlogged) d).setWaterlogged(true));
 				var path = findAt(structure, s -> {
 					s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
 					s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);

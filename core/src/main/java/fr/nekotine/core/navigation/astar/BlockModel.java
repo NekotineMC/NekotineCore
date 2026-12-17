@@ -25,18 +25,17 @@ import org.bukkit.util.BoundingBox;
  * Tags and materials come first: wooden doors are {@link Kind#DOOR}s; fence
  * gates, liquids and hazards (fire, campfires, magma, cactus, cobweb, powder
  * snow, berry bushes, wither roses, dripstone, sulfur spikes) are
- * {@link Kind#BLOCKED}; fences, walls, glass panes, iron bars and end rods are
- * {@link Kind#POST}s, thin posts that a body passes beside (see
- * {@link #postGap}) through their collision {@link Footprint}; carpets are
- * {@link Kind#OPEN}. Chains are no posts (they keep the reading of their
- * collision shape); a waterlogged post blocks. The blocks whose collision shape
- * depends on their position are classified by material too (moving pistons and
- * bamboo block, firefly bushes are open, scaffolding: a block that stands on
- * something, vanilla's {@code bottom=false}, is a {@link Kind#SCAFFOLD} block
- * the body hangs in and stands on, one held up sideways over air
- * ({@code bottom=true}) a full floor). Every other block is read from its
- * collision shape, the boxes of {@link BlockData#getCollisionShape}, in block
- * coordinates:
+ * {@link Kind#BLOCKED}; fences, walls, glass panes, bars (iron or copper), end
+ * rods, lightning rods and chains are {@link Kind#POST}s, thin posts that a
+ * body passes beside (see {@link #postGap}) through their collision
+ * {@link Footprint}; carpets are {@link Kind#OPEN}. A waterlogged post blocks.
+ * The blocks whose collision shape depends on their position are classified by
+ * material too (moving pistons and bamboo block, firefly bushes are open,
+ * scaffolding: a block that stands on something, vanilla's
+ * {@code bottom=false}, is a {@link Kind#SCAFFOLD} block the body hangs in and
+ * stands on, one held up sideways over air ({@code bottom=true}) a full floor).
+ * Every other block is read from its collision shape, the boxes of
+ * {@link BlockData#getCollisionShape}, in block coordinates:
  * <ul>
  * <li>no box: {@link Kind#OPEN};</li>
  * <li>a box higher than the block: {@link Kind#BLOCKED};</li>
@@ -131,9 +130,9 @@ public final class BlockModel {
 		BLOCKED,
 
 		/**
-		 * A fence, a wall, a glass pane, iron bars or an end rod: a thin post, neither
-		 * a floor nor passable; the body passes it beside, never through it or on top
-		 * of it.
+		 * A fence, a wall, a glass pane, iron or copper bars, an end rod, a lightning
+		 * rod or a chain: a thin post, neither a floor nor passable; the body passes it
+		 * beside, never through it or on top of it.
 		 */
 		POST,
 
@@ -279,7 +278,8 @@ public final class BlockModel {
 		if (Tag.FENCE_GATES.isTagged(material)) {
 			return Reading.BLOCKED;
 		}
-		if (Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material) || thinPost(material)) {
+		if (Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material) || Tag.BARS.isTagged(material)
+				|| Tag.CHAINS.isTagged(material) || Tag.LIGHTNING_RODS.isTagged(material) || thinPost(material)) {
 			if (data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()) {
 				return Reading.BLOCKED;
 			}
@@ -298,12 +298,14 @@ public final class BlockModel {
 	/**
 	 * @param material
 	 *            the block's material
-	 * @return whether it is a thin post read like a fence: a glass pane (plain or
-	 *         stained, there is no Bukkit tag for them), iron bars or an end rod
-	 *         (in every facing: its footprint decides how it is passed)
+	 * @return whether it is a thin post Bukkit holds no tag for: a glass pane
+	 *         (plain or stained) or an end rod (in every facing: its footprint
+	 *         decides how it is passed). The tagged posts (fences, walls, bars in
+	 *         every oxidation stage, chains and lightning rods) are caught by their
+	 *         tags in {@link #read}
 	 */
 	private static boolean thinPost(Material material) {
-		return material.name().endsWith("GLASS_PANE") || material == Material.IRON_BARS || material == Material.END_ROD;
+		return material.name().endsWith("GLASS_PANE") || material == Material.END_ROD;
 	}
 
 	/**
