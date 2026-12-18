@@ -864,7 +864,10 @@ public final class PathWalker {
 	/** Bumped to ignore the results of searches started before it. */
 	private int generation;
 
-	/** A search result waiting for the next tick. */
+	/**
+	 * A search result waiting for the next tick, or for the landing of the hop it
+	 * flies over: see {@link #tick()}.
+	 */
 	private Landed pending;
 
 	/**
@@ -1022,7 +1025,14 @@ public final class PathWalker {
 			// descent rule is done, a later jump through a ladder keeps driving.
 			landed = true;
 		}
-		if (pending != null) {
+		// A path that lands while the body flies a hop waits for its landing: adopting
+		// it in the air resumes the new path after the point nearest the body, which
+		// there is past the landing, so the landing is never asked for, and the neo
+		// swing or the band aim it flies with it (Story 7.16). The first grounded tick
+		// adopts it. This is the window searchIfMoved refuses to start a search in: a
+		// swap from mid-air would resume the new path over the columns it flies.
+		boolean midFlight = track != null && !onGround && track.isGap(cursor);
+		if (pending != null && !midFlight) {
 			var result = pending;
 			pending = null;
 			if (!take(result, location) && track == null) {

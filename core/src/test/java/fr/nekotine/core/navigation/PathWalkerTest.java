@@ -4557,4 +4557,64 @@ class PathWalkerTest {
 		body.at(2.5, 0, band);
 		assertEquals(WalkStatus.ARRIVED, step(walker), "the landing's band did not arrive");
 	}
+
+	// Story 7.16 W6 (review triage): a search started on the take-off can land
+	// while the body flies the hop. Adopting it there resumes the new path at the
+	// point nearest the body, which past the hop's midpoint lies beyond its
+	// landing: the landing is never asked for, and the neo swing and the band or
+	// leaf aim it flies are dropped with it. The waited result is adopted on the
+	// first grounded tick, the window noSearchStartsInTheAirOverAGap pins for a
+	// search to start in.
+
+	@Test
+	void aSearchThatLandsInTheAirOverAHopWaitsForTheLanding() {
+		// B3's case 1: the neo (0,0,2) to (2,0,3) round the pillar (1,0,2), its
+		// side column (1,0,3) open.
+		solid.add("1 0 2");
+		var hop = new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3), Set.of(3));
+		// What the search finds for a goal moved north of the landing: round the
+		// wall through the side column, which mid-flight reads nearer than the
+		// landing, and which carries no hop of its own to swing.
+		var around = path(0, 0, 2, 0, 0, 3, 1, 0, 3, 2, 0, 3, 2, 0, 4);
+		var finder = new ManualFinder();
+		var walker = walker();
+		walker.setPace(Pace.WALK);
+		body.at(0.5, 0, 1.5);
+		walker.walkTo(new Location(world, 2.5, 0, 3.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(hop);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// Grounded on the take-off: a goal 2 blocks away searches again.
+		walker.walkTo(new Location(world, 2.5, 0, 5.5), finder, PathRule.ANY);
+		assertEquals(2, finder.searches.size(), "no search from the take-off");
+		var on = seam(0, 2, 2, 3, 0.35);
+		body.at(on[0], 0, on[1]);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam pressed no jump");
+		// In the air, past the hop's midpoint: the search that landed waits, and the
+		// heading still swings for the side column.
+		body.onGround = false;
+		body.at(1.20, 0.5, 2.90);
+		finder.searches.getLast().complete(around);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(hop, walker.getPath(), "a path landed in the air over the hop was adopted");
+		var side = movement(body.applied());
+		assertHopKeys(headingFrom(1.20, 2.90, 1.5, 3.5), false, false, side);
+		assertEquals(-26.565, yaw(side), 0.01, "the neo swing was dropped mid-flight");
+		// Past the pillar's face: the same hop, aimed at its landing again.
+		body.at(1.80, 0.5, 3.40);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(hop, walker.getPath(), "a path landed in the air over the hop was adopted");
+		assertHopKeys(headingFrom(1.80, 3.40, 2.5, 3.5), false, false, movement(body.applied()));
+		// Landed on the landing: the waited path is adopted there, and resumed
+		// after the point nearest the body, (2,0,3).
+		body.onGround = true;
+		body.at(2.5, 0, 3.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(around, walker.getPath(), "the waited path was not adopted on landing");
+		assertEquals(0f, yaw(movement(body.applied())), 0.01, "the new path did not resume on (2,0,4)");
+		body.at(2.5, 0, 4.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker));
+	}
 }
