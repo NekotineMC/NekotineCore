@@ -1387,11 +1387,17 @@ public final class PathWalker {
 			az[i] = zs[i] + 0.5;
 		}
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
-		var capped = cappedHops(blocks, world, xs, ys, zs, parkour);
-		var neos = neoHops(blocks, xs, ys, zs, parkour);
 		aimLeaves(blocks, world, xs, ys, zs, aimed, alongX, gapLo, gapHi);
 		aimPosts(blocks, xs, ys, zs, parkour, aimed, alongX, gapLo, gapHi);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
+		// The aims are written first: a neo is detected along the line the body
+		// actually flies, which is the landing's aim, not its cell centre (a post or
+		// leaf landing shifts that aim, and a wall the centre line alone meets is no
+		// pillar the banded flight swings - Story 7.16's review, W10). The ceiling
+		// reads follow: the hop's pillar is a column the body swings round, never
+		// flies over, so it caps nothing (W8).
+		var neos = neoHops(blocks, xs, ys, zs, parkour, ax, az);
+		var capped = cappedHops(blocks, world, xs, ys, zs, parkour, neos);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, alongX, gapLo,
 				gapHi, path.canReachFinalPoint());
 	}
@@ -1408,13 +1414,14 @@ public final class PathWalker {
 	 * entry, but only a hinted leap is read: an unhinted gap's own geometry decides
 	 * whether it is sprinted, as Story 7.4 wrote it.
 	 */
-	private boolean[] cappedHops(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] parkour) {
+	private boolean[] cappedHops(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] parkour,
+			Neo[] neos) {
 		var capped = new boolean[xs.length];
 		for (int i = 1; i < xs.length; i++) {
 			if (!parkour[i] || !isLeap(xs, zs, i, parkour)) {
 				continue;
 			}
-			capped[i] = capsArc(blocks, world, xs, ys, zs, i);
+			capped[i] = capsArc(blocks, world, xs, ys, zs, i, neos[i]);
 		}
 		return capped;
 	}
@@ -1425,15 +1432,21 @@ public final class PathWalker {
 	 * at the level above the body's head. Swept columns are the rectangle between
 	 * the two points, which is the line itself for a straight gap: the same columns
 	 * {@code AStarSearch} reads a parkour hop's ceiling from, at the level the body
-	 * is leaving (the landing's own, when it stands higher or lower).
+	 * is leaving (the landing's own, when it stands higher or lower). A neo's
+	 * pillar is skipped: the body swings round that column, never flies over it, so
+	 * what stands above it caps nothing - the same cell {@code AStarSearch}'s
+	 * {@code diagonalHop} continues past, which is why it never reads a cap there.
 	 */
-	private boolean capsArc(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, int i) {
+	private boolean capsArc(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, int i, Neo neo) {
 		int x1 = xs[i - 1];
 		int x2 = xs[i];
 		int z1 = zs[i - 1];
 		int z2 = zs[i];
 		for (int x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) {
 			for (int z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) {
+				if (neo != null && x == neo.pillarX() && z == neo.pillarZ()) {
+					continue;
+				}
 				int level = x == x2 && z == z2 ? ys[i] : ys[i - 1];
 				if (capsColumn(blocks, world, x, level + 2, z)) {
 					return true;
@@ -1468,13 +1481,19 @@ public final class PathWalker {
 	 * null} for the rest. The hint names no neo - {@code AStarSearch} describes the
 	 * one it found only as a {@link PathMove#PARKOUR} point - so the walker reads
 	 * the wall from the same blocks it reads the ceiling from, and flies only what
-	 * it sees.
+	 * it sees. The line is the one the body flies: from the take-off's centre to
+	 * the landing's <em>aim</em> ({@code ax}/{@code az}, written by
+	 * {@link #writeAims}), not its cell centre. A landing a post or leaf band
+	 * shifts its aim off the centre, and a wall the centre line alone meets is a
+	 * phantom pillar the banded flight never touches: the swing would then aim the
+	 * cell centre, inside the very posts the band stepped clear of.
 	 */
-	private Neo[] neoHops(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour) {
+	private Neo[] neoHops(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour, double[] ax,
+			double[] az) {
 		var neos = new Neo[xs.length];
 		for (int i = 1; i < xs.length; i++) {
 			if (parkour[i] && ys[i] == ys[i - 1] && xs[i] != xs[i - 1] && zs[i] != zs[i - 1]) {
-				neos[i] = swingRound(blocks, xs, ys, zs, i);
+				neos[i] = swingRound(blocks, xs, ys, zs, i, ax, az);
 			}
 		}
 		return neos;
@@ -1488,20 +1507,26 @@ public final class PathWalker {
 	 *         {@code null} when the hop has no such pillar, or two, or its wall has
 	 *         no hole beside it: a wall thicker than one block, or a corner no
 	 *         swing fits, is a body's collision, not a neo, and is driven plain.
+	 *         The line the pillar must meet runs to the landing's aim
+	 *         {@code ax[i]}/ {@code az[i]}, the flight {@link #neoHops} is asked to
+	 *         read.
 	 */
-	private Neo swingRound(LineBlocks blocks, int[] xs, int[] ys, int[] zs, int i) {
+	private Neo swingRound(LineBlocks blocks, int[] xs, int[] ys, int[] zs, int i, double[] ax, double[] az) {
 		int xt = xs[i - 1];
 		int zt = zs[i - 1];
 		int xl = xs[i];
 		int zl = zs[i];
 		int sx = Integer.signum(xl - xt);
 		int sz = Integer.signum(zl - zt);
+		double cx = xt + 0.5;
+		double cz = zt + 0.5;
 		Neo found = null;
 		for (int x = Math.min(xt, xl); x <= Math.max(xt, xl); x++) {
 			for (int z = Math.min(zt, zl); z <= Math.max(zt, zl); z++) {
 				boolean onRow = z == zt && x != xt;
 				boolean onFile = x == xt && z != zt;
-				if ((!onRow && !onFile) || !crossesLine(xt, zt, xl, zl, x, z) || !fullWall(blocks, x, ys[i - 1], z)) {
+				if ((!onRow && !onFile) || !crossesLine(cx, cz, ax[i], az[i], x, z)
+						|| !fullWall(blocks, x, ys[i - 1], z)) {
 					continue;
 				}
 				if (found != null) {
@@ -1521,18 +1546,17 @@ public final class PathWalker {
 	}
 
 	/**
-	 * Whether the body's line from the take-off's centre to the landing's, widened
-	 * by half its width, runs through the cell: the same box-swept-along-a-segment
-	 * test {@link PathLine} crosses columns with, at the body's own half-width and
-	 * clipped to the segment. The line of a diagonal hop runs off both axes, so it
+	 * Whether the body's line, widened by half its width, runs through the cell:
+	 * the same box-swept-along-a-segment test {@link PathLine} crosses columns
+	 * with, at the body's own half-width and clipped to the segment. The segment
+	 * runs from the take-off's centre ({@code cx}/{@code cz}) to the landing's aim
+	 * ({@code lx}/{@code lz}): the line of a diagonal hop runs off both axes, so it
 	 * meets each axis's band within the segment or not at all.
 	 */
-	private boolean crossesLine(int xt, int zt, int xl, int zl, int x, int z) {
-		double cx = xt + 0.5;
-		double cz = zt + 0.5;
-		double length = Math.hypot(xl - xt, zl - zt);
-		double ux = (xl + 0.5 - cx) / length;
-		double uz = (zl + 0.5 - cz) / length;
+	private boolean crossesLine(double cx, double cz, double lx, double lz, int x, int z) {
+		double length = Math.hypot(lx - cx, lz - cz);
+		double ux = (lx - cx) / length;
+		double uz = (lz - cz) / length;
 		double reach = 0.5 + BODY_HALF_WIDTH;
 		double enter = 0;
 		double exit = length;

@@ -4242,6 +4242,55 @@ class PathWalkerTest {
 		assertEquals(headingFrom(1.20, 2.90, 2.5, 3.5), yaw(movement(body.applied())), 0.01,
 				"an unhinted diagonal swung");
 	}
+
+	@Test
+	void aNeoBesideATallPillarIsWalkedNotCapped() {
+		// W8 (ADV-6, EDG-W6): a (1,1) neo whose pillar stands three blocks high. The
+		// ceiling scan must skip the pillar the hop swings round - it reads the block
+		// two above the body over a column the search's diagonalHop continues past and
+		// the body never flies over. Left unskipped, the 3-high wall caps the arc, the
+		// hop is marked as needing sprint, and a walking body (which the search offers
+		// this (1,1) neo to) is stopped STUCK on the take-off.
+		solid.add("1 0 2"); // the pillar, on the take-off's row
+		solid.add("1 1 2");
+		solid.add("1 2 2"); // three high: this is the y + 2 cell capsArc must skip
+		var walker = hopWalker(Pace.WALK, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 1, 0, 3), Set.of(3)));
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// On the take-off, the cursor on the hop: not capped (the pillar is skipped),
+		// so
+		// a walking body lines up and walks the hop instead of stopping on the
+		// take-off.
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a walking body was refused a (1,1) neo beside a 3-high pillar");
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the seam");
+	}
+
+	@Test
+	void aNeoIsReadAlongTheAimLineNotTheCellCentre() {
+		// W10 (OC-4): a (1,2) hop onto a leaf-band landing. A full wall stands on the
+		// take-off's file, in the cell just beside the landing. The line to the
+		// landing's CELL CENTRE meets that wall, so a centre-line neo scan turns it
+		// into
+		// a phantom pillar whose side column is the landing, and the air swing aims the
+		// cell centre - back inside the leaf the band stepped clear of. The line to the
+		// landing's AIM (the band's middle the body actually flies, written before the
+		// scan) clears the wall, so it is no pillar and the heading flies the band.
+		solid.add("0 0 2"); // the far file wall, beside the landing at (1, 2)
+		solid.add("0 1 2");
+		leaf(1, -1, 2, BlockModel.EAST); // an east-edge plate: bands the landing across x
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, -1, 0, 0, 0, 1, 0, 2), Set.of(2)));
+		// Airborne over the gap, the box not yet past the phantom pillar's plane (x 1.0
+		// < 1.3): a neo read here would swing the heading to the side column's centre.
+		body.onGround = false;
+		body.at(1.0, 0.4, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// No phantom: the heading aims the landing's band (x 1.90625), not the cell
+		// centre (x 1.5) a phantom swing would have aimed.
+		assertEquals(headingFrom(1.0, 1.5, 1.90625, 2.5), yaw(movement(body.applied())), 0.01,
+				"the air heading swung into a phantom side column instead of the band");
+	}
+
 	// Story 7.16 B4: a body hanging in a climbable column (its feet in the take-off
 	// cell, off the ground) takes off the rungs: a climb jump's PARKOUR press is
 	// immediate and aimed at the landing, the held keys are forward (sprint as the
