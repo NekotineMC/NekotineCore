@@ -1604,23 +1604,28 @@ public final class PathWalker {
 	 * {@link BlockModel#postGap} of that end's own posts and floor leaves a range,
 	 * and where the ranges of all the ends overlap by at least
 	 * {@link BlockModel#POST_SLACK}: that intersection is their band, in world
-	 * coordinates on the axis across the move. A point a leaf or an earlier post
-	 * already aims keeps the intersection of the two bands when they run along the
-	 * same axis and it is wide enough, and takes this post's band and axis
-	 * otherwise. Of the sides that hold, one whose band meets the points already
-	 * aimed is taken before one that would replace them: a walk along a strip the
-	 * body was aimed onto stays on its side. With no such side, nothing around the
-	 * post is aimed, and the body walks to the block centres as to any other point.
-	 * A {@link PathMove#PARKOUR} landing's own point (Story 7.16's Package B6a)
-	 * breaks both rules the way {@code AStarSearch} banded it: the axis is the one
-	 * the hop flies along, its dominant one with a tie along x as the search
-	 * chooses it, the side is the one toward the take-off, and only a next point
-	 * walking along the strip (never one stepping further along the flight) joins
-	 * the move's ends.
+	 * coordinates on the axis across the move. A body that stands on the low side
+	 * of the point's posts, across the move, with the move at the body or a step
+	 * past it, has {@code -1} tried before {@code +1}: it cannot cross the posts to
+	 * reach the other side, and an aim across would wedge it against them (Story
+	 * 7.16's Package B7, the walk resumed along a strip the body landed beside). A
+	 * point a leaf or an earlier post already aims keeps the intersection of the
+	 * two bands when they run along the same axis and it is wide enough, and takes
+	 * this post's band and axis otherwise. Of the sides that hold, one whose band
+	 * meets the points already aimed is taken before one that would replace them: a
+	 * walk along a strip the body was aimed onto stays on its side. With no such
+	 * side, nothing around the post is aimed, and the body walks to the block
+	 * centres as to any other point. A {@link PathMove#PARKOUR} landing's own point
+	 * (Story 7.16's Package B6a) breaks both rules the way {@code AStarSearch}
+	 * banded it: the axis is the one the hop flies along, its dominant one with a
+	 * tie along x as the search chooses it, the side is the one toward the
+	 * take-off, and only a next point walking along the strip (never one stepping
+	 * further along the flight) joins the move's ends.
 	 */
 	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour, boolean[] aimed,
 			boolean[] alongX, double[] gapLo, double[] gapHi) {
 		int n = xs.length;
+		var location = body.getLocation();
 		var feet = new Shape[n];
 		var head = new Shape[n];
 		var below = new Shape[n];
@@ -1662,8 +1667,22 @@ public final class PathWalker {
 				along = axis == 1;
 			}
 			int lateral = along ? zs[i] : xs[i];
-			// The take-off's side first for a hop landing, else the walk's +1 first.
-			int first = toward == 0 ? 1 : -Integer.signum(toward);
+			// The take-off's side first for a hop landing, the body's own side for a
+			// body walking this move already, else the walk's +1 first.
+			int first;
+			if (toward != 0) {
+				first = -Integer.signum(toward);
+			} else if (bodyBesidePost(along, lateral, feet[i], head[i], location)
+					&& Math.abs((along ? location.getX() : location.getZ()) - (along ? xs[i] : zs[i])) <= 2.5) {
+				// Story 7.16's B7: a body aimed beside the posts by its last move cannot
+				// cross them to reach the other side. Only a move at the body, or a step
+				// off it, reads that position: further along the path it is stale, and a
+				// distant strip takes the side the near points were aimed onto, or its +1
+				// as always, well before the walk reaches it.
+				first = -1;
+			} else {
+				first = 1;
+			}
 			double[] band = null;
 			double[][] bands = new double[2][];
 			for (int s = 0; s < 2; s++) {
@@ -1724,6 +1743,26 @@ public final class PathWalker {
 				}
 			}
 		}
+	}
+
+	/**
+	 * @return whether the body stands on the low side of a post point's posts: its
+	 *         centre on the axis across the move below where they begin. A body
+	 *         cannot stand in a post, so one below their low end was aimed there by
+	 *         the move that brought it, and the walk stays on that side: the posts
+	 *         stand between the body and the {@code +1} band (Story 7.16's Package
+	 *         B7, the Secretariat's window seen from its landing).
+	 */
+	private static boolean bodyBesidePost(boolean along, double lateral, Shape feet, Shape head, Location location) {
+		double bodyAxis = along ? location.getZ() : location.getX();
+		double low = Double.POSITIVE_INFINITY;
+		if (feet.reading().kind() == Kind.POST) {
+			low = Math.min(low, lateral + (along ? feet.footprint().minZ() : feet.footprint().minX()));
+		}
+		if (head.reading().kind() == Kind.POST) {
+			low = Math.min(low, lateral + (along ? head.footprint().minZ() : head.footprint().minX()));
+		}
+		return bodyAxis < low;
 	}
 
 	/**

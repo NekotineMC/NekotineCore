@@ -3003,6 +3003,29 @@ class PathWalkerTest {
 	}
 
 	@Test
+	void aStripIsAimedOnTheSideTheBodyAlreadyStandsOn() {
+		// Story 7.16's B7, the Secretariat's window seen from its landing: the hop
+		// onto the window aimed the body onto the panes' -X band, and the path walked
+		// from there runs along the strip. A fresh copy of that path finds both sides
+		// free, and would turn the body to the +X band across the panes, which it
+		// cannot cross: driven there, it wedges flush on their west face. The strip is
+		// aimed on the side the body stands on.
+		for (int z = 3; z <= 6; z++) {
+			posts.put("0 0 " + z, PANE_NS);
+		}
+		var walker = walker();
+		body.at(PANE_GAP_MINUS, 0, 2.5);
+		walker.follow(zRun());
+		walker.tick();
+		// The body sits on the aim line: the yaw reads as a float artefact near 0.
+		assertAimedWalking(yawToAim(PANE_GAP_MINUS, 3.5), false,
+				"the strip's first point was not aimed on the side the body stands on");
+		body.at(PANE_GAP_MINUS, 0, 3.5);
+		walker.tick();
+		assertAimedWalking(yawToAim(PANE_GAP_MINUS, 4.5), false, "a strip point was aimed across the panes");
+	}
+
+	@Test
 	void anEastRodAlongItsAxisIsAimedIntoItsGap() {
 		// A run along x past an east-facing rod: its band is across z, as a fence's is.
 		posts.put("4 0 0", ROD_EAST);
