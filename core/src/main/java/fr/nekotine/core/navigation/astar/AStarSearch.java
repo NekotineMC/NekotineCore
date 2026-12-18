@@ -104,12 +104,13 @@ import java.util.Arrays;
  * side or not at all (it never lands in water, and lava is no gap column).
  * Faces are asked for as the body crosses them ({@link #entersFree}), never
  * ahead of a landing it stops at, which is what lets it land under an open
- * trapdoor leaf; and the rule allows every swept cell at the feet levels the
- * arc takes it through. A landing with nothing but a leaf under its feet is a
- * landing by that leaf's edge alone: the edge facing the take-off along the
- * hop's dominant axis, unless the ground beyond the landing is as high as its
- * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
- * Package A5).
+ * trapdoor leaf (a diagonal's landing asks its own two cells for plain air, as
+ * the walked diagonal does, Story 7.16's review T2); and the rule allows every
+ * swept cell at the feet levels the arc takes it through. A landing with
+ * nothing but a leaf under its feet is a landing by that leaf's edge alone: the
+ * edge facing the take-off along the hop's dominant axis, unless the ground
+ * beyond the landing is as high as its own feet and catches the overshoot
+ * ({@link #leafLanding}, Story 7.16's Package A5).
  *
  * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
@@ -1399,9 +1400,11 @@ final class AStarSearch {
 	 * column to hang in, or a post cell the body stops beside (see
 	 * {@link #postBand}), a level up only within the up-gap the jump clears
 	 * ({@link #MAX_GAP_UP}), the gap columns clear of a floor the body would fall
-	 * on and allowed by the rule, faces free where the body crosses them
-	 * ({@link #entersFree}, never the face ahead of the cell it stops at), and a
-	 * fall checked the way a drop's is.
+	 * on and allowed by the rule, a landing below the take-off flown down a column
+	 * open from its own head up to the take-off's, and that column's ceiling
+	 * capping the arc as the swept ones do (Story 7.16's review T1), faces free
+	 * where the body crosses them ({@link #entersFree}, never the face ahead of the
+	 * cell it stops at), and a fall checked the way a drop's is.
 	 */
 	private void parkourLanding(int current, int x, int y, int z, int dx, int dz, int n, int lx, int lz, int ly,
 			double floor, double rise, int exit, int entry) {
@@ -1425,6 +1428,15 @@ final class AStarSearch {
 			// a floor among them at its own level is a drop off the edge, not a gap.
 			return;
 		}
+		if (ly < y && !columnOpen(lx, lz, ly + 2, y + 1)) {
+			// Story 7.16's review T1: a lower landing is come down through, never landed
+			// in at once. Until its feet reach the landing, the body's head is at the
+			// take-off's own height, so everything between the landing's head and the
+			// take-off's is a wall it flies into head-first: a lintel, a lip, a cobweb.
+			// Story 7.4's gap asks the same column open over its flight, and a body
+			// dropped into a hole has no more room to turn than a jumped one.
+			return;
+		}
 		if (!entersFree(x + n * dx, z + n * dz, lx, lz, exit, entry, Math.min(y, ly), Math.max(y, ly) + 1)) {
 			return;
 		}
@@ -1435,6 +1447,13 @@ final class AStarSearch {
 		// is a stall, whereas a jump through a low tunnel lands on a step inside it
 		// (Story 7.16's Secretariat window, where both ceilings are the same slab).
 		double ceiling = ceilingRise(lx, lz, ly, floor);
+		if (ly < y) {
+			// And the ceiling over the flight down the landing column caps the arc the way
+			// every other swept column's does (Story 7.16's review T1): the body passes
+			// under it with all of PARKOUR_BODY, at the take-off's level, before it comes
+			// down to stand.
+			ceiling = Math.min(ceiling, ceilingRise(lx, lz, y, floor));
+		}
 		if (ly > y && ceiling + EPSILON < rise) {
 			return;
 		}
@@ -1491,7 +1510,9 @@ final class AStarSearch {
 
 	/**
 	 * One diagonal parkour landing: the columns between the take-off and (a, b)
-	 * cells away on the axes (sx, sz), and the landing itself.
+	 * cells away on the axes (sx, sz), and the landing itself, which the body
+	 * stands in with both its cells in plain air unless they hold the post it stops
+	 * beside.
 	 */
 	private void diagonalHop(int current, int x, int y, int z, int sx, int sz, int a, int b, double floor,
 			double takeOffRise) {
@@ -1511,6 +1532,15 @@ final class AStarSearch {
 			// A landing on a leaf alone is kept to the leaf's near edge, the hop's
 			// dominant axis choosing it (Story 7.16's Package A5), and a landing beside a
 			// post to the band its posts leave toward the take-off (Package A6).
+			return;
+		}
+		if (gap == null && !clear(lx, y, lz)) {
+			// Story 7.16's review T2: the body comes down in the landing's own column, so
+			// the two cells it stands in must be plain air, as the walked diagonal of the
+			// very same corner asks them. A top-half trapdoor's leaf (or any other faced
+			// cell) over the landing's feet is a plate the hop would land through. A
+			// landing beside a post keeps its post: that is Package A6's band, and
+			// postEnd already leaves it nothing but air and posts.
 			return;
 		}
 		double band = gap == null ? 0 : bandOffset(gap, hx != 0 ? hx : hz);
