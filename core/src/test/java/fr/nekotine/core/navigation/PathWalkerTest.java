@@ -4499,9 +4499,11 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(walker));
 		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
 		body.onGround = true;
-		// On the landing cell but past the pane, on the walk's +1 side: not in the
-		// band, so not reached. The heading pulls back across the pane into it.
-		body.at(3.5, 0, 0.5);
+		// On the landing cell but past the pane, on its +X side (x 3.9 clears the
+		// pane's box at 3.4375..3.5625, unlike x 3.5 which sits inside it - an
+		// unreachable state): east of the band, so not in it, not reached. The heading
+		// pulls the body back across the pane into the band.
+		body.at(3.9, 0, 0.5);
 		assertEquals(WalkStatus.WALKING, step(walker), "a body past the pane reached the landing");
 		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(movement(body.applied())), 1e-3,
 				"a body past the pane was not pulled back into the band");
@@ -4510,8 +4512,8 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(walker), "a landing in its band was not reached");
 		body.at(PANE_BAND, 0, 1.5);
 		assertEquals(WalkStatus.WALKING, step(walker), "the strip's second cell in its band was not reached");
-		// The last point: standing in its cell past the pane is not arrival.
-		body.at(3.5, 0, 2.5);
+		// The last point: standing in its cell east of the pane's box is not arrival.
+		body.at(3.9, 0, 2.5);
 		assertEquals(WalkStatus.WALKING, step(walker), "a body past the band arrived");
 		// And in the band it is.
 		body.at(PANE_BAND, 0, 2.5);
