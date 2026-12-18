@@ -3463,31 +3463,64 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aNeoIsNotJumpedWhenBothSideColumnsAreBlocked() {
-		// The matrix's Neo blocked side row: a wall on each side of the pillar, the one
-		// beside the landing's line and the one on the far side of the pillar, so no
-		// side column is clear to swing round. The three walls are walked round.
-		var grid = neoRow().solid(2, 1, 2, 2, 2, 2).solid(2, 1, 0, 2, 2, 0);
-		var result = search(grid, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
-		assertEquals(List.of(), parkourJumps(result), "a neo swung past blocked sides: " + List.of(result.moves()));
-		assertFalse(hops(result, NEO_FROM, NEO_LANDING), "hopped a neo with both sides blocked: " + points(result));
-		assertTrue(result.reached(), "no way round the three walls: " + points(result));
+	void aNeoIsNotJumpedWhenItsSweptSideColumnIsBlocked() {
+		// The matrix's Neo blocked side. The (2,1) neo from (1,1,1) to (3,1,2) sweeps
+		// the
+		// column beside the landing's line (2,1,2) between the take-off and the
+		// landing,
+		// and that one column alone refuses the hop: no other swept column to swing
+		// past
+		// it is clear (Story 7.16's review T18; the old (2,1,0) wall sat outside the
+		// swept
+		// rectangle z 1..2 and never mattered). The landing is still reached the long
+		// way
+		// round, so the test pins the refused hop, not an unreachable goal.
+		var blocked = neoRow().solid(2, 1, 2, 2, 2, 2);
+		var result = search(blocked, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		var message = "the blocked-side neo at FASTEST: " + points(result) + " " + List.of(result.moves());
+		assertFalse(hops(result, NEO_FROM, NEO_LANDING), "hopped a neo past its blocked swept side: " + message);
+		assertTrue(result.reached(), "no way round the blocked side: " + message);
+
+		// Control: a wall on the pillar's far side (2,1,0), outside the swept
+		// rectangle,
+		// is no obstacle to the flight, so the same neo still hops straight to the
+		// landing.
+		var clear = neoRow().solid(2, 1, 0, 2, 2, 0);
+		var hopped = search(clear, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(List.of(NEO_FROM, NEO_LANDING), points(hopped),
+				"a wall outside the swept column stopped the neo: " + points(hopped) + " " + List.of(hopped.moves()));
 	}
 
 	@Test
 	void noNeoThroughALeafOrAgainstTheRule() {
 		// The matrix's Through a leaf and Rule forbids rows for the neo: a leaf in the
 		// swept side column is no void to fly over, and a rule that forbids any swept
-		// cell (the side, the pillar, the open column, the landing) refuses the neo.
+		// cell refuses the hop. Story 7.16's review T19: each forbidden swept cell must
+		// still let the search reach the landing the long way round, so the refused hop
+		// is
+		// pinned to the rule and not to an unreachable goal — and the head-level cell
+		// (2,2,2) (the side column's cell at y + 1) belongs with the feet-level ones,
+		// which is the one Story 7.16's review T9 leaves asked (only the y + 2 one,
+		// (2,3,2), goes away).
 		var leaf = neoRow().shape(BlockModelTest.DOOR_NORTH, 2, 1, 2);
 		var through = search(leaf, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
 		assertFalse(hops(through, NEO_FROM, NEO_LANDING), "hopped a neo through a leaf: " + points(through));
-		for (var forbidden : List.of(new Point(2, 1, 1), new Point(2, 1, 2), new Point(1, 1, 2), new Point(3, 1, 2))) {
+		for (var forbidden : List.of(new Point(2, 1, 1), new Point(2, 1, 2), new Point(2, 2, 2), new Point(1, 1, 2))) {
 			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
 			var result = search(neoRow(), rule, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+			var message = "the neo against a rule on " + forbidden + ": " + points(result) + " "
+					+ List.of(result.moves());
 			assertFalse(hops(result, NEO_FROM, NEO_LANDING),
-					"hopped a neo over " + forbidden + ", which the rule forbids: " + points(result));
+					"hopped a neo over " + forbidden + ", which the rule forbids: " + message);
+			assertTrue(result.reached(), "a rule off the flight made the landing unreachable: " + message);
 		}
+		// Forbidding the landing itself is different: no path can end on a forbidden
+		// cell,
+		// so the meaningful assertion is that the goal is never reached, not that the
+		// single hop is refused (which any detour would also satisfy).
+		PathRule forbidLanding = (view, x, y, z) -> !NEO_LANDING.equals(new Point(x, y, z));
+		assertFalse(search(neoRow(), forbidLanding, Pace.FASTEST, NEO_FROM, NEO_LANDING).reached(),
+				"reached a landing the rule forbids");
 	}
 
 	@Test
@@ -3596,6 +3629,29 @@ class AStarSearchTest {
 	}
 
 	/**
+	 * The Jardin's pond as the search reads it: the water one level UNDER the
+	 * take-off's feet, in the gap column itself (the take-off's floor at y 1, the
+	 * body's feet at y 2, the water's surface at y 1). Story 7.16's review T17: the
+	 * gap's and the arc's column checks read the water column from the level under
+	 * the body's feet ({@code y - 1}) up, so the surface has to sit there for the
+	 * LIQUID to be flown over at all; a column whose {@code y - 1} is default OPEN
+	 * (the pond {@link #pond(List)} draws two levels down) never consults the
+	 * water.
+	 */
+	private static Grid pondSurface(List<BoundingBox> leaf) {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 1, 1, 0, 1, 1).shape(leaf, 0, 1, 0);
+	}
+
+	/**
+	 * The same near-edge leaf over a dry void (the gap column has no water), the
+	 * control that shows it is the wet column which turns 7.4's plain gap jump into
+	 * the flown parkour.
+	 */
+	private static Grid pondDry(List<BoundingBox> leaf) {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 1, 0, 1, 1).shape(leaf, 0, 1, 0);
+	}
+
+	/**
 	 * A leaf standing on its cell's south edge (the shapes {@code BlockModelTest}
 	 * names).
 	 */
@@ -3613,26 +3669,52 @@ class AStarSearchTest {
 
 	@Test
 	void aOneBlockGapOverWaterIsJumpedOntoALeafsNearEdgeAtEveryPace() {
-		// The matrix's Gap over water row, the landing on the leaf's top: jumped at
-		// every pace now that the leaf is nailed to the edge the body comes from. The
-		// straight gap is the 7.4 gap jump: the water column holds no floor to walk on,
-		// and the near-edge leaf is a floor.
+		// The matrix's Gap over water row, the landing on the leaf's top, and the water
+		// set one level UNDER the take-off's feet so the search actually reads it
+		// (Story
+		// 7.16's review T17): the gap column is read from the level under the body's
+		// feet
+		// up, so the surface has to sit at y − 1 (the pond() fixture, two levels down,
+		// never consults the water). The plain gap demands Cell.OPEN there, so a wet
+		// column is no walkable gap — the flown PARKOUR is the only hop the arc offers.
 		for (var pace : Pace.values()) {
-			var result = search(pond(LEAF_SOUTH), PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			var grid = pondSurface(LEAF_SOUTH);
+			var result = search(grid, PathRule.ANY, pace, POND_FROM, POND_LANDING);
 			var message = "the water gap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			// The fixture really holds water where the arc reads it (the cell under the
+			// take-off's feet level), so this is a gap over water and not a dry void.
+			assertEquals(Cell.LIQUID, grid.cell(POND_FROM.x, POND_FROM.y - 1, 1),
+					"the gap column is not wet: " + message);
 			assertTrue(result.reached(), "not jumped: " + message);
 			assertEquals(List.of(POND_FROM, POND_LANDING), points(result), "wrong landing: " + message);
-			assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(result.moves()),
-					"wrong moves: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
 			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+			// Never lands in the water: no node of the body stands in the wet cell.
+			assertFalse(points(result).contains(new Point(0, 1, 1)), "landed in the water: " + points(result));
+		}
+		// The same jump over a dry void is the plain 7.4 gap (Cell.OPEN under the feet
+		// is walkable-over, so it is a gap, not the parkour the wet column forces): the
+		// move class differs only because the water was read, which is what pins it.
+		var dry = search(pondDry(LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING);
+		assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(dry.moves()),
+				"a dry gap is not the plain jump: " + points(dry) + " " + List.of(dry.moves()));
+		// Void and no floor: the gap column dry and the landing column a shaft to
+		// nothing
+		// (the grid's default ground plane at y 0 cleared out), so the leap dies.
+		var noFloor = new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 1, 0, 1, 1).set(Cell.OPEN, 0, 0, 0, 0,
+				1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(noFloor, PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			assertFalse(result.reached(),
+					"jumped onto nothing at " + pace + ": " + points(result) + " " + List.of(result.moves()));
 		}
 		// Through a leaf in the gap column: a block the leap hits, so no jump.
-		var leaf = pond(LEAF_SOUTH).shape(BlockModelTest.DOOR_NORTH, 0, 1, 1);
+		var leaf = pondSurface(LEAF_SOUTH).shape(BlockModelTest.DOOR_NORTH, 0, 1, 1);
 		assertFalse(hops(search(leaf, PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM, POND_LANDING),
 				"jumped a leaf in the water gap");
 		// Rule forbids the water column: no jump over it.
 		PathRule forbidWater = (view, x, y, z) -> !(x == 0 && y == 2 && z == 1);
-		assertFalse(hops(search(pond(LEAF_SOUTH), forbidWater, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM,
+		assertFalse(hops(search(pondSurface(LEAF_SOUTH), forbidWater, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM,
 				POND_LANDING), "jumped over a column the rule forbids");
 	}
 
