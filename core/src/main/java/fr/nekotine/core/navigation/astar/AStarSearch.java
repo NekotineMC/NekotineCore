@@ -83,14 +83,15 @@ import java.util.Arrays;
  * time does). A landing must sit below the apex by
  * {@link #PARKOUR_LANDING_MARGIN} and be reached with the body's box past its
  * near face. Four kinds use it. A <em>diagonal gap</em> lands off both axes, 1
- * to 3 cells on one and 1 to 2 on the other, over columns that are air or water
- * from the body's feet to above its head and hold no floor at its level: the
- * gap it flies. A <em>neo</em> is the same landing with one of those columns a
- * full block, on the take-off's own row or file: the wall the body swings past,
- * read {@link Cell#BLOCKED} as a wall or {@link Cell#SOLID} as the course of a
- * wall it stands in. Both land on the take-off's level, and neither leaves a
- * door, an edge cell or a column. A <em>climb jump</em> is a straight gap out
- * of a climbable cell, to the same level or lower, over
+ * to 3 cells on one and 1 to 2 on the other, over columns that are air at the
+ * body's feet and head, water at most in the row under them, and hold no floor
+ * at its level: the gap it flies. A <em>neo</em> is the same landing with one
+ * of those columns a full block, on the take-off's own row or file: the wall
+ * the body swings past, which the grid reads {@link Cell#SOLID} over the whole
+ * height the body passes (Story 7.16's review T13: {@link Cell#BLOCKED} is a
+ * hazard or no data, nothing to swing past). Both land on the take-off's level,
+ * and neither leaves a door, an edge cell or a column. A <em>climb jump</em> is
+ * a straight gap out of a climbable cell, to the same level or lower, over
  * {@link #MAX_PARKOUR_GAP} columns rather than {@link #MAX_GAP}: the clamp on
  * its speed costs it the widest gap. A <em>head-hitter</em> is any of these
  * under a ceiling: the block above the body's head needs no longer be air (a
@@ -100,13 +101,16 @@ import java.util.Arrays;
  * capped apex decides how far and how high the jump lands, so a low ceiling
  * leaves a 1-block hop at {@link Pace#FASTEST} and nothing at all at
  * {@link Pace#WALK}: no walking body cleared a capped jump. A gap column,
- * straight or swept, may be water: a body flies over it, and lands on the far
- * side or not at all (it never lands in water, and lava is no gap column).
- * Faces are asked for as the body crosses them ({@link #entersFree}), never
- * ahead of a landing it stops at, which is what lets it land under an open
- * trapdoor leaf; and the rule allows every swept cell at the feet levels the
- * arc takes it through. A landing with nothing but a leaf under its feet is a
- * landing by that leaf's edge alone: the edge facing the take-off along the
+ * straight or swept, may hold water in the row under the body: it flies over it
+ * and lands on the far side, or not at all (it never lands in water, water at
+ * its own feet or head or in the sky above them stops the arc, Story 7.16's
+ * review T6, and lava is no gap column). Faces are asked for as the body
+ * crosses them ({@link #entersFree}), never ahead of a landing it stops at,
+ * which is what lets it land under an open trapdoor leaf (a diagonal's landing
+ * asks its own two cells for plain air, as the walked diagonal does, Story
+ * 7.16's review T2); and the rule allows every swept cell at the feet levels
+ * the arc takes it through. A landing with nothing but a leaf under its feet is
+ * a landing by that leaf's edge alone: the edge facing the take-off along the
  * hop's dominant axis, unless the ground beyond the landing is as high as its
  * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
  * Package A5).
@@ -840,11 +844,11 @@ final class AStarSearch {
 			}
 			if (climbing) {
 				// Out of a column, only a parkour jump: the plain one is refused above.
-				parkourJumps(current, x, y, z, DX[i], DZ[i], exit, entry, top);
+				parkourJumps(current, x, y, z, DX[i], DZ[i], exit, entry, top, climbing);
 			} else {
 				gapJumps(current, x, y, z, DX[i], DZ[i]);
 				// And the head-hitter and the gap over water, which no plain gap allows.
-				parkourJumps(current, x, y, z, DX[i], DZ[i], exit, entry, top);
+				parkourJumps(current, x, y, z, DX[i], DZ[i], exit, entry, top, climbing);
 			}
 		}
 		if (scaffolding || grid.cell(x, y + 1, z).faced()) {
@@ -1121,7 +1125,14 @@ final class AStarSearch {
 	 *         floor still holds
 	 */
 	private double[] postBand(int x, int y, int z, int dx, int dz) {
-		return postEnd(x, y, z) && holds(x, y - 1, z) && !climbCell(x, y, z) ? gapBand(x, y, z, dx, dz) : null;
+		// Story 7.16's review T10: the floor must be a Cell.SOLID one, as postCell asks
+		// it, because the node this landing makes is a post node and only a post move
+		// leaves one. Over a leaf's edge, a scaffold or a slab's top the cell is no
+		// postCell at all, so expand never routes out of it: the hop lands in a dead
+		// end, and its straight walk goes through the fence the body stopped short of.
+		return postEnd(x, y, z) && grid.cell(x, y - 1, z) == Cell.SOLID && !climbCell(x, y, z)
+				? gapBand(x, y, z, dx, dz)
+				: null;
 	}
 
 	/**
@@ -1364,9 +1375,13 @@ final class AStarSearch {
 	 * never ahead of a landing it stops at, and the rule allows every swept cell: a
 	 * landing on a leaf with no floor under it is kept to that leaf's edge by
 	 * {@link #leafLanding}, and one whose cell holds a post to the band that post
-	 * leaves toward the take-off by {@link #postBand}.
+	 * leaves toward the take-off by {@link #postBand}. {@code climbing} is the
+	 * {@link #expand} one: a leap out of a column is taken from a rung, not from a
+	 * standing body, and so cannot rise (Story 7.16's review T4, see
+	 * {@link #parkourLanding}).
 	 */
-	private void parkourJumps(int current, int x, int y, int z, int dx, int dz, int exit, int entry, double top) {
+	private void parkourJumps(int current, int x, int y, int z, int dx, int dz, int exit, int entry, double top,
+			boolean climbing) {
 		double floor = y - 1 + top;
 		double rise = arcRise(x, z, y, floor, true);
 		if (rise <= 0) {
@@ -1389,7 +1404,7 @@ final class AStarSearch {
 			}
 			int lx = gx + dx;
 			int lz = gz + dz;
-			parkourLanding(current, x, y, z, dx, dz, n, lx, lz, landing(lx, y, lz), floor, rise, exit, entry);
+			parkourLanding(current, x, y, z, dx, dz, n, lx, lz, landing(lx, y, lz), floor, rise, exit, entry, climbing);
 		}
 	}
 
@@ -1399,13 +1414,18 @@ final class AStarSearch {
 	 * column to hang in, or a post cell the body stops beside (see
 	 * {@link #postBand}), a level up only within the up-gap the jump clears
 	 * ({@link #MAX_GAP_UP}), the gap columns clear of a floor the body would fall
-	 * on and allowed by the rule, faces free where the body crosses them
-	 * ({@link #entersFree}, never the face ahead of the cell it stops at), and a
-	 * fall checked the way a drop's is.
+	 * on and allowed by the rule, a landing below the take-off flown down a column
+	 * open from its own head up to the take-off's, and that column's ceiling
+	 * capping the arc as the swept ones do (Story 7.16's review T1), faces free
+	 * where the body crosses them ({@link #entersFree}, never the face ahead of the
+	 * cell it stops at), and a fall checked the way a drop's is. {@code climbing}
+	 * refuses the landing above the take-off: a leap out of a column is taken from
+	 * a rung, with no standing body to spring it, so it reaches level or lower only
+	 * (Story 7.16's review T4, and the matrix's Climb jump row).
 	 */
 	private void parkourLanding(int current, int x, int y, int z, int dx, int dz, int n, int lx, int lz, int ly,
-			double floor, double rise, int exit, int entry) {
-		if (ly == NO_LANDING || ly > y && n > MAX_GAP_UP || !leafLanding(dx, dz, lx, ly, lz)) {
+			double floor, double rise, int exit, int entry, boolean climbing) {
+		if (ly == NO_LANDING || ly > y && (n > MAX_GAP_UP || climbing) || !leafLanding(dx, dz, lx, ly, lz)) {
 			// A leaf with no floor under it is a landing by its edge alone (Story 7.16's
 			// Package A5, see leafLanding).
 			return;
@@ -1425,6 +1445,15 @@ final class AStarSearch {
 			// a floor among them at its own level is a drop off the edge, not a gap.
 			return;
 		}
+		if (ly < y && !columnOpen(lx, lz, ly + 2, y + 1)) {
+			// Story 7.16's review T1: a lower landing is come down through, never landed
+			// in at once. Until its feet reach the landing, the body's head is at the
+			// take-off's own height, so everything between the landing's head and the
+			// take-off's is a wall it flies into head-first: a lintel, a lip, a cobweb.
+			// Story 7.4's gap asks the same column open over its flight, and a body
+			// dropped into a hole has no more room to turn than a jumped one.
+			return;
+		}
 		if (!entersFree(x + n * dx, z + n * dz, lx, lz, exit, entry, Math.min(y, ly), Math.max(y, ly) + 1)) {
 			return;
 		}
@@ -1435,6 +1464,13 @@ final class AStarSearch {
 		// is a stall, whereas a jump through a low tunnel lands on a step inside it
 		// (Story 7.16's Secretariat window, where both ceilings are the same slab).
 		double ceiling = ceilingRise(lx, lz, ly, floor);
+		if (ly < y) {
+			// And the ceiling over the flight down the landing column caps the arc the way
+			// every other swept column's does (Story 7.16's review T1): the body passes
+			// under it with all of PARKOUR_BODY, at the take-off's level, before it comes
+			// down to stand.
+			ceiling = Math.min(ceiling, ceilingRise(lx, lz, y, floor));
+		}
 		if (ly > y && ceiling + EPSILON < rise) {
 			return;
 		}
@@ -1491,7 +1527,9 @@ final class AStarSearch {
 
 	/**
 	 * One diagonal parkour landing: the columns between the take-off and (a, b)
-	 * cells away on the axes (sx, sz), and the landing itself.
+	 * cells away on the axes (sx, sz), and the landing itself, which the body
+	 * stands in with both its cells in plain air unless they hold the post it stops
+	 * beside.
 	 */
 	private void diagonalHop(int current, int x, int y, int z, int sx, int sz, int a, int b, double floor,
 			double takeOffRise) {
@@ -1513,6 +1551,15 @@ final class AStarSearch {
 			// post to the band its posts leave toward the take-off (Package A6).
 			return;
 		}
+		if (gap == null && !clear(lx, y, lz)) {
+			// Story 7.16's review T2: the body comes down in the landing's own column, so
+			// the two cells it stands in must be plain air, as the walked diagonal of the
+			// very same corner asks them. A top-half trapdoor's leaf (or any other faced
+			// cell) over the landing's feet is a plate the hop would land through. A
+			// landing beside a post keeps its post: that is Package A6's band, and
+			// postEnd already leaves it nothing but air and posts.
+			return;
+		}
 		double band = gap == null ? 0 : bandOffset(gap, hx != 0 ? hx : hz);
 		double rise = takeOffRise;
 		int walls = 0;
@@ -1526,14 +1573,14 @@ final class AStarSearch {
 				int cx = x + i * sx;
 				int cz = z + j * sz;
 				double column;
-				if (airOrWater(cx, cz, y - 1, y + 1)) {
+				if (fliesOver(cx, cz, y)) {
 					if (climbCell(cx, y, cz)) {
 						// A column to fly through: no jump.
 						return;
 					}
 					voids++;
 					column = ceilingRise(cx, cz, y, floor);
-				} else if (airOrWater(cx, cz, y, y + 1) && holds(cx, y - 1, cz)
+				} else if (airThrough(cx, cz, y) && holds(cx, y - 1, cz)
 						&& y - 1 + grid.low(cx, y - 1, cz) <= floor + EPSILON) {
 					// The platform beside the line: ground as level as the floor the jump
 					// leaves, with air over it, is flown over as the hole itself is. It
@@ -1589,18 +1636,26 @@ final class AStarSearch {
 
 	/**
 	 * @return whether the column beside a neo's line is the pillar its body swings
-	 *         past: a full block, which the grid reads {@link Cell#BLOCKED} for a
-	 *         wall, a hazard or no data, and {@link Cell#SOLID} for the floor of
-	 *         the course it stands in (a stone wall's course reads SOLID: the cell
-	 *         is a floor to the body above it). A plate's leaf, a door, a post: the
-	 *         body's box hits them, no jump swings past one.
+	 *         past: a wall of {@link Cell#SOLID} full cubes, the course it stands
+	 *         in, over the whole height the body passes. A plate's leaf, a door, a
+	 *         post: the body's box hits them, no jump swings past one, and
+	 *         {@link Cell#BLOCKED} is no pillar either (Story 7.16's review T13):
+	 *         the grid reads it for what it has no model of, a cobweb, fire, lava,
+	 *         powder snow, a cactus, a closed fence gate, a chunk with no data, and
+	 *         the box rubs a hazard or swings through what was never measured. A
+	 *         real full cube reads SOLID, so this only lets go of the blocks that
+	 *         were never walls to stand against.
 	 */
 	private boolean neoPillar(int x, int y, int z) {
-		var cell = grid.cell(x, y, z);
-		if (cell == Cell.BLOCKED) {
-			return true;
-		}
-		return cell == Cell.SOLID && grid.low(x, y, z) >= 1 - EPSILON && grid.bottom(x, y, z) <= EPSILON;
+		return fullCube(x, y, z) && fullCube(x, y + 1, z);
+	}
+
+	/**
+	 * @return whether the cell is one whole block: nothing of it is a floor to
+	 *         stand on, and its collision fills the cell to its top face
+	 */
+	private boolean fullCube(int x, int y, int z) {
+		return grid.cell(x, y, z) == Cell.SOLID && grid.low(x, y, z) >= 1 - EPSILON && grid.bottom(x, y, z) <= EPSILON;
 	}
 
 	/**
@@ -1611,13 +1666,13 @@ final class AStarSearch {
 	 * @param floor
 	 *            the world y of the top of the floor it leaves
 	 * @return how far above that floor the jump's apex rises passing this column,
-	 *         or a negative number when the column stops the arc: not air or water
-	 *         at the body's feet and head, or a wall, hazard or unknown block above
-	 *         them. Anything solid above the head, a block or a plate, is a ceiling
-	 *         the body passes under with all {@link #PARKOUR_BODY} blocks of
-	 *         itself, which caps the apex (Story 7.16's head-hitter); a rung, which
-	 *         collides with nothing, caps nothing; and a capped apex is a jump only
-	 *         a sprinting body makes.
+	 *         or a negative number when the column stops the arc: not air at the
+	 *         body's feet and head, water only in the row under them, or a wall,
+	 *         hazard or unknown block above them. Anything solid above the head, a
+	 *         block or a plate, is a ceiling the body passes under with all
+	 *         {@link #PARKOUR_BODY} blocks of itself, which caps the apex (Story
+	 *         7.16's head-hitter); a rung, which collides with nothing, caps
+	 *         nothing; and a capped apex is a jump only a sprinting body makes.
 	 */
 	private double arcRise(int x, int z, int y, double floor, boolean takeOff) {
 		if (takeOff) {
@@ -1627,8 +1682,8 @@ final class AStarSearch {
 			if (!takesOffFrom(x, y, z) || !takesOffFrom(x, y + 1, z)) {
 				return -1;
 			}
-		} else if (!airOrWater(x, z, y - 1, y + 1)) {
-			// The hole: air or water from under the body's feet to above its head. A
+		} else if (!fliesOver(x, z, y)) {
+			// The hole: air at the body's feet and head over air or water under them. A
 			// floor at its feet level, a leaf's edge included, is nothing to fly over,
 			// and a leaf, a door or a post in the arc is a block it hits. A vine leaves
 			// its cell air and is flown over as a plain gap flies over it (Story 7.4).
@@ -1654,18 +1709,18 @@ final class AStarSearch {
 	 * over, so its walls are not asked for, only its ceiling.
 	 */
 	private double ceilingRise(int x, int z, int level, double floor) {
-		// What hangs above the head: a block a body rises past freely (air, water, and
-		// a
-		// ladder or vine rung, which holds no collision of its own), one that stops the
-		// arc (a wall, a post, no data), or the ceiling of a head-hitter, which the
-		// body
-		// passes under with all PARKOUR_BODY blocks of itself and so caps the apex.
+		// What hangs above the head: a block a body rises past freely (air, and a rung
+		// of a ladder or vine, which holds no collision of its own), one that stops the
+		// arc (a wall, a post, water, no data), or the ceiling of a head-hitter, which
+		// the body passes under with all PARKOUR_BODY blocks of itself and so caps the
+		// apex. Story 7.16's review T6: water over the head is no free sky, the
+		// Decision lets a hop cross water only below the level it leaves.
 		int over = level + 2;
 		var ceiling = grid.cell(x, over, z);
-		if (ceiling == Cell.OPEN || ceiling == Cell.LIQUID || ceiling == Cell.EDGE && grid.climbable(x, over, z)) {
+		if (ceiling == Cell.OPEN || ceiling == Cell.EDGE && grid.climbable(x, over, z)) {
 			return PARKOUR_APEX;
 		}
-		if (ceiling == Cell.BLOCKED || ceiling == Cell.POST) {
+		if (ceiling == Cell.BLOCKED || ceiling == Cell.POST || ceiling == Cell.LIQUID) {
 			return -1;
 		}
 		double cap = over + grid.bottom(x, over, z) - floor - PARKOUR_BODY;
@@ -1709,6 +1764,34 @@ final class AStarSearch {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * @return whether the column is plain air at both of the body's levels, feet
+	 *         and head: a hop flies through air, and Story 7.16's review T6 takes
+	 *         water out of the cells its body passes through, leaving it for the
+	 *         row under its feet alone (see {@link #fliesOver}).
+	 */
+	private boolean airThrough(int x, int z, int y) {
+		return grid.cell(x, y, z) == Cell.OPEN && grid.cell(x, y + 1, z) == Cell.OPEN;
+	}
+
+	/**
+	 * @return whether the body flies this column of the arc at the take-off's level
+	 *         {@code y}: air at its feet and head, air or water in the row under
+	 *         them (Story 7.16's review T6). The Decision of Story 7.16 lets a hop
+	 *         cross the water below the level it leaves, the Jardin's pond among
+	 *         them, and nothing else: a column wet at the body's own levels is a
+	 *         pool it swims out of, which is Story 7.17's, not a gap it flies over,
+	 *         and one whose row under the feet holds neither air nor water has a
+	 *         floor to spring from, so it is nothing to clear.
+	 */
+	private boolean fliesOver(int x, int z, int y) {
+		if (!airThrough(x, z, y)) {
+			return false;
+		}
+		var under = grid.cell(x, y - 1, z);
+		return under == Cell.OPEN || under == Cell.LIQUID;
 	}
 
 	/**

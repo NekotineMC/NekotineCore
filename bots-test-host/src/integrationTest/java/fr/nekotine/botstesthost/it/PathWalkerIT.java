@@ -3072,11 +3072,12 @@ class PathWalkerIT {
 	/**
 	 * A parkour walk: the walker's phases, the moves of the searched path, its
 	 * points and the bot's health before and after, relative to the centre column
-	 * ({@code x} and {@code z}), with the lowest feet level reached and the number
-	 * of {@code PlayerFailMoveEvent}s.
+	 * ({@code x} and {@code z}), with the lowest feet level reached, the number of
+	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven
+	 * and the tick-by-tick trace of the walk.
 	 */
 	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Point> points, double lowestFeet,
-			Point end, double healthBefore, double healthAfter, int fails, String trace) {
+			Point end, double healthBefore, double healthAfter, int fails, List<Location> locations, String trace) {
 	}
 
 	/**
@@ -3134,7 +3135,8 @@ class PathWalkerIT {
 				}
 				return new Parkour(w.phases(), moves, points, Math.min(lowest, end.getY()),
 						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
-						health[0], bot.player().getHealth(), events.fails.size(), trace.toString());
+						health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
+						trace.toString());
 			});
 		} finally {
 			cleanUp(roster, events, walk);
@@ -3378,5 +3380,97 @@ class PathWalkerIT {
 		var run = parkourWalk(PathWalkerIT::windowRise, new Point(0, FEET_Y, -4), new Point(0, FEET_Y + 1, 2),
 				Pace.FASTEST, Pace.WALK);
 		assertStuckOnTheTakeOff(run, "Secretariat window searched at FASTEST, walked at WALK", takeOff);
+	}
+
+	/**
+	 * A glass pane connected east and west: its east and west faces set, so a strip
+	 * of them runs along x.
+	 */
+	private static BlockData paneDataEW() {
+		return Material.WHITE_STAINED_GLASS_PANE.createBlockData(d -> {
+			var panes = (MultipleFacing) d;
+			panes.setFace(BlockFace.EAST, true);
+			panes.setFace(BlockFace.WEST, true);
+		});
+	}
+
+	/**
+	 * {@link #windowRise}'s window with a 2-high strip of {@link #paneDataEW()}
+	 * panes standing on the ledge along dx 0 to 2 at dz 2, where the hop lands. The
+	 * ledge goes on clear to dx 3, and the lane's floor ends at dz 0 with the
+	 * take-off row's bottom slabs at feet level over it. {@code jamb} leaves an oak
+	 * fence standing on the slab east of the lane's, so the only way onto the strip
+	 * is the hop straight along dz from the lane's own slab; without it the bot may
+	 * take the diagonal hop onto the pane's own cell. The lintel stands one block
+	 * over {@link #windowRise}'s: a diagonal hop flies longer than the straight
+	 * one, and its fuller sprint-jump apex - the rise's whole block and then some -
+	 * would clip a reveal 2.5 high and come down on the ledge's face. The panes'
+	 * collision boxes, read on the main thread as they are placed, come out through
+	 * {@code panes}.
+	 */
+	private static void windowPane(Structure structure, boolean jamb, List<BoundingBox> panes) {
+		var bottomSlab = Bukkit.createBlockData("minecraft:stone_slab[type=bottom]");
+		var fence = Bukkit.createBlockData("minecraft:oak_fence");
+		var pane = paneDataEW();
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, 0);
+		for (int dx = -1; dx <= 1; dx++) {
+			if (dx == 1 && jamb) {
+				place(structure, dx, FEET_Y, 0, fence);
+			} else {
+				place(structure, dx, FEET_Y, 0, bottomSlab);
+			}
+		}
+		structure.fill(-1, FLOOR_Y - 1, 1, 1, FLOOR_Y - 1, 1);
+		structure.fill(-1, FLOOR_Y, 2, 3, FEET_Y, 10);
+		structure.fill(-1, FEET_Y + 4, 0, 1, FEET_Y + 4, 1);
+		for (int dx = 0; dx <= 2; dx++) {
+			for (int dy = 0; dy <= 1; dy++) {
+				place(structure, dx, FEET_Y + 1 + dy, 2, pane);
+				panes.addAll(collisionBoxes(structure, dx, FEET_Y + 1 + dy, 2));
+			}
+		}
+	}
+
+	/**
+	 * The bot never rode a pane: on no tick of {@code run} does its body box
+	 * intersect one of the {@code panes}' collision boxes.
+	 */
+	private static void assertNeverTouchedPanes(Parkour run, List<BoundingBox> panes, String what) {
+		var touched = new ArrayList<String>();
+		for (int i = 0; i < run.locations().size(); i++) {
+			var body = bodyBox(run.locations().get(i));
+			if (panes.stream().anyMatch(body::overlaps)) {
+				touched.add("tick " + i + " " + run.locations().get(i));
+			}
+		}
+		assertEquals(List.of(), touched, what + ": the body touched a pane's collision box");
+	}
+
+	@Test
+	void theBotHopsThroughTheWindowOntoThePanesTakeOffSideAndWalksTheStrip() throws Exception {
+		// Story 7.16 B6a: the jamb's fence leaves the lane's slab the only take-off,
+		// so the hop flies straight along dz onto the pane's cell and lands in the
+		// band beside the panes, on the take-off's side, and the walk along the strip
+		// stays in it to the clear ledge past their end.
+		var panes = new ArrayList<BoundingBox>();
+		var goal = new Point(3, FEET_Y + 1, 2);
+		var run = parkourWalk(s -> windowPane(s, true, panes), new Point(0, FEET_Y, -4), goal, Pace.FASTEST,
+				Pace.FASTEST);
+		assertParkourWalk(run, "window panes straight at FASTEST", new Point(3, FEET_Y + 1, 1), true);
+		assertTrue(run.points().contains(new Point(0, FEET_Y + 1, 2)), "not hopped onto the pane's cell: " + run);
+		assertNeverTouchedPanes(run, panes, "window panes straight at FASTEST");
+	}
+
+	@Test
+	void theBotMakesTheWindowSTwoByDiagonalOntoThePanesTakeOffSide() throws Exception {
+		// The same window with the jamb gone: the bot takes the diagonal hop onto a
+		// pane's own cell, and even flying across x it lands beside the panes on the
+		// take-off's side, since the flight runs further along dz than x.
+		var panes = new ArrayList<BoundingBox>();
+		var goal = new Point(1, FEET_Y + 1, 2);
+		var run = parkourWalk(s -> windowPane(s, false, panes), new Point(0, FEET_Y, -4), goal, Pace.FASTEST,
+				Pace.FASTEST);
+		assertParkourWalk(run, "window panes diagonal at FASTEST", new Point(1, FEET_Y + 1, 1), true);
+		assertNeverTouchedPanes(run, panes, "window panes diagonal at FASTEST");
 	}
 }

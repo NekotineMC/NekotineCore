@@ -1379,7 +1379,7 @@ public final class PathWalker {
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour);
 		var neos = neoHops(blocks, xs, ys, zs, parkour);
 		aimLeaves(blocks, world, xs, ys, zs, aimed, alongX, gapLo, gapHi);
-		aimPosts(blocks, xs, ys, zs, aimed, alongX, gapLo, gapHi);
+		aimPosts(blocks, xs, ys, zs, parkour, aimed, alongX, gapLo, gapHi);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, alongX, gapLo,
 				gapHi, path.canReachFinalPoint());
@@ -1607,11 +1607,19 @@ public final class PathWalker {
 	 * coordinates on the axis across the move. A point a leaf or an earlier post
 	 * already aims keeps the intersection of the two bands when they run along the
 	 * same axis and it is wide enough, and takes this post's band and axis
-	 * otherwise. With no such side, nothing around the post is aimed, and the body
-	 * walks to the block centres as to any other point.
+	 * otherwise. Of the sides that hold, one whose band meets the points already
+	 * aimed is taken before one that would replace them: a walk along a strip the
+	 * body was aimed onto stays on its side. With no such side, nothing around the
+	 * post is aimed, and the body walks to the block centres as to any other point.
+	 * A {@link PathMove#PARKOUR} landing's own point (Story 7.16's Package B6a)
+	 * breaks both rules the way {@code AStarSearch} banded it: the axis is the one
+	 * the hop flies along, its dominant one with a tie along x as the search
+	 * chooses it, the side is the one toward the take-off, and only a next point
+	 * walking along the strip (never one stepping further along the flight) joins
+	 * the move's ends.
 	 */
-	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] aimed, boolean[] alongX,
-			double[] gapLo, double[] gapHi) {
+	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour, boolean[] aimed,
+			boolean[] alongX, double[] gapLo, double[] gapHi) {
 		int n = xs.length;
 		var feet = new Shape[n];
 		var head = new Shape[n];
@@ -1628,20 +1636,40 @@ public final class PathWalker {
 			// The move through the post: a path turning at the post has no axis.
 			int in = i > 0 ? stepAxis(xs, ys, zs, i, i - 1) : -1;
 			int out = i + 1 < n ? stepAxis(xs, ys, zs, i, i + 1) : -1;
-			if (in >= 0 && out >= 0 && in != out) {
-				continue;
+			boolean landing = parkour[i] && isLeap(xs, zs, i, parkour);
+			boolean along;
+			int toward = 0;
+			if (landing) {
+				// The hop's own band, as A6 banded it: on the axis it flies along, its
+				// dominant one with a tie to x, toward its take-off. A point leaving
+				// along that axis stands past the post, not beside it: only a step
+				// along the strip joins the move.
+				int dx = xs[i] - xs[i - 1];
+				int dz = zs[i] - zs[i - 1];
+				boolean xFlight = Math.abs(dx) >= Math.abs(dz);
+				toward = xFlight ? dx : dz;
+				along = !xFlight;
+				out = out == (along ? 1 : 0) ? out : -1;
+				in = -1;
+			} else {
+				if (in >= 0 && out >= 0 && in != out) {
+					continue;
+				}
+				int axis = in >= 0 ? in : out;
+				if (axis < 0) {
+					continue;
+				}
+				along = axis == 1;
 			}
-			int axis = in >= 0 ? in : out;
-			if (axis < 0) {
-				continue;
-			}
-			boolean along = axis == 1;
 			int lateral = along ? zs[i] : xs[i];
+			// The take-off's side first for a hop landing, else the walk's +1 first.
+			int first = toward == 0 ? 1 : -Integer.signum(toward);
 			double[] band = null;
-			for (int s = 0; s < 2 && band == null; s++) {
-				int side = s == 0 ? 1 : -1;
-				int ox = along ? 0 : side;
-				int oz = along ? side : 0;
+			double[][] bands = new double[2][];
+			for (int s = 0; s < 2; s++) {
+				int off = s == 0 ? first : -first;
+				int ox = along ? 0 : off;
+				int oz = along ? off : 0;
 				double lo = Double.NEGATIVE_INFINITY;
 				double hi = Double.POSITIVE_INFINITY;
 				boolean holds = true;
@@ -1655,7 +1683,7 @@ public final class PathWalker {
 					}
 					var gap = BlockModel.postGap(feet[e].reading().kind() == Kind.POST ? feet[e].footprint() : null,
 							head[e].reading().kind() == Kind.POST ? head[e].footprint() : null, below[e].footprint(),
-							along, side);
+							along, off);
 					if (gap == null) {
 						holds = false;
 						break;
@@ -1664,8 +1692,18 @@ public final class PathWalker {
 					hi = Math.min(hi, lateral + gap[1]);
 				}
 				if (holds && hi - lo >= BlockModel.POST_SLACK) {
-					band = new double[]{lo, hi};
+					bands[s] = new double[]{lo, hi};
 				}
+			}
+			if (bands[0] == null) {
+				band = bands[1];
+			} else if (bands[1] == null || landing
+					|| fitsTheAims(bands[0], i, in, out, along, aimed, alongX, gapLo, gapHi)) {
+				band = bands[0];
+			} else if (fitsTheAims(bands[1], i, in, out, along, aimed, alongX, gapLo, gapHi)) {
+				band = bands[1];
+			} else {
+				band = bands[0];
 			}
 			if (band == null) {
 				continue;
@@ -1686,6 +1724,25 @@ public final class PathWalker {
 				}
 			}
 		}
+	}
+
+	/**
+	 * @return whether a candidate band leaves the points of this move already aimed
+	 *         across the same axis a range of {@link BlockModel#POST_SLACK} to
+	 *         stand in as well: a side that does is walked without crossing the
+	 *         post those points were aimed beside.
+	 */
+	private static boolean fitsTheAims(double[] band, int i, int in, int out, boolean along, boolean[] aimed,
+			boolean[] alongX, double[] gapLo, double[] gapHi) {
+		for (int e = i - 1; e <= i + 1; e++) {
+			if ((e == i - 1 && in < 0) || (e == i + 1 && out < 0) || !aimed[e] || alongX[e] != along) {
+				continue;
+			}
+			if (Math.min(gapHi[e], band[1]) - Math.max(gapLo[e], band[0]) < BlockModel.POST_SLACK) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -2166,12 +2223,15 @@ public final class PathWalker {
 	 * @return how far the body is past the take-off block's centre, along the
 	 *         direction of the leap to the current point: the axis of a straight
 	 *         gap (where it is the same number the sign of the offset used to
-	 *         give), the diagonal of a parkour hop
+	 *         give), the diagonal of a parkour hop. It flies to the point the
+	 *         landing is aimed at (its band's middle once a post bands it), so the
+	 *         seam and the heading line up on the same line (Story 7.16's Package
+	 *         B6a).
 	 */
 	private double pastTakeOff(Location location) {
 		int from = cursor - 1;
-		double dx = track.xs()[cursor] - track.xs()[from];
-		double dz = track.zs()[cursor] - track.zs()[from];
+		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
+		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
 		double length = Math.hypot(dx, dz);
 		if (length < 1e-6) {
 			return 0;
@@ -2183,16 +2243,16 @@ public final class PathWalker {
 	/**
 	 * @return the heading that lines the body up on the hop to its current point:
 	 *         aimed at the point it leaps from, {@link #GAP_TAKEOFF} block past the
-	 *         take-off block's centre along the hop's direction. That point stands
-	 *         inside the take-off block, so a body walking to it never leaves the
-	 *         floor under it, and the heading it takes there is the one the landing
-	 *         is aimed along once it is: the line-up turns the yaw onto the hop's
-	 *         line and changes nothing else.
+	 *         take-off block's centre along the line to the landing's aim. That
+	 *         point stands inside the take-off block, so a body walking to it never
+	 *         leaves the floor under it, and the heading it takes there is the one
+	 *         the landing is aimed along once it is: the line-up turns the yaw onto
+	 *         the hop's line and changes nothing else.
 	 */
 	private float lineUpYaw(Location location) {
 		int from = cursor - 1;
-		double dx = track.xs()[cursor] - track.xs()[from];
-		double dz = track.zs()[cursor] - track.zs()[from];
+		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
+		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
 		double length = Math.hypot(dx, dz);
 		double x = track.xs()[from] + 0.5 + GAP_TAKEOFF * (dx / length) - location.getX();
 		double z = track.zs()[from] + 0.5 + GAP_TAKEOFF * (dz / length) - location.getZ();
@@ -2201,11 +2261,11 @@ public final class PathWalker {
 
 	/**
 	 * Whether the body stands close enough to the line of the hop to its current
-	 * point to leap from it: within {@link #HOP_ALIGNMENT} block of that line,
-	 * which runs through the take-off block's centre, for a hop off both axes. A
-	 * straight gap is aimed along an axis the two blocks share, and the body has
-	 * all the room the block gives it, so no seam is asked of it: Story 7.4's jumps
-	 * are untouched.
+	 * point to leap from it: within {@link #HOP_ALIGNMENT} block of the line from
+	 * the take-off block's centre to the landing's aim, which runs through the
+	 * take-off block's centre, for a hop off both axes. A straight gap is aimed
+	 * along an axis the two blocks share, and the body has all the room the block
+	 * gives it, so no seam is asked of it: Story 7.4's jumps are untouched.
 	 *
 	 * @param hop
 	 *            whether the current point is a parkour hop off both axes
@@ -2215,8 +2275,8 @@ public final class PathWalker {
 			return true;
 		}
 		int from = cursor - 1;
-		double dx = track.xs()[cursor] - track.xs()[from];
-		double dz = track.zs()[cursor] - track.zs()[from];
+		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
+		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
 		double length = Math.hypot(dx, dz);
 		double ox = location.getX() - (track.xs()[from] + 0.5);
 		double oz = location.getZ() - (track.zs()[from] + 0.5);

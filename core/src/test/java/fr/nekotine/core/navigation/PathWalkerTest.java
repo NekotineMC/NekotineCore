@@ -2886,6 +2886,9 @@ class PathWalkerTest {
 	/** A north-south pane's footprint: 2/16 wide across x, full depth in z. */
 	private static final BlockModel.Footprint PANE_NS = new BlockModel.Footprint(7 / 16.0, 9 / 16.0, 0, 1);
 
+	/** An east-west pane's footprint: full width in x, 2/16 wide across z. */
+	private static final BlockModel.Footprint PANE_EW = new BlockModel.Footprint(0, 1, 7 / 16.0, 9 / 16.0);
+
 	/** An east-facing end rod's footprint: full width in x, 4/16 across z. */
 	private static final BlockModel.Footprint ROD_EAST = new BlockModel.Footprint(0, 1, 6 / 16.0, 10 / 16.0);
 
@@ -4350,5 +4353,185 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(walker));
 		assertEquals(180, Math.abs(yaw(movement(body.applied()))), 0.01, "not pressing north");
 		assertFalse(movement(body.applied()).contains("jump true"), "a plain climb jumped");
+	}
+
+	// Story 7.16 B6a: a parkour hop onto a post cell lands in the band beside the
+	// post, on the take-off's side (Package A6 banded the search's landings the
+	// same way): its run-up seam, jump tick and air heading aim the band's middle,
+	// the landing is only reached and arrived at with the body in the band, and
+	// the strip walk handed on from it stays on that side. A walking body still
+	// stops, STUCK, on the take-off of a hop it cannot make.
+
+	/**
+	 * The middle of the {@link #PANE_NS} band facing the take-off, in cell 3: A6's
+	 * side.
+	 */
+	private static final double PANE_BAND = 3 + PANE_GAP_MINUS;
+
+	/**
+	 * The Secretariat's window, flat and aimed: a pane strip of two cells along z
+	 * at x 3 (feet and head), the floor under x 0 to 4, and a path that hops the
+	 * 2-block straight leap onto the strip's first cell, then walks along it to the
+	 * open end. Both sides of the panes are free, so only the hop's band rule can
+	 * aim the landing on the take-off's.
+	 */
+	private void windowStrip() {
+		floor(0, -1, 4, 2);
+		for (int z = 0; z <= 1; z++) {
+			posts.put("3 0 " + z, PANE_NS);
+			posts.put("3 1 " + z, PANE_NS);
+		}
+	}
+
+	@Test
+	void aStraightHopOntoAPostCellIsAimedIntoTheBandFacingItsTakeOff() {
+		windowStrip();
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 1, 3, 0, 2), Set.of(2)));
+		// On the take-off: lined up on the seam, which the band's aim still runs
+		// straight along x.
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(-90f, yaw(movement(body.applied())), 1e-3, "not lined on the hop's line");
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the seam");
+		// On the seam: the jump.
+		body.at(1.5 + PathWalker.GAP_TAKEOFF, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(-90f, true, true, movement(body.applied()));
+		// In the air: the heading flies to the band's middle, not the cell's centre
+		// (which the walk's +1 side would have aimed at instead).
+		body.onGround = false;
+		body.at(2.2, 0.3, 0.2);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(movement(body.applied())), 1e-3, "the air heading missed the band");
+		// Landed in the band: reached, and the strip's own point keeps the body along
+		// the panes' take-off side, never past them.
+		body.onGround = true;
+		body.at(PANE_BAND, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a landing in its band was not reached");
+		assertEquals(yawToAim(PANE_BAND, 1.5), yaw(movement(body.applied())), 1e-3,
+				"the walk handed on from the landing crossed the panes");
+		// Past the last pane's end: the hole aims too, and the body walks into it.
+		body.at(PANE_BAND, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(yawToAim(PANE_BAND, 2.5), yaw(movement(body.applied())), 1e-3,
+				"the strip's far end was not aimed on the hop's side");
+	}
+
+	@Test
+	void aHopLandingIsOnlyReachedAndArrivedAtInsideItsBand() {
+		windowStrip();
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 1, 3, 0, 2), Set.of(2)));
+		body.at(1.5, 0, 0.5);
+		step(walker);
+		body.at(1.5 + PathWalker.GAP_TAKEOFF, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
+		body.onGround = true;
+		// On the landing cell but past the pane, on the walk's +1 side: not in the
+		// band, so not reached. The heading pulls back across the pane into it.
+		body.at(3.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a body past the pane reached the landing");
+		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(movement(body.applied())), 1e-3,
+				"a body past the pane was not pulled back into the band");
+		// In the band it is reached, and the strip carries the body along it.
+		body.at(PANE_BAND, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a landing in its band was not reached");
+		body.at(PANE_BAND, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "the strip's second cell in its band was not reached");
+		// The last point: standing in its cell past the pane is not arrival.
+		body.at(3.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a body past the band arrived");
+		// And in the band it is.
+		body.at(PANE_BAND, 0, 2.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker), "the landing's band did not arrive");
+	}
+
+	@Test
+	void aDiagonalHopOntoAPostCellLinesAndFliesIntoTheBandFacingItsTakeOff() {
+		// The (2,1) hop onto the strip's second cell: the band runs across the flight's
+		// x, so the seam and the air heading aim the band's middle at (2.94375, 1.5),
+		// not the cell's centre at (3.5, 1.5).
+		floor(0, -1, 4, 3);
+		posts.put("3 0 1", PANE_NS);
+		posts.put("3 1 1", PANE_NS);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 1), Set.of(2)));
+		double vx = PANE_BAND - 1.5;
+		double vz = 1.5 - 0.5;
+		double vl = Math.hypot(vx, vz);
+		var seam = new double[]{1.5 + PathWalker.GAP_TAKEOFF * vx / vl, 0.5 + PathWalker.GAP_TAKEOFF * vz / vl};
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(headingFrom(1.5, 0.5, seam[0], seam[1]), yaw(movement(body.applied())), 1e-3,
+				"the run-up missed the seam on the band's line");
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the band's seam");
+		// The cell centre's old seam is not on this line: the body there is still
+		// lining up, short of the new seam.
+		double cl = Math.hypot(2, 1);
+		body.at(1.5 + PathWalker.GAP_TAKEOFF * 2 / cl, 0, 0.5 + PathWalker.GAP_TAKEOFF * 1 / cl);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped off the cell centre's seam");
+		body.at(seam[0], 0, seam[1]);
+		assertEquals(WalkStatus.WALKING, step(walker), "the band's seam did not jump");
+		assertTrue(movement(body.applied()).contains("jump true"), "no jump on the band's seam");
+		body.onGround = false;
+		body.at(2.4, 0.4, 1.0);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(yawToAim(PANE_BAND, 1.5), yaw(movement(body.applied())), 1e-3, "the air heading missed the band");
+		// The landing is the path's last point: stood in the cell but past the pane, it
+		// does not arrive; in the band it does.
+		body.onGround = true;
+		body.at(3.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a body past the pane arrived");
+		body.at(PANE_BAND, 0, 1.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker), "the landing's band did not arrive");
+	}
+
+	@Test
+	void aHopOntoAPostCellTooWideForItsPaceIsStuckOnTheTakeOffAtWalkingPace() {
+		// The refusal of B4 reads the hop, not its landing: a (2,2) diagonal onto a
+		// pane cell needs sprint, and a walking body stops, neutral, on its take-off.
+		floor(0, -1, 4, 3);
+		posts.put("3 0 2", PANE_NS);
+		posts.put("3 1 2", PANE_NS);
+		var walker = hopWalker(Pace.WALK, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 2), Set.of(2)));
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.STUCK, step(walker), "a walking body took a wide hop onto a post cell");
+		assertEquals(NEUTRAL, body.applied());
+	}
+
+	@Test
+	void aDiagonalHopOntoAZsPostCellBandsAcrossZWhereTheFlightDominates() {
+		// The window's diagonal as the IT builds it: 2 cells along z, 1 along x, onto
+		// a {@link #PANE_EW} strip thin across z. A6 asks the band on the flight's
+		// dominant axis, so the landing flies to z 2.94375 (the band's middle, on the
+		// take-off's side) with x at the cell's centre - a band across x would be the
+		// lesser axis, which is not what the search banded.
+		floor(0, -1, 3, 4);
+		posts.put("2 0 3", PANE_EW);
+		posts.put("2 1 3", PANE_EW);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 1, 2, 0, 3), Set.of(2)));
+		double band = 3 + PANE_GAP_MINUS;
+		double vx = 2.5 - 1.5;
+		double vz = band - 1.5;
+		double vl = Math.hypot(vx, vz);
+		var seam = new double[]{1.5 + PathWalker.GAP_TAKEOFF * vx / vl, 1.5 + PathWalker.GAP_TAKEOFF * vz / vl};
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(headingFrom(1.5, 1.5, seam[0], seam[1]), yaw(movement(body.applied())), 1e-3,
+				"the run-up missed the seam on the z band's line");
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the band's seam");
+		body.at(seam[0], 0, seam[1]);
+		assertEquals(WalkStatus.WALKING, step(walker), "the band's seam did not jump");
+		assertTrue(movement(body.applied()).contains("jump true"), "no jump on the band's seam");
+		body.onGround = false;
+		body.at(2.0, 0.4, 2.4);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(yawToAim(2.5, band), yaw(movement(body.applied())), 1e-3, "the air heading missed the band");
+		// In the cell but past the pane (z 3.5): not arrived. In the band: arrived.
+		body.onGround = true;
+		body.at(2.5, 0, 3.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a body past the pane arrived");
+		body.at(2.5, 0, band);
+		assertEquals(WalkStatus.ARRIVED, step(walker), "the landing's band did not arrive");
 	}
 }
