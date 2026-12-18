@@ -61,8 +61,8 @@ public enum PathMove {
 	 * the point before is the take-off, every column the body sweeps is clear up to
 	 * the apex, and the landing is a standable floor at the take-off's level, one
 	 * above it, or up to 3 blocks lower. Unlike one, the take-off may be a
-	 * climbable cell and the arc may pass under a low ceiling, and it always needs
-	 * sprint.
+	 * climbable cell and the arc may pass under a low ceiling. A hop needs sprint
+	 * only when the pace's measured reach does not carry the body to its landing.
 	 */
 	PARKOUR
 }
