@@ -29,7 +29,9 @@ import java.util.stream.Collectors;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.type.Slab;
+import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
@@ -226,6 +228,18 @@ class ParkourReachIT {
 	}
 
 	/**
+	 * Which edge of the leaf's cell the open plate sits on, relative to the hop.
+	 */
+	private enum LeafSide {
+		/** The leading edge: the plate is on the face the hop jumps off. */
+		FAR,
+		/** The trailing edge: the plate is on the face behind the body. */
+		NEAR,
+		/** The lateral edge: the plate runs along the side of the hop. */
+		SIDE
+	}
+
+	/**
 	 * One flight of a run: the feet leaving the ground and meeting it again.
 	 */
 	private record Flight(Location off, Location on, double rise, double distance, int airTicks) {
@@ -388,6 +402,387 @@ class ParkourReachIT {
 		// search keeps offering the (1,1) neo at WALK is P2's call on these numbers.
 		assertMeasuredNeos(rows, "neo-1-1-walk");
 		assertMeasuredNeos(rows, "neo-1-2-walk");
+	}
+
+	/**
+	 * W5M: measures the parkour jump taken off an open trapdoor leaf top, for a
+	 * plate on the far, near and side edge, at walk and sprint pace, standing and
+	 * with a run-up, for a straight hop and a (2,1) diagonal.
+	 *
+	 * <p>
+	 * The body's box overhangs the plate by its half width (0.3), so the last
+	 * standing centre (LSC) is read empirically: a forward walk-off with no jump
+	 * records where the body leaves the plate; the jump is then pressed at that
+	 * centre (the perfect walker). Nothing is built in the flight: over an open pit
+	 * the reach is the along-distance where the arc returns to the take-off feet
+	 * level, so a gap of {@code D} cells is made exactly when the reach reaches
+	 * that face. The offsets relative to a full-block take-off (which leaves from
+	 * the block's far face) fall out of the measured LSC.
+	 * </p>
+	 */
+	@Test
+	void measureLeafTakeoffs() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var rows = new ArrayList<LeafRow>();
+		try {
+			dumpLeafStrips(structure);
+			for (var diag : new boolean[]{false, true}) {
+				for (var side : LeafSide.values()) {
+					for (var sprint : new boolean[]{false, true}) {
+						rows.add(leafMeasure(structure, roster, side, diag, sprint, false));
+						// A run-up is measured for the straight hop; the diagonal's run-up
+						// faces the same far-edge void gap and is left to the note.
+						if (!diag) {
+							rows.add(leafMeasure(structure, roster, side, diag, sprint, true));
+						}
+					}
+				}
+			}
+		} finally {
+			cleanUp(roster);
+			clear(structure);
+			leafReport(rows);
+		}
+		// The rows the search's take-off-band offset rests on, pinned per round set.
+		// Far and side plates leave at the block's far face (offset ~0); the near
+		// plate leaves 3/4 of a block short of it (offset ~-0.81).
+		var lsc = rows.stream().filter(r -> !r.runup() && !r.diag() && r.pace().equals("WALK"))
+				.collect(Collectors.toMap(LeafRow::side, LeafRow::lscWalk));
+		assertTrue(Math.abs(lsc.get(LeafSide.FAR) - 1.3) <= 0.15, "far plate LSC off block origin: " + lsc);
+		assertTrue(Math.abs(lsc.get(LeafSide.NEAR) - 0.4875) <= 0.15, "near plate LSC: " + lsc);
+		assertTrue(Math.abs(lsc.get(LeafSide.SIDE) - 1.3) <= 0.15, "side plate LSC: " + lsc);
+		// The far run-up is NOT blocked: a single step crosses the ~0.2 void gap
+		// between the deck's far face and the plate and re-grounds (a one-tick
+		// airborne blip), so the walker still reaches the plate and jumps off it.
+		var farRun = leafRow(rows, LeafSide.FAR, false, "WALK", true);
+		assertTrue(farRun.lscWalk() > 1.0, "far run-up should reach the plate: " + farRun);
+		// Every row shares the same free apex and air time (peak ~201.25, air 12):
+		// the leaf changes only where the body leaves, never the flight itself.
+		for (var r : rows) {
+			assertEquals(201.25, Math.round(r.peak() * 100) / 100.0, 0.02, "apex should be the free jump apex: " + r);
+			assertEquals(12, r.airTicks(), "every leaf jump is 12 air ticks: " + r);
+		}
+		// A walking jump off the far plate carries a 2-block gap (face at z = 3).
+		var farStandWalk = leafRow(rows, LeafSide.FAR, false, "WALK", false);
+		assertTrue(farStandWalk.reach() >= 3.0, "far walk should make a 2-block gap: " + farStandWalk);
+		assertTrue(farStandWalk.reach() < 4.0, "far walk should not make a 3-block gap: " + farStandWalk);
+		// A sprinting jump off the far plate makes both the 2- and the 3-block gap.
+		var farStandSprint = leafRow(rows, LeafSide.FAR, false, "SPRINT", false);
+		assertTrue(farStandSprint.reach() >= 4.0, "far sprint should make a 3-block gap: " + farStandSprint);
+		// The near plate costs a stride: a walking jump cannot clear a 2-block gap, and
+		// a sprinting one makes a 2-block gap but not a 3-block one.
+		var nearStandWalk = leafRow(rows, LeafSide.NEAR, false, "WALK", false);
+		assertTrue(nearStandWalk.reach() < 3.0, "near walk should fall short of a 2-block gap: " + nearStandWalk);
+		var nearStandSprint = leafRow(rows, LeafSide.NEAR, false, "SPRINT", false);
+		assertTrue(nearStandSprint.reach() >= 3.0 && nearStandSprint.reach() < 4.0,
+				"near sprint should make a 2-block gap only: " + nearStandSprint);
+	}
+
+	/** One leaf measurement's outcome, for the table and the assertions. */
+	private record LeafRow(LeafSide side, boolean diag, String pace, boolean runup, double lscWalk, double reach,
+			double peak, int airTicks) {
+
+		@Override
+		public String toString() {
+			return "%s %s %s %s: LSC %.3f reach %.3f peak %.2f air %d".formatted(side, diag ? "2-1" : "str", pace,
+					runup ? "runup" : "stand", lscWalk, reach, peak, airTicks);
+		}
+	}
+
+	private static LeafRow leafRow(List<LeafRow> rows, LeafSide side, boolean diag, String pace, boolean runup) {
+		return rows.stream()
+				.filter(r -> r.side() == side && r.diag() == diag && r.pace().equals(pace) && r.runup() == runup)
+				.findFirst().orElseThrow(() -> new AssertionError("no leaf row " + side + " " + pace));
+	}
+
+	/**
+	 * Walks one leaf geometry off its plate (no jump) to read the last standing
+	 * centre, then jumps with the key pressed at that centre, and reports the reach
+	 * over an open pit.
+	 */
+	private static LeafRow leafMeasure(Structure structure, BotRoster roster, LeafSide side, boolean diag,
+			boolean sprint, boolean runup) throws Exception {
+		var facing = leafFacing(side, diag);
+		var ux = diag ? 2 / Math.sqrt(5) : 0;
+		var uz = diag ? 1 / Math.sqrt(5) : 1;
+		var s = leafStart(side, diag, runup);
+		// The plate cell is a void with only the trapdoor top; a run-up stands a deck
+		// of full blocks behind it along the approach.
+		PaperServer.onMain(() -> {
+			structure.clear();
+			box(structure, -12, PIT_Y, -12, 12, PIT_Y, 12, PIT);
+			if (runup) {
+				leafRunup(structure, diag);
+			}
+			leafPlate(structure, facing);
+			return null;
+		});
+		// Walk-off: read the last centre the body still stands at.
+		var walk = driveLeaf(structure, roster, ux, uz, s[0], s[1], sprint, Double.NaN);
+		var lsc = walk.lastStand;
+		// Jump pressed at that centre; over the open pit, reach is the along-distance
+		// where the arc returns to the take-off feet level.
+		var jump = driveLeaf(structure, roster, ux, uz, s[0], s[1], sprint, lsc);
+		return new LeafRow(side, diag, sprint ? "SPRINT" : "WALK", runup, lsc, jump.reach, jump.peak, jump.airTicks);
+	}
+
+	/**
+	 * Drives a bot forward along {@code (ux,uz)} from the block-local start, either
+	 * holding no key (a walk-off) or pressing jump when grounded past
+	 * {@code press}; samples each tick and reads the trajectory back.
+	 */
+	private static LeafTrace driveLeaf(Structure structure, BotRoster roster, double ux, double uz, double startLx,
+			double startLz, boolean sprint, double press) throws Exception {
+		var yaw = (float) Math.toDegrees(Math.atan2(-ux, uz));
+		var originX = structure.cx;
+		var originZ = structure.cz;
+		var bot = PaperServer.onMain(
+				() -> roster.spawn(NAME, new Location(structure.world, originX + startLx, FEET_Y, originZ + startLz)));
+		PaperServer.awaitTicks(6);
+		var drive = new LeafDrive(bot, ux, uz, sprint, press, yaw, originX, originZ);
+		try {
+			register(drive);
+			PaperServer.awaitUntil(drive::done, 70);
+		} finally {
+			PaperServer.onMain(() -> {
+				HandlerList.unregisterAll(drive);
+				roster.remove(bot);
+				return null;
+			});
+		}
+		return PaperServer.onMain(drive::trace);
+	}
+
+	/** What a driven leaf walk or jump produced. */
+	private record LeafTrace(double lastStand, double reach, double peak, int airTicks) {
+	}
+
+	/** Forward-held drive; presses jump at the measured last-standing centre. */
+	private static final class LeafDrive implements Listener {
+
+		final Bot bot;
+		final double ux;
+		final double uz;
+		final boolean sprint;
+		final double press;
+		final float yaw;
+		final int originX;
+		final int originZ;
+		final List<double[]> samples = new ArrayList<>();
+		int ticks;
+		int jumpUntil = -1;
+		int pressTick = -1;
+		double lastStand = Double.NaN;
+		double peak = -1e9;
+		int landTick = -1;
+		volatile boolean finished;
+
+		LeafDrive(Bot bot, double ux, double uz, boolean sprint, double press, float yaw, int originX, int originZ) {
+			this.bot = bot;
+			this.ux = ux;
+			this.uz = uz;
+			this.sprint = sprint;
+			this.press = press;
+			this.yaw = yaw;
+			this.originX = originX;
+			this.originZ = originZ;
+		}
+
+		@EventHandler
+		public void onTick(BotTickEvent event) {
+			if (event.getBot() != bot || finished) {
+				return;
+			}
+			ticks++;
+			bot.setForward(true);
+			bot.setSprint(sprint);
+			bot.setLook(yaw, 0f);
+			bot.setHeading(yaw);
+			var here = bot.player().getLocation();
+			var lx = here.getX() - originX;
+			var lz = here.getZ() - originZ;
+			var y = here.getY();
+			var onGround = bot.player().isOnGround();
+			var along = lx * ux + lz * uz;
+			var standing = onGround && y >= FEET_Y - 0.4;
+			if (standing) {
+				lastStand = Double.isNaN(lastStand) ? along : Math.max(lastStand, along);
+			}
+			if (!Double.isNaN(press) && pressTick < 0) {
+				if (standing && along >= press) {
+					// The perfect walker's last standing tick: press jump here.
+					pressTick = ticks;
+					jumpUntil = ticks + JUMP_TICKS;
+					bot.setJump(true);
+				}
+			} else if (pressTick >= 0) {
+				bot.setJump(ticks <= jumpUntil);
+				if (ticks > jumpUntil) {
+					// The arc has peaked: mark the first tick back at take-off level.
+					if (y <= FEET_Y - 0.02 && landTick < 0) {
+						landTick = ticks;
+					}
+				}
+			}
+			peak = Math.max(peak, y);
+			samples.add(new double[]{ticks, lx, lz, y, onGround ? 1 : 0, along});
+			if (ended()) {
+				finished = true;
+			}
+		}
+
+		private boolean ended() {
+			if (ticks >= 60) {
+				return true;
+			}
+			if (Double.isNaN(press)) {
+				return ticks >= 8 && !Double.isNaN(lastStand) && samples.get(samples.size() - 1)[3] <= PIT_Y + 1.7;
+			}
+			return pressTick >= 0 && landTick > 0;
+		}
+
+		boolean done() {
+			return finished;
+		}
+
+		LeafTrace trace() {
+			// The reach is the along-distance where the descent returns to take-off
+			// level, interpolated across the tick that crossed it.
+			var reach = Double.NaN;
+			var airTicks = -1;
+			if (!Double.isNaN(press) && pressTick >= 0) {
+				for (int i = 1; i < samples.size(); i++) {
+					var p = samples.get(i - 1);
+					var c = samples.get(i);
+					if (c[0] > jumpUntil && p[3] >= FEET_Y - 0.02 && c[3] < FEET_Y - 0.02) {
+						var t = (p[3] - (FEET_Y - 0.02)) / (p[3] - c[3]);
+						reach = p[5] + (c[5] - p[5]) * t;
+						airTicks = (int) (c[0] - pressTick);
+						break;
+					}
+				}
+				if (Double.isNaN(reach) && !samples.isEmpty()) {
+					reach = samples.get(samples.size() - 1)[5];
+					airTicks = ticks - pressTick;
+				}
+			}
+			return new LeafTrace(lastStand, reach, peak, airTicks);
+		}
+	}
+
+	/**
+	 * Prints the open trapdoor's collision strip for each facing, to fix the map.
+	 */
+	private static void dumpLeafStrips(Structure structure) throws Exception {
+		for (var face : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
+			PaperServer.onMain(() -> {
+				structure.clear();
+				leafPlate(structure, face);
+				var b = structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz);
+				var sb = new StringBuilder("LEAFSTRIP " + face + ":");
+				for (var bb : b.getCollisionShape().getBoundingBoxes()) {
+					sb.append(String.format(Locale.ROOT, " x%.4f..%.4f z%.4f..%.4f y%.4f..%.4f;", bb.getMinX(),
+							bb.getMaxX(), bb.getMinZ(), bb.getMaxZ(), bb.getMinY(), bb.getMaxY()));
+				}
+				System.out.println(sb);
+				return null;
+			});
+		}
+	}
+
+	private static void leafPlate(Structure structure, BlockFace facing) {
+		var d = (TrapDoor) Material.OAK_TRAPDOOR.createBlockData();
+		d.setFacing(facing);
+		d.setHalf(TrapDoor.Half.TOP);
+		d.setOpen(true);
+		var b = structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz);
+		b.setBlockData(d, false);
+		structure.placed.add(b);
+	}
+
+	/** A deck of full blocks behind the plate, along the approach for a run-up. */
+	private static void leafRunup(Structure structure, boolean diag) {
+		if (diag) {
+			box(structure, -10, FLOOR_Y, -10, -1, FLOOR_Y, 10, DECK);
+		} else {
+			box(structure, -2, FLOOR_Y, -10, 2, FLOOR_Y, -1, DECK);
+		}
+	}
+
+	/** Which open-trapdoor facing puts the plate on the given edge of the hop. */
+	private static BlockFace leafFacing(LeafSide side, boolean diag) {
+		// Open plate sits on the edge opposite its facing: NORTH = +z, SOUTH = -z,
+		// WEST = +x, EAST = -x. For a straight +z hop far = +z, near = -z, side = +x;
+		// for a (2,1) (dominant +x) far = +x, near = -x, side = +z.
+		if (diag) {
+			return switch (side) {
+				case FAR -> BlockFace.WEST;
+				case NEAR -> BlockFace.EAST;
+				case SIDE -> BlockFace.NORTH;
+			};
+		}
+		return switch (side) {
+			case FAR -> BlockFace.NORTH;
+			case NEAR -> BlockFace.SOUTH;
+			case SIDE -> BlockFace.WEST;
+		};
+	}
+
+	/**
+	 * @return the block-local start centre, on or just behind the plate for a
+	 *         stand, or far down a run-up deck
+	 */
+	private static double[] leafStart(LeafSide side, boolean diag, boolean runup) {
+		if (runup) {
+			// Straight only: start on the deck well behind the plate.
+			return new double[]{side == LeafSide.SIDE ? 0.9 : 0.5, -7.0};
+		}
+		if (diag) {
+			// Standing on the plate cell, the body centred where that strip supports.
+			return switch (side) {
+				case FAR -> new double[]{0.7, 0.3};
+				case NEAR -> new double[]{0.1, 0.3};
+				case SIDE -> new double[]{0.3, 0.9};
+			};
+		}
+		return switch (side) {
+			case FAR -> new double[]{0.5, 0.6};
+			case NEAR -> new double[]{0.5, -0.05};
+			case SIDE -> new double[]{0.9, 0.2};
+		};
+	}
+
+	/** Writes the leaf table beside the reach report, and prints it for the log. */
+	private static void leafReport(List<LeafRow> rows) throws IOException {
+		var table = new StringBuilder("""
+				# Parkour leaf take-offs (open trapdoor), measured by ParkourReachIT W5M
+
+				The body's box overhangs the plate by 0.3, so the last standing centre
+				(LSC) is read by a walk-off, then the jump is pressed there. `reach` is
+				the along-distance (from the cell's far-face origin) where the arc returns
+				to the take-off feet level over an open pit; a gap of D cells is made
+				exactly when reach reaches face D (a 2-block gap is face z = 3, a 3-block
+				gap face z = 4). A full-block take-off leaves at face + 0.3 = LSC 1.3, so
+				each side's offset from it is LSC - 1.3. `runup` starts a deck of full
+				blocks behind the plate. Every row peaks at the free apex and takes the
+				same air ticks: the leaf moves the take-off point, not the flight.
+
+				| side | hop | pace | start | LSC | offset vs full | reach | peak | air |
+				|---|---|---|---|---|---|---|---|---|
+				""");
+		for (var r : rows) {
+			table.append("| ").append(r.side()).append(" | ").append(r.diag() ? "2-1" : "straight").append(" | ")
+					.append(r.pace()).append(" | ").append(r.runup() ? "runup" : "stand").append(" | ")
+					.append(fmt(r.lscWalk())).append(" | ").append(fmt(r.lscWalk() - 1.3)).append(" | ")
+					.append(fmt(r.reach())).append(" | ").append(fmt(r.peak())).append(" | ").append(r.airTicks())
+					.append(" |\n");
+		}
+		var reports = Path.of("build/reports");
+		Files.createDirectories(reports);
+		Files.writeString(reports.resolve("parkour-reach-leaf.md"), table);
+		System.out.println("LEAF " + table);
+		System.out.println("LEAF wrote " + reports.resolve("parkour-reach-leaf.md").toAbsolutePath());
 	}
 
 	/**
