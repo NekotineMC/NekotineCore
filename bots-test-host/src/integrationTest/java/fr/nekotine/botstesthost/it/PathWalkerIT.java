@@ -164,6 +164,11 @@ class PathWalkerIT {
 		 * as {@link #jumpHeld}.
 		 */
 		final List<Boolean> sneakHeld = new ArrayList<>();
+		/**
+		 * Per tick, before the walker ran: whether the server had the bot on the
+		 * ground.
+		 */
+		final List<Boolean> grounded = new ArrayList<>();
 		volatile Consumer<Walk> before = w -> {
 		};
 
@@ -184,6 +189,7 @@ class PathWalkerIT {
 			sprinting.add(bot.player().isSprinting());
 			jumpHeld.add(bot.isJump());
 			sneakHeld.add(bot.isSneak());
+			grounded.add(bot.player().isOnGround());
 			var point = Point.of(location);
 			if (feet.isEmpty() || !feet.getLast().equals(point)) {
 				feet.add(point);
@@ -3073,11 +3079,13 @@ class PathWalkerIT {
 	 * A parkour walk: the walker's phases, the moves of the searched path, its
 	 * points and the bot's health before and after, relative to the centre column
 	 * ({@code x} and {@code z}), with the lowest feet level reached, the number of
-	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven
-	 * and the tick-by-tick trace of the walk.
+	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven,
+	 * the jump key it held and whether the server had it on the ground on that same
+	 * tick, and the tick-by-tick trace of the walk.
 	 */
 	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Point> points, double lowestFeet,
-			Point end, double healthBefore, double healthAfter, int fails, List<Location> locations, String trace) {
+			Point end, double healthBefore, double healthAfter, int fails, List<Location> locations,
+			List<Boolean> jumpHeld, List<Boolean> grounded, String trace) {
 	}
 
 	/**
@@ -3129,14 +3137,15 @@ class PathWalkerIT {
 				var trace = new StringBuilder();
 				for (int i = 0; i < w.locations.size(); i++) {
 					var l = w.locations.get(i);
-					trace.append(String.format("%n  tick %d %s at (%.2f, %.2f, %.2f) yaw %.0f sprint %b jump %b", i,
-							w.statuses.get(i), l.getX(), l.getY(), l.getZ(), l.getYaw(), w.sprinting.get(i),
-							w.jumpHeld.get(i)));
+					trace.append(
+							String.format("%n  tick %d %s at (%.2f, %.2f, %.2f) yaw %.0f sprint %b jump %b ground %b",
+									i, w.statuses.get(i), l.getX(), l.getY(), l.getZ(), l.getYaw(), w.sprinting.get(i),
+									w.jumpHeld.get(i), w.grounded.get(i)));
 				}
 				return new Parkour(w.phases(), moves, points, Math.min(lowest, end.getY()),
 						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
 						health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
-						trace.toString());
+						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), trace.toString());
 			});
 		} finally {
 			cleanUp(roster, events, walk);
@@ -3221,17 +3230,21 @@ class PathWalkerIT {
 	}
 
 	/**
-	 * A 1-wide floor lane along dx -1 to 2 at the floor level, a 1-block void gap
+	 * A 1-wide floor lane along dx -1 to 1 at the floor level, a 1-block void gap
 	 * at dx 1 (stone far below it, so a fall is one block), a stone wall at dx 3
-	 * two high from feet level, and a climbable column at dx 2 against it, feet
-	 * level up three blocks.
+	 * two high from feet level, and a climbable column at dx 2 against it. The
+	 * floor block under the column (dx 2) is dug and the rungs run two below feet
+	 * level up three above it, so there is nothing for the bot to stand on: it
+	 * spawns hanging on the climbable, and a leap off it leaves from the hang, not
+	 * the ground.
 	 */
 	private static void climbJumpOff(Structure structure, BlockData climbable) {
 		structure.fill(-3, FLOOR_Y, 0, 2, FLOOR_Y, 0);
 		dig(structure, 1, FLOOR_Y, 0);
+		dig(structure, 2, FLOOR_Y, 0);
 		structure.fill(1, FLOOR_Y - 1, 0, 1, FLOOR_Y - 1, 0);
 		structure.fill(3, FEET_Y, 0, 3, FEET_Y + 2, 0);
-		for (int dy = 0; dy <= 2; dy++) {
+		for (int dy = -2; dy <= 2; dy++) {
 			place(structure, 2, FEET_Y + dy, 0, climbable);
 		}
 	}
@@ -3241,10 +3254,26 @@ class PathWalkerIT {
 		var ladder = Bukkit.createBlockData("minecraft:ladder[facing=west]");
 		var vine = Material.VINE.createBlockData(data -> ((MultipleFacing) data).setFace(BlockFace.EAST, true));
 		for (var climbable : List.of(ladder, vine)) {
+			var what = climbable.getAsString();
+			var hang = new Point(2, FEET_Y, 0);
 			var landing = new Point(0, FEET_Y, 0);
-			var run = parkourWalk(s -> climbJumpOff(s, climbable), new Point(2, FEET_Y, 0), landing, Pace.FASTEST,
-					Pace.FASTEST);
-			assertParkourWalk(run, climbable.getAsString() + " jump at FASTEST", landing, true);
+			var run = parkourWalk(s -> climbJumpOff(s, climbable), hang, landing, Pace.FASTEST, Pace.FASTEST);
+			assertParkourWalk(run, what + " jump at FASTEST", landing, true);
+			// The floor under the column is dug, so the bot has nothing to stand on: it
+			// starts on the hang, and the leap that clears the gap leaves that hang, not
+			// the ground. This is what the name promises and the old fixture never
+			// checked (the bot stood on the floor and strode a plain 2-block gap).
+			assertFalse(run.grounded().get(0), what + ": the bot stood on the column, it never hung: " + run);
+			int leap = run.jumpHeld().indexOf(true);
+			assertTrue(leap >= 0, what + ": the walker never pressed jump to leap: " + run);
+			assertFalse(run.grounded().get(leap), what + ": the leap left from the ground, not the hang: " + run);
+			// At walking pace the leap is a jump the pace cannot make, and the bot has
+			// no floor to fall back on: it hangs, the walking refusal keeps it clinging,
+			// and it never drops into the gap. The column cell is where it stays stuck.
+			var stuck = parkourWalk(s -> climbJumpOff(s, climbable), hang, new Point(-1, FEET_Y, 0), Pace.FASTEST,
+					Pace.WALK);
+			assertFalse(stuck.grounded().get(0), what + ": the stuck bot stood on the column, it never hung: " + stuck);
+			assertStuckOnTheTakeOff(stuck, what + " 3-out jump at WALK", hang);
 		}
 	}
 
@@ -3471,6 +3500,24 @@ class PathWalkerIT {
 		var run = parkourWalk(s -> windowPane(s, false, panes), new Point(0, FEET_Y, -4), goal, Pace.FASTEST,
 				Pace.FASTEST);
 		assertParkourWalk(run, "window panes diagonal at FASTEST", new Point(1, FEET_Y + 1, 1), true);
+		// The name is a two-by diagonal, not just a walk onto the pane's cell: a
+		// straight hop from the dx 1 slab lands the same cell (the sibling test's own
+		// move), and P2's time-based costs could flip that tie silently. Pin that the
+		// PARKOUR stride which lands on the pane's cell changed both axes off its
+		// take-off, the way the straight sibling pins its landing with
+		// points().contains.
+		int hop = -1;
+		for (int i = 1; i < run.moves().size(); i++) {
+			if (run.moves().get(i) == PathMove.PARKOUR && run.points().get(i).equals(goal)) {
+				hop = i;
+				break;
+			}
+		}
+		assertTrue(hop >= 0, "no PARKOUR hop onto the pane's cell " + goal + ": " + run);
+		var takeOff = run.points().get(hop - 1);
+		var landing = run.points().get(hop);
+		assertTrue(takeOff.x() != landing.x() && takeOff.z() != landing.z(),
+				"the hop onto the pane's cell was not diagonal: " + takeOff + " -> " + landing + " " + run);
 		assertNeverTouchedPanes(run, panes, "window panes diagonal at FASTEST");
 	}
 }
