@@ -31,7 +31,8 @@ import org.junit.jupiter.api.Test;
  * 7.15: scaffolding columns, walked like floors and climbed one level at a
  * time. Story 7.18: post cells and post moves, fences and walls passed beside.
  * Story 7.16: the parkour jumps, the diagonal gap and the head-hitter, on the
- * reach their {@code ParkourReachIT} measured.
+ * reach their {@code ParkourReachIT} measured, and its review package P1a: a
+ * parkour landing is come down through, never landed through.
  */
 class AStarSearchTest {
 
@@ -3908,6 +3909,133 @@ class AStarSearchTest {
 		var longer = search(sillWindow(2), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, far);
 		assertFalse(hops(longer, WINDOW_FROM, far), "a band past the capped reach was landed: " + points(longer));
 		assertEquals(List.of(), parkourJumps(longer), "a hop reached the cell centre only: " + List.of(longer.moves()));
+	}
+
+	// Story 7.16 review P1a (T1, T2): a parkour landing is come down through,
+	// never landed through.
+
+	@Test
+	void aParkourDropIsRefusedThroughAWalledLandingColumn() {
+		// The triage's T1 grid: the body stands at (0, 5, 0) on a column of stone, a
+		// void column at x 1, and the landing column at x 2 rises to y 2 with a stone
+		// cap from y 6: the ledge at (2, 3, 0) is two levels down, its feet and head
+		// open, but the shaft it lies in closes at the take-off's own head. Before
+		// P1a every pace offered this as one PARKOUR stride onto the ledge: the arc's
+		// head flies into the unread stone and the walk follows it off the ledge. The
+		// stride is now refused and the void leaves no other way over.
+		var grid = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0)
+				.solid(2, 6, 0, 2, 10, 0);
+		var from = new Point(0, 5, 0);
+		var landing = new Point(2, 3, 0);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, landing);
+			var message = "a drop was landed through a cap at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(), parkourJumps(result), message);
+			assertFalse(result.reached(), message);
+		}
+		// And the same column with no data instead of stone above the take-off's head
+		// stops the arc as every other unscanned column does.
+		var unknown = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0)
+				.set(Cell.BLOCKED, 2, 7, 0, 2, 7, 0);
+		for (var pace : Pace.values()) {
+			var result = search(unknown, PathRule.ANY, pace, from, landing);
+			assertEquals(List.of(), parkourJumps(result),
+					"a drop was landed under no data at " + pace + ": " + points(result));
+			assertFalse(result.reached(), "a drop was crossed under no data at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves()));
+		}
+	}
+
+	@Test
+	void aDropDownAnOpenLandingColumnIsStillTaken() {
+		// P1a's control: the same drop with the cap gone, so the column stands open
+		// past
+		// the take-off's head, is crossed in one stride as it always was: the 7.4 gap
+		// jump wins it (the parkour arc costs the same), at every pace and its cell
+		// distance.
+		var grid = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0);
+		var from = new Point(0, 5, 0);
+		var landing = new Point(2, 3, 0);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, landing);
+			var message = "the open drop was not crossed at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(from, landing), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(result.moves()), message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
+		}
+	}
+
+	@Test
+	void aDropStillPassesUnderASolidBlockAboveItsTakeOffHead() {
+		// The guard asks the landing column open up to the take-off's head, level 6 of
+		// the shaft, and nothing higher: stone standing one above it leaves the body
+		// its
+		// full 1.8 under the block, so a sprinting body still comes down on the ledge,
+		// hopped as one PARKOUR stride at its cell distance (the 7.4 gap cannot: its
+		// columnOpen reads one level higher than this model needs to). A walking body
+		// clears no capped jump, the block's does included (Story 7.16's A2 policy).
+		var grid = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0)
+				.solid(2, 7, 0, 2, 7, 0);
+		var from = new Point(0, 5, 0);
+		var landing = new Point(2, 3, 0);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(grid, PathRule.ANY, pace, from, landing);
+			var message = "the drop was not hopped under the block at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(from, landing), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
+		}
+	}
+
+	@Test
+	void aDiagonalHopIsRefusedOntoATrapdoorLeafsCell() {
+		// The triage's T2 grid: the (2,2) diagonal of the void corner onto (3, 1, 3),
+		// the
+		// landing's head cell holding an open trapdoor. Before P1a the hop was offered:
+		// the landing's two cells were only asked to be passable, and a leaf is, and
+		// the
+		// body came down onto the plate. The walked diagonal of the very same corner
+		// never did (its {@code clear} asks plain air); the hop now asks them the same.
+		// The corner is still gone round on foot.
+		assertNoDiagonalHop(diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 3, 2, 3),
+				"a trapdoor over the landing's head");
+		// The very same, one level lower: a leaf standing over the landing's feet is no
+		// place to land either.
+		assertNoDiagonalHop(diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 3, 1, 3),
+				"a trapdoor over the landing's feet");
+	}
+
+	@Test
+	void aDiagonalHopOntoAClearHeadStillStands() {
+		// P1a's control: the same field and the same trapdoor, hanging one column past
+		// the landing: the (2,2) diagonal's landing is open air feet and head, and the
+		// stride is still hopped for exactly its distance.
+		var grid = diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 4, 2, 3);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		assertEquals(List.of(DIAGONAL_FROM, DIAGONAL_CORNER), points(result),
+				"the clear diagonal was not hopped: " + points(result) + " " + List.of(result.moves()));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"wrong moves: " + points(result));
+		assertEquals(parkourCost(Pace.FASTEST, Math.hypot(2, 2)), result.cost(), 1e-9, "wrong cost: " + points(result));
+	}
+
+	@Test
+	void abandLandingStillKeepsItsPost() {
+		// P1a's exception, Package A6's band: a diagonal coming down beside a pane
+		// strip
+		// stands with its feet in the post's own cell, which no {@code clear} of plain
+		// air would ever allow. The guard leaves band landings alone: the (2,2)
+		// diagonal
+		// onto the window's edge is still hopped for exactly its distance.
+		var landing = new Point(3, 2, 0);
+		var result = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
+		var message = "the band landing was refused: " + points(result) + " " + List.of(result.moves());
+		assertEquals(List.of(WINDOW_FROM, landing), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+		assertEquals(parkourCost(Pace.FASTEST, Math.hypot(2, 2)), result.cost(), 1e-9, message);
 	}
 
 	@Test
