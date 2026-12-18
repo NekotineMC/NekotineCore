@@ -387,10 +387,11 @@ public final class PathWalker {
 	 * it still, in blocks. The arc keeps the sideways offset the take-off had, and
 	 * the landing is one block, which holds the body's box with half a block minus
 	 * {@link BlockModel#BODY_HALF_WIDTH} to spare at each edge: a body aligned
-	 * within this much of the line, which runs through the landing's centre, comes
-	 * down inside the landing's block. {@code ParkourReachIT} pressed jump exactly
-	 * on it; a body standing at the take-off block's centre is on it too, so this
-	 * only lets a drifted body back onto the line.
+	 * within this much of the line, which runs from the take-off block's centre to
+	 * the landing's aim (its band's middle once a post bands it, Story 7.16's
+	 * Package B6a), comes down inside the landing's block. {@code ParkourReachIT}
+	 * pressed jump exactly on it; a body standing at the take-off block's centre is
+	 * on it too, so this only lets a drifted body back onto the line.
 	 */
 	public static final double HOP_ALIGNMENT = 0.2;
 
