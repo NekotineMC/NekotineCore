@@ -682,13 +682,15 @@ public final class PathWalker {
 	 * A copied path: feet block positions, read-only, which points are sneak
 	 * points, which are climb points, which are parkour hops, which of those a
 	 * ceiling caps and which of those a wall pillar stands in the way of (the neo
-	 * to swing round it), and which are aimed off their block centre because they
-	 * pass a post or stand on a leaf (their aim, the axis the band runs across, and
-	 * the band they must stay in).
+	 * to swing round it), which are aimed off their block centre because they pass
+	 * a post or stand on a leaf (their aim, the axis the band runs across, and the
+	 * band they must stay in), and which parkour landings the walker finds
+	 * unbandable on their take-off side (the hop to a point whose cell an aim would
+	 * leave inside a post) and so must be refused on the take-off.
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
-			boolean[] aimed, boolean[] alongX, double[] gapLo, double[] gapHi, boolean reaches) {
+			boolean[] aimed, boolean[] alongX, double[] gapLo, double[] gapHi, boolean[] unflyable, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -733,6 +735,16 @@ public final class PathWalker {
 				return true;
 			}
 			return Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]) > PARKOUR_WALK_REACH;
+		}
+
+		/**
+		 * Whether point {@code i} is a parkour landing the walker cannot aim: its cell
+		 * holds a post, but the take-off's side of it has no gap to stand in (Story
+		 * 7.16's Package C, review W4). An aim there would put the body inside the
+		 * post, so the leap to it is refused STUCK on the take-off.
+		 */
+		boolean hopUnflyable(int i) {
+			return unflyable[i];
 		}
 
 		/**
@@ -1071,12 +1083,14 @@ public final class PathWalker {
 		if (cursor == last && arrived(location, level, onGround) && !newerGoalPending()) {
 			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
 		}
-		if (track.gapNeedsSprint(cursor) && !canSprintForGaps()
+		if ((track.hopUnflyable(cursor) || track.gapNeedsSprint(cursor) && !canSprintForGaps())
 				&& (onGround || climbTakeOff(location, level, onGround))) {
 			// Never jump a gap or a parkour hop the body cannot clear: stop on the
 			// take-off. A body hanging in a column is stopped the same way, and the
 			// released keys leave it to slide down the rungs it came off, never to fall
-			// into the columns of a leap it has no pace for.
+			// into the columns of a leap it has no pace for. A hop onto a post cell the
+			// walker cannot band on the take-off's side is refused at every pace: an aim
+			// would stand the body inside the post (Story 7.16's Package C, review W4).
 			return finish(WalkStatus.STUCK);
 		}
 		followLine(location, level, onGround);
@@ -1382,13 +1396,14 @@ public final class PathWalker {
 		var alongX = new boolean[n];
 		var gapLo = new double[n];
 		var gapHi = new double[n];
+		var unflyable = new boolean[n];
 		for (int i = 0; i < n; i++) {
 			ax[i] = xs[i] + 0.5;
 			az[i] = zs[i] + 0.5;
 		}
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
 		aimLeaves(blocks, world, xs, ys, zs, aimed, alongX, gapLo, gapHi);
-		aimPosts(blocks, xs, ys, zs, parkour, aimed, alongX, gapLo, gapHi);
+		aimPosts(blocks, xs, ys, zs, parkour, aimed, alongX, gapLo, gapHi, unflyable);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
 		// The aims are written first: a neo is detected along the line the body
 		// actually flies, which is the landing's aim, not its cell centre (a post or
@@ -1399,7 +1414,7 @@ public final class PathWalker {
 		var neos = neoHops(blocks, xs, ys, zs, parkour, ax, az);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour, neos);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, alongX, gapLo,
-				gapHi, path.canReachFinalPoint());
+				gapHi, unflyable, path.canReachFinalPoint());
 	}
 
 	/**
@@ -1651,14 +1666,21 @@ public final class PathWalker {
 	 * walk along a strip the body was aimed onto stays on its side. With no such
 	 * side, nothing around the post is aimed, and the body walks to the block
 	 * centres as to any other point. A {@link PathMove#PARKOUR} landing's own point
-	 * (Story 7.16's Package B6a) breaks both rules the way {@code AStarSearch}
-	 * banded it: the axis is the one the hop flies along, its dominant one with a
-	 * tie along x as the search chooses it, the side is the one toward the
-	 * take-off, and only a next point walking along the strip (never one stepping
-	 * further along the flight) joins the move's ends.
+	 * (Story 7.16's Package B6a, corrected by review W4) breaks those rules the way
+	 * {@code AStarSearch}'s A6 banded it: the axis is the one the hop flies along,
+	 * its dominant one with a tie along x as the search chooses it, the side is the
+	 * one toward the take-off, and the band is judged on the landing alone — never
+	 * folded with the next strip point, and never taken from the posts' far side. A
+	 * block beside the strip's next cell therefore cannot flip a band the search
+	 * measured: the landing keeps the take-off-side band, and that next cell is
+	 * left to its own pass, narrowed to the landing's band only where the two share
+	 * a body's width of room. Where the landing alone has no take-off-side band,
+	 * the walker and A6 disagree and no aim fits (an aim at the cell's centre
+	 * stands the body inside the post), so the hop is marked unflyable and the
+	 * take-off refuses it STUCK rather than fly the body through the pane.
 	 */
 	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour, boolean[] aimed,
-			boolean[] alongX, double[] gapLo, double[] gapHi) {
+			boolean[] alongX, double[] gapLo, double[] gapHi, boolean[] unflyable) {
 		int n = xs.length;
 		var location = body.getLocation();
 		var feet = new Shape[n];
@@ -1718,6 +1740,33 @@ public final class PathWalker {
 			} else {
 				first = 1;
 			}
+			if (landing) {
+				// Story 7.16's Package C (review W4): a hop landing is banded on the
+				// take-off's side, judged on the landing alone. A6 measures that side's
+				// gap off the landing's own posts and floor, so an obstacle beside the
+				// strip's next cell must not flip the aim to the posts' far side (which
+				// would fly the body through them) nor leave it unaimed. The next point
+				// walking along the strip narrows the band only where its own take-off
+				// side shares a body's width of room; a point whose side is blocked is
+				// left to its own pass. With no take-off-side band on the landing alone
+				// the walker and A6 disagree and no aim fits (the cell's centre is inside
+				// the post), so the hop is unflyable and its take-off refuses it.
+				double[] alone = sideBandAt(blocks, feet, head, below, xs, ys, zs, i, lateral, along, first);
+				if (alone == null) {
+					unflyable[i] = true;
+					continue;
+				}
+				aimPoint(i, alone, along, aimed, alongX, gapLo, gapHi);
+				if (out >= 0) {
+					double[] next = sideBandAt(blocks, feet, head, below, xs, ys, zs, i + 1, lateral, along, first);
+					if (next != null
+							&& Math.min(alone[1], next[1]) - Math.max(alone[0], next[0]) >= BlockModel.POST_SLACK) {
+						aimPoint(i + 1, new double[]{Math.max(alone[0], next[0]), Math.min(alone[1], next[1])}, along,
+								aimed, alongX, gapLo, gapHi);
+					}
+				}
+				continue;
+			}
 			double[] band = null;
 			double[][] bands = new double[2][];
 			for (int s = 0; s < 2; s++) {
@@ -1751,14 +1800,17 @@ public final class PathWalker {
 			}
 			if (bands[0] == null) {
 				band = bands[1];
-			} else if (bands[1] == null || landing
-					|| fitsTheAims(bands[0], i, in, out, along, aimed, alongX, gapLo, gapHi)) {
+			} else if (bands[1] == null || fitsTheAims(bands[0], i, in, out, along, aimed, alongX, gapLo, gapHi)) {
 				band = bands[0];
 			} else if (fitsTheAims(bands[1], i, in, out, along, aimed, alongX, gapLo, gapHi)) {
 				band = bands[1];
 			} else {
 				band = bands[0];
 			}
+			// Review W4: this fallback to the posts' other side is only ever reached by a
+			// plain walk-through post. A hop landing is banded above, on its take-off's
+			// side judged on the landing alone, and never falls across to the far band -
+			// so an aim is never taken through the pane it just landed beside.
 			if (band == null) {
 				continue;
 			}
@@ -1770,6 +1822,13 @@ public final class PathWalker {
 						&& Math.min(gapHi[e], band[1]) - Math.max(gapLo[e], band[0]) >= BlockModel.POST_SLACK) {
 					gapLo[e] = Math.max(gapLo[e], band[0]);
 					gapHi[e] = Math.min(gapHi[e], band[1]);
+				} else if (parkour[e] && isLeap(xs, zs, e, parkour)) {
+					// Review W4: the strip point after a hop landing never moves that
+					// landing's aim. A landing is banded on its take-off's side, judged on
+					// the landing alone, so a walk band that does not share it - the far
+					// side of the same post - must not replace it and aim the body through
+					// the pane it just landed beside.
+					continue;
 				} else {
 					aimed[e] = true;
 					alongX[e] = along;
@@ -1777,6 +1836,51 @@ public final class PathWalker {
 					gapHi[e] = band[1];
 				}
 			}
+		}
+	}
+
+	/**
+	 * The band the take-off's side {@code off} of a post leaves at a single point
+	 * {@code e} (Story 7.16's Package C, review W4): the side column must hold, and
+	 * {@link BlockModel#postGap} of {@code e}'s own posts and floor must leave a
+	 * range of at least {@link BlockModel#POST_SLACK} at the move's lateral cell
+	 * {@code lateral}. The landing's aim is judged on this alone, never folded with
+	 * a neighbouring point, so an obstacle beside a neighbour cannot flip a band A6
+	 * measured on the landing's own cells.
+	 */
+	private static double[] sideBandAt(LineBlocks blocks, Shape[] feet, Shape[] head, Shape[] below, int[] xs, int[] ys,
+			int[] zs, int e, double lateral, boolean along, int off) {
+		int ox = along ? 0 : off;
+		int oz = along ? off : 0;
+		if (!passesSide(blocks, xs[e] + ox, ys[e], zs[e] + oz)) {
+			return null;
+		}
+		var gap = BlockModel.postGap(feet[e].reading().kind() == Kind.POST ? feet[e].footprint() : null,
+				head[e].reading().kind() == Kind.POST ? head[e].footprint() : null, below[e].footprint(), along, off);
+		if (gap == null) {
+			return null;
+		}
+		double lo = lateral + gap[0];
+		double hi = lateral + gap[1];
+		return hi - lo >= BlockModel.POST_SLACK ? new double[]{lo, hi} : null;
+	}
+
+	/**
+	 * Aims one point at a band: it keeps the intersection with a leaf or an earlier
+	 * post already aimed across the same axis, and takes this band otherwise (Story
+	 * 7.16's Package B1's aim machinery, shared with the strip walk).
+	 */
+	private static void aimPoint(int e, double[] band, boolean along, boolean[] aimed, boolean[] alongX, double[] gapLo,
+			double[] gapHi) {
+		if (aimed[e] && alongX[e] == along
+				&& Math.min(gapHi[e], band[1]) - Math.max(gapLo[e], band[0]) >= BlockModel.POST_SLACK) {
+			gapLo[e] = Math.max(gapLo[e], band[0]);
+			gapHi[e] = Math.min(gapHi[e], band[1]);
+		} else {
+			aimed[e] = true;
+			alongX[e] = along;
+			gapLo[e] = band[0];
+			gapHi[e] = band[1];
 		}
 	}
 

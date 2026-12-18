@@ -4668,4 +4668,49 @@ class PathWalkerTest {
 		body.at(2.5, 0, 4.5);
 		assertEquals(WalkStatus.ARRIVED, step(walker));
 	}
+
+	// Story 7.16 Package C (review W4): a parkour hop's landing is banded on the
+	// take-off's side, judged on the landing alone. A block beside the strip's
+	// next cell must neither flip the landing to the posts' far side (which would
+	// fly the body through them) nor leave it unaimed; and where the landing
+	// itself has no take-off-side band, the hop is refused STUCK on the take-off.
+
+	@Test
+	void aHopLandingKeepsItsBandWhenTheNextStripsSideCellIsBlocked() {
+		// Review W4: {@code (2 0 1)} is the side cell of the walk that follows the
+		// hop ({@code (3 0 1)}), not of the landing. A6 measured the landing's band
+		// off the landing's own cells, so blocking that neighbour must leave the
+		// landing aimed on its take-off's side; the old fold-both-ends rule would
+		// instead drop the near band (the neighbour failed it) and aim the landing
+		// past the panes.
+		windowStrip();
+		blocked.add("2 0 1");
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 1, 3, 0, 2), Set.of(2)));
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the seam");
+		body.at(1.5 + PathWalker.GAP_TAKEOFF, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "no jump on the band's seam");
+		body.onGround = false;
+		body.at(2.2, 0.3, 0.2);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(movement(body.applied())), 1e-3,
+				"a block beside the next strip cell flipped the landing past the panes");
+	}
+
+	@Test
+	void aHopOntoAPostCellUnbandableOnItsTakeOffSideIsRefusedStuck() {
+		// Review W4: {@code (2 0 0)} is the landing's own take-off-side cell, so no
+		// band fits on the side the hop came from - an aim would stand the body
+		// inside the pane. The walker marks the hop unflyable and stops, neutral, on
+		// the take-off rather than falling back to the posts' far side and flying
+		// through them.
+		windowStrip();
+		blocked.add("2 0 0");
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 1, 3, 0, 2), Set.of(2)));
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.STUCK, step(walker), "a body flew a hop onto a post cell it could not band beside");
+		assertEquals(NEUTRAL, body.applied());
+	}
 }
