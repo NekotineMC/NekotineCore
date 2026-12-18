@@ -3333,10 +3333,13 @@ class AStarSearchTest {
 	@Test
 	void noParkourHopOverAColumnTheRuleForbids() {
 		// The matrix's Rule forbids row, for both kinds: the sweep asks the rule about
-		// every column it flies, at the feet level and the two above it, and about the
-		// landing, and no hop crosses a cell the rule refuses.
+		// every column it flies, at the two levels the body's feet pass, and about the
+		// landing, and no hop crosses a cell the rule refuses. Story 7.16's review T9
+		// re-pins this list: (2, 3, 2) is gone, the block above the head being no feet
+		// level a rule stands on (a straight gap never asked it either), only the
+		// ceiling the arc reads.
 		for (var forbidden : List.of(new Point(1, 1, 2), new Point(2, 1, 1), new Point(2, 1, 3), new Point(2, 2, 2),
-				new Point(2, 3, 2), DIAGONAL_CORNER)) {
+				DIAGONAL_CORNER)) {
 			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
 			var result = search(diagonalGap(2, 2), rule, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
 			assertFalse(hops(result, DIAGONAL_FROM, DIAGONAL_CORNER),
@@ -3352,6 +3355,67 @@ class AStarSearchTest {
 					"flew the gap over " + forbidden + ", which the rule forbids: " + points(result));
 			assertFalse(result.reached(),
 					"crossed the corridor over " + forbidden + ", which the rule forbids: " + points(result));
+		}
+	}
+
+	// Story 7.16's review package P3: the diagonal sweep is decided by its
+	// cheap geometry first, so an open floor costs no read and no rule ask
+	// for the columns it never flies, and a hop's columns are asked at the
+	// two levels its feet pass.
+
+	/**
+	 * A rule that allows every position and records each one it is asked about,
+	 * once per cell (the search caches its answer).
+	 */
+	private static PathRule recording(List<Point> asked) {
+		return (view, x, y, z) -> {
+			asked.add(new Point(x, y, z));
+			return true;
+		};
+	}
+
+	@Test
+	void aDiagonalSweepOverAnOpenFloorAsksTheRuleForNoColumnItFlies() {
+		// Review T8: on open floor every swept column is ground, so the void
+		// mask drops each (a, b) rectangle before its sweep is read. None of
+		// its 74 columns costs a rule ask, an arc read or a node slot. What
+		// the search does ask about is where a move stands the body or passes
+		// through it, and on a floor with no gap, no column and no post, every
+		// such cell is a feet cell: no ask above the level the body walks on,
+		// which is what the diagonal sweep used to add at feet +1 and +2
+		// (review T9).
+		var from = new Point(1, 1, 1);
+		var to = new Point(8, 1, 8);
+		var asked = new ArrayList<Point>();
+		var result = search(new Grid(9, 9), recording(asked), Pace.FASTEST, from, to);
+		assertTrue(result.reached(), "the open floor was not crossed: " + points(result));
+		assertAdjacent(result);
+		assertFalse(List.of(result.moves()).contains(PathMove.PARKOUR),
+				"a corner of an open floor was hopped: " + points(result));
+		assertFalse(asked.isEmpty(), "the search asked the rule for nothing at all");
+		for (var at : asked) {
+			assertTrue(at.y() <= 1, "the rule was asked above the body's feet, at " + at);
+		}
+	}
+
+	@Test
+	void aDiagonalHopAsksTheRuleForTheLevelsTheBodyPasses() {
+		// Review T9, with the sweep actually run: the (2,2) hop over the void
+		// flies the columns between the islands, and the rule is asked about
+		// each of them at the feet level and the head level, like a straight
+		// gap's columns (AStarSearch#gapsAllowed). The block over the head is
+		// the arc's ceiling, read by ceilingRise and never a feet level a rule
+		// stands on: (2, 3, 2) is not asked.
+		var asked = new ArrayList<Point>();
+		var result = search(diagonalGap(2, 2), recording(asked), Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		var message = "the (2,2) hop over the void: " + points(result) + " " + List.of(result.moves());
+		assertEquals(List.of(DIAGONAL_FROM, DIAGONAL_CORNER), points(result), "not hopped: " + message);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+		assertTrue(asked.contains(new Point(2, 1, 2)), "the swept column was never asked: " + asked);
+		assertTrue(asked.contains(new Point(2, 2, 2)), "the swept column's head was never asked: " + asked);
+		assertFalse(asked.contains(new Point(2, 3, 2)), "the block above the head was asked: " + asked);
+		for (var at : asked) {
+			assertTrue(at.y() >= 1 && at.y() <= 2, "the rule was asked outside the levels the hop passes, at " + at);
 		}
 	}
 

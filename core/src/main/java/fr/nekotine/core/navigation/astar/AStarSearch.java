@@ -470,6 +470,14 @@ final class AStarSearch {
 
 	private int gz;
 
+	/**
+	 * Story 7.16's review T8: the 4×4 columns of the {@link #diagonalParkour}
+	 * direction being read, as bits {@code a * 4 + b}, of those whose row under the
+	 * body is air or water, which are all a diagonal hop can call void. -1 before
+	 * the direction has been read.
+	 */
+	private int sweptVoids = -1;
+
 	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight) {
 		this.grid = new PassageGrid(grid, view, rule);
 		this.view = view;
@@ -1515,6 +1523,9 @@ final class AStarSearch {
 			if (leavesThroughABlockedFace(x, y, z, x + sx, z + sz)) {
 				continue;
 			}
+			// The mask is the direction's: its sixteen columns read once, shared by every
+			// (a, b) rectangle below (see {@link #sweptVoid}).
+			sweptVoids = -1;
 			for (int a = 1; a <= 3; a++) {
 				for (int b = 1; b <= 3; b++) {
 					if (a <= 2 || b <= 2) {
@@ -1526,10 +1537,63 @@ final class AStarSearch {
 	}
 
 	/**
+	 * Story 7.16's review T8: the cheap geometry that decides a diagonal hop before
+	 * its sweep is read. A column is void only where the row under the body is air
+	 * or water ({@link #fliesOver}), so a swept rectangle with no such column holds
+	 * no gap to fly, and {@link #diagonalHop} would drop it at the end of a full
+	 * sweep: 196 columns of an open floor per expansion, each with its reads and
+	 * the rule slots its cells allocate. The direction's sixteen columns are read
+	 * once, on the first ask.
+	 *
+	 * @param x
+	 *            the take-off's x
+	 * @param y
+	 *            the body's feet level
+	 * @param z
+	 *            the take-off's z
+	 * @param sx
+	 *            the hop's direction along x
+	 * @param sz
+	 *            its direction along z
+	 * @param a
+	 *            the landing's cells along x
+	 * @param b
+	 *            its cells along z
+	 * @return whether any column between the two, the take-off's and the landing's
+	 *         own aside, is air or water under the body
+	 */
+	private boolean sweptVoid(int x, int y, int z, int sx, int sz, int a, int b) {
+		if (sweptVoids < 0) {
+			int mask = 0;
+			for (int i = 0; i < 4; i++) {
+				for (int j = 0; j < 4; j++) {
+					var under = grid.cell(x + i * sx, y - 1, z + j * sz);
+					if (under == Cell.OPEN || under == Cell.LIQUID) {
+						mask |= 1 << (i * 4 + j);
+					}
+				}
+			}
+			sweptVoids = mask;
+		}
+		for (int i = 0; i <= a; i++) {
+			for (int j = 0; j <= b; j++) {
+				if ((i != 0 || j != 0) && (i != a || j != b) && (sweptVoids & 1 << (i * 4 + j)) != 0) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * One diagonal parkour landing: the columns between the take-off and (a, b)
 	 * cells away on the axes (sx, sz), and the landing itself, which the body
 	 * stands in with both its cells in plain air unless they hold the post it stops
-	 * beside.
+	 * beside. Story 7.16's review T8 orders the checks by what they cost: the reach
+	 * and the landing's own cells, then the void mask, then the band the landing
+	 * stands in, and only then the sweep; its rule asks come once every column is
+	 * cleared, and at the two levels the body's feet pass (review T9, as
+	 * {@link #gapsAllowed} asks a straight gap's).
 	 */
 	private void diagonalHop(int current, int x, int y, int z, int sx, int sz, int a, int b, double floor,
 			double takeOffRise) {
@@ -1541,17 +1605,28 @@ final class AStarSearch {
 		int lz = z + b * sz;
 		int hx = a >= b ? sx : 0;
 		int hz = b >= a ? sz : 0;
-		var gap = postBand(lx, y, lz, hx, hz);
-		if (landing(lx, y, lz) != y || !allowed(lx, y, lz) || !leafLanding(hx, hz, lx, y, lz)
-				|| !parkourStand(lx, y, lz) && gap == null) {
+		if (landing(lx, y, lz) != y || !leafLanding(hx, hz, lx, y, lz) || !sweptVoid(x, y, z, sx, sz, a, b)) {
 			// Same level only: the floor under the landing is the take-off's own. And
 			// never a column: a jump lands where a body stands, not in rungs to hang in.
 			// A landing on a leaf alone is kept to the leaf's near edge, the hop's
-			// dominant axis choosing it (Story 7.16's Package A5), and a landing beside a
-			// post to the band its posts leave toward the take-off (Package A6).
+			// dominant axis choosing it (Story 7.16's Package A5). And no void column in
+			// the swept rectangle is no gap to fly, so the sweep is not read at all
+			// (Story 7.16's review T8).
 			return;
 		}
-		if (gap == null && !clear(lx, y, lz)) {
+		double band = 0;
+		boolean strip = false;
+		if (!parkourStand(lx, y, lz)) {
+			// A landing beside a post is kept to the band its posts leave toward the
+			// take-off (Story 7.16's Package A6), asked for only once the cell proves no
+			// place to stand: a post is not passable, so the two never hold at once.
+			var gap = postBand(lx, y, lz, hx, hz);
+			if (gap == null) {
+				return;
+			}
+			band = bandOffset(gap, hx != 0 ? hx : hz);
+			strip = true;
+		} else if (!clear(lx, y, lz)) {
 			// Story 7.16's review T2: the body comes down in the landing's own column, so
 			// the two cells it stands in must be plain air, as the walked diagonal of the
 			// very same corner asks them. A top-half trapdoor's leaf (or any other faced
@@ -1560,11 +1635,15 @@ final class AStarSearch {
 			// postEnd already leaves it nothing but air and posts.
 			return;
 		}
-		double band = gap == null ? 0 : bandOffset(gap, hx != 0 ? hx : hz);
+		if (!allowed(lx, y, lz)) {
+			return;
+		}
 		double rise = takeOffRise;
 		int walls = 0;
 		int platforms = 0;
 		int voids = 0;
+		// The columns the sweep clears, to ask the rule about once the hop stands.
+		int swept = 0;
 		for (int i = 0; i <= a; i++) {
 			for (int j = 0; j <= b; j++) {
 				if (i == 0 && j == 0 || i == a && j == b) {
@@ -1592,7 +1671,7 @@ final class AStarSearch {
 					// box swings past, the one blocked column a neo clears. A leaf, a
 					// door, a post: no jump passes through one (Story 7.15's rule).
 					continue;
-				} else if (gap != null && fliesTheStrip(cx, y, cz, lx, lz, hx, hz)) {
+				} else if (strip && fliesTheStrip(cx, y, cz, lx, lz, hx, hz)) {
 					// The strip the body lands in: its posts stand along the flight, and the
 					// box flies the gap it will walk on, as the Secretariat's diagonal reaches
 					// its window (Story 7.16's Package A6). The ceiling over it still caps.
@@ -1605,14 +1684,13 @@ final class AStarSearch {
 					return;
 				}
 				rise = Math.min(rise, column);
-				if (!allowed(cx, y, cz) || !allowed(cx, y + 1, cz) || !allowed(cx, y + 2, cz)) {
-					return;
-				}
+				swept |= 1 << (i * 4 + j);
 			}
 		}
 		if (voids == 0) {
 			// A corner is no jump: where nothing is void under the line, the body walks
-			// the diagonal, and a hop priced as a jump would be the cheaper lie.
+			// the diagonal, and a hop priced as a jump would be the cheaper lie. The mask
+			// only promised a column could be void; the sweep is what found none.
 			return;
 		}
 		if (walls > 0 || platforms > 0
@@ -1630,6 +1708,19 @@ final class AStarSearch {
 		double apex = Math.min(rise, ceilingRise(lx, lz, y, floor));
 		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset + band)) {
 			return;
+		}
+		// The rule is the last word, on a flight the map and the reach already allow
+		// (Story 7.16's review T8): only the columns the sweep cleared, at the two
+		// levels the body's feet pass, y and y+1, as {@link #gapsAllowed} asks a
+		// straight gap's (review T9: the block over the head is a ceiling the arc
+		// reads, no feet level a rule stands on).
+		for (int bits = swept; bits != 0; bits &= bits - 1) {
+			int bit = Integer.numberOfTrailingZeros(bits);
+			int cx = x + (bit >> 2) * sx;
+			int cz = z + (bit & 3) * sz;
+			if (!allowed(cx, y, cz) || !allowed(cx, y + 1, cz)) {
+				return;
+			}
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, offset * gapCostPerBlock);
 	}
