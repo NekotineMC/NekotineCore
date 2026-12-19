@@ -626,14 +626,26 @@ class PathFinderIT {
 					var where = gap + "-block gap" + (up ? " up" : "") + ": " + points(path);
 					if (gap <= (up ? 2 : 3)) {
 						assertTrue(path.canReachFinalPoint(), "not jumped, " + where);
+						// Story 7.16's P2 costs every flight its measured 11 ticks at any
+						// length, so a narrow gap may be crossed on the diagonal that also
+						// saves steps: the lane is hopped once, from a take-off before the
+						// edge onto the floor past the gap.
 						var moves = moves(path);
-						assertEquals(1, moves.stream().filter(m -> m == PathMove.GAP_JUMP).count(), where);
-						int jump = moves.indexOf(PathMove.GAP_JUMP);
+						var jumps = new ArrayList<Integer>();
+						for (int i = 0; i < moves.size(); i++) {
+							if (moves.get(i) == PathMove.GAP_JUMP || moves.get(i) == PathMove.PARKOUR) {
+								jumps.add(i);
+							}
+						}
+						assertEquals(1, jumps.size(), "not hopped once, " + where);
+						int jump = jumps.get(0);
 						var landing = points(path).get(jump);
 						var takeOff = points(path).get(jump - 1);
-						assertEquals(structure.cz - 1, takeOff.z(), "not from the edge, " + where);
+						assertTrue(takeOff.z() <= structure.cz - 1, "not from before the edge, " + where);
 						assertEquals(FEET_Y, takeOff.y(), where);
-						assertEquals(new Point(takeOff.x(), ly, structure.cz + gap), landing, where);
+						assertTrue(landing.z() >= structure.cz + gap, "short of the gap, " + where);
+						assertTrue(Math.abs(landing.x() - structure.cx) <= 1, "off the lane, " + where);
+						assertEquals(ly, landing.y(), "landed off the level, " + where);
 					} else {
 						assertFalse(path.canReachFinalPoint(), "jumped, " + where);
 						assertFalse(moves(path).contains(PathMove.GAP_JUMP), where);
@@ -754,7 +766,14 @@ class PathFinderIT {
 			assertTrue(walking.canReachFinalPoint(), "no detour at walking pace: " + points(walking));
 			assertWalkedOrHopped(walking);
 			assertFalse(moves(walking).contains(PathMove.GAP_JUMP), "jumped at walking pace: " + points(walking));
-			assertTrue(points(walking).stream().anyMatch(p -> p.x() >= structure.cx + 6 && p.z() == structure.cz),
+			// Story 7.16's P2: a flight costs its 11 ticks whatever the pace, so the
+			// walking body crosses the trench at the bridge's near corner on two
+			// diagonal strides instead of walking the bridge's length: the detour
+			// still ends on the bridge (x 6..8, dz 0..1), just hops onto its corner.
+			assertTrue(moves(walking).contains(PathMove.PARKOUR), "the bridge end was walked: " + points(walking));
+			assertTrue(
+					points(walking).stream().anyMatch(
+							p -> p.x() >= structure.cx + 6 && p.z() >= structure.cz && p.z() <= structure.cz + 1),
 					"not over the bridge: " + points(walking));
 			var fastest = findAt(structure, s -> {
 			}, 0, -5, 0, FEET_Y, 5, Pace.FASTEST);
@@ -853,7 +872,9 @@ class PathFinderIT {
 				assertTrue(path.canReachFinalPoint(), "no path at step height " + height);
 				costs[i] = ((SearchStats) path).getCost();
 			}
-			assertEquals(8 + 1, costs[0], 1e-9, "the step is not jumped at the vanilla step height");
+			// Story 7.16's P2 costs the jumped step its measured 8-tick climb (1.7264
+			// walk units) against the walked step's one block.
+			assertEquals(7 + 1.7264, costs[0], 1e-9, "the step is not jumped at the vanilla step height");
 			assertEquals(8, costs[1], 1e-9, "the step is not walked at step height 1.1");
 		} finally {
 			clear(structure);

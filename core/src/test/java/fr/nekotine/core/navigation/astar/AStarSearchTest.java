@@ -870,20 +870,22 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aDiagonalStepUpCostsSqrtTwoPlusOne() {
-		// 1-high pillars at (1,1) and (2,1): a diagonal step onto (1,1), then a
-		// walk to (2,1), costs sqrt(2) + 1 + 1. The way round (1,1), two walks and a
-		// straight step, costs 4, so the extra cost at (1,1) that flips the path is
-		// 2 - sqrt(2), about 0.586 (1 if a diagonal step cost 2).
+	void aDiagonalStepUpCostsItsClimb() {
+		// 1-high pillars at (1,1) and (2,1): a diagonal step onto (1,1) is a jumped
+		// rise, so it costs its flat 8-tick climb, and a walk to (2,1) one more. The
+		// way round (1,1), two walks and the same 8-tick step straight up, costs one
+		// walk less: the extra cost at (1,1) that flips the path is exactly one
+		// block (Story 7.16's P2, where the step rose sqrt(2) + 1 against a round
+		// way of 4).
 		var grid = new Grid(2, 2).solid(1, 1, 1, 1, 1, 1).solid(2, 1, 1, 2, 1, 1);
 		var from = new Point(0, 1, 0);
 		var to = new Point(2, 2, 1);
 		var pillar = new Point(1, 2, 1);
-		var over = search(grid, costAt(pillar, 0.55), from, to);
+		var over = search(grid, costAt(pillar, 0.95), from, to);
 		assertTrue(over.reached());
 		assertEquals(List.of(from, pillar, to), points(over), "the diagonal step is priced too high");
 		assertEquals(PathMove.STEP_UP, over.moves()[1]);
-		var around = search(grid, costAt(pillar, 0.65), from, to);
+		var around = search(grid, costAt(pillar, 1.05), from, to);
 		assertTrue(around.reached());
 		assertAdjacent(around);
 		assertFalse(points(around).contains(pillar), "the diagonal step is priced too low: " + points(around));
@@ -1115,6 +1117,11 @@ class AStarSearchTest {
 					List.of(from, new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 6), new Point(0, 1, 7), to),
 					points(fast), "the gap is not jumped at " + pace);
 			assertEquals(List.of(3), gapJumps(fast));
+			// The long way round the trench's ends costs a bridge walk over many
+			// blocks; the straight flight and its four walks win on the measured
+			// times at both sprint paces (Story 7.16's P2).
+			assertEquals(4 * walk(pace) + parkourCost(pace, 3), fast.cost(), 1e-9,
+					"the jumped trench's cost at " + pace);
 		}
 		// A bridge right on the way is walked over, even at the fastest pace.
 		var bridged = search(trench(0), PathRule.ANY, Pace.FASTEST, from, to);
@@ -1122,33 +1129,33 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aGapJumpCostsItsTravelTimeAtThePace() {
-		// x 0 and 1: a 2-block hole at (0, 4..5). From (0,1,3) to (0,1,7), avoiding
-		// (0,1,6): over it, a 3-block jump at sprint-jump speed (2.02) and a walk
-		// (0.77), 2.79. Story 7.16 adds a second way round the hole: two hops of
-		// 2.236 cells past the x 1 floor, 3.02 all told. The extra cost at (0,1,6)
-		// flips the path between the two at about 0.22.
+	void aGapJumpCostsItsFlightWhateverThePace() {
+		// x 0 and 1: a 2-block hole at (0, 4..5). From (0, 1, 3) to (0, 1, 7) the
+		// hole is crossed on one 11-tick flight, 2.374, and a walk out of the
+		// landing, 2.973 all told at the chained pace. The cheapest way round is
+		// two diagonal steps and two walks past the x 1 floor, 2.894: the walk wins
+		// for free, and an extra 0.3 on the x 1 column every way round must pass
+		// sends the body over the hole (Story 7.16's P2 replaced the per-block gap
+		// cost with the measured flight, so the hop no longer costs the stride).
 		var grid = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 5);
 		var from = new Point(0, 1, 3);
 		var landing = new Point(0, 1, 6);
 		var to = new Point(0, 1, 7);
-		var over = search(grid, costAt(landing, 0.15), Pace.FASTEST, from, to);
+		var round = search(grid, PathRule.ANY, Pace.FASTEST, from, to);
+		assertFalse(hops(round, from, landing), "the flight is priced too low: " + points(round));
+		var over = search(grid, costAt(new Point(1, 1, 4), 0.3), Pace.FASTEST, from, to);
 		assertTrue(hops(over, from, landing), "the jump is priced too high: " + points(over));
-		var round = search(grid, costAt(landing, 0.35), Pace.FASTEST, from, to);
-		assertTrue(round.reached());
-		assertFalse(points(round).contains(landing), "the jump is priced too low: " + points(round));
-		// At walking pace, a 1-block hole at (0,4): over it, a 2-block jump at
-		// walking speed (2), a walk (1) and the cost; round it, Story 7.16's hop
-		// of 2.236 cells past the x 1 floor and a diagonal step onto (0,6), 3.65
-		// (the plain walked detour of 3.83 is now the dearer of the two ways
-		// round). The extra cost at (0,1,5) flips the path at about 0.65.
+		// At walking pace a 1-block hole at (0, 4) is crossed on one hop and a
+		// walk, 3.374, where the corner is gone round for 3.828: the hop is taken
+		// for free, and the walk is back as soon as the landing itself costs a
+		// little more than the difference.
 		var hole = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 4);
 		var near = new Point(0, 1, 5);
 		var to6 = new Point(0, 1, 6);
-		var walkOver = search(hole, costAt(near, 0.5), Pace.WALK, from, to6);
-		assertTrue(hops(walkOver, from, near), "the walked jump is priced too high: " + points(walkOver));
-		var walkRound = search(hole, costAt(near, 0.8), Pace.WALK, from, to6);
-		assertFalse(points(walkRound).contains(near), "the walked jump is priced too low: " + points(walkRound));
+		var walkOver = search(hole, PathRule.ANY, Pace.WALK, from, to6);
+		assertTrue(hops(walkOver, from, near), "the walking hop was not taken: " + points(walkOver));
+		var walkRound = search(hole, costAt(near, 0.6), Pace.WALK, from, to6);
+		assertFalse(points(walkRound).contains(near), "the walked hop is priced too low: " + points(walkRound));
 	}
 
 	@Test
@@ -1231,12 +1238,11 @@ class AStarSearchTest {
 		assertTrue(walk.reached());
 		assertEquals(11, walk.size());
 		assertEquals(10, walk.cost(), 1e-9);
-		double sprintFactor = AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
 			var fast = search(line, PathRule.ANY, pace, from, to);
 			assertTrue(fast.reached());
 			assertEquals(11, fast.size());
-			assertEquals(10 * sprintFactor, fast.cost(), 1e-9, "at " + pace);
+			assertEquals(10 * walk(pace), fast.cost(), 1e-9, "at " + pace);
 		}
 	}
 
@@ -1396,8 +1402,8 @@ class AStarSearchTest {
 		var onSlabs = search(slabs, 0.6, from, to);
 		assertTrue(onSlabs.reached(), "slabs not crossed: " + points(onSlabs));
 		assertTrue(points(onSlabs).containsAll(List.of(new Point(0, 2, 2), new Point(0, 2, 3), new Point(0, 2, 4))));
-		// Walks, the slab rise as a walk, then a 1-block drop.
-		assertEquals(6.5, onSlabs.cost(), 1e-9);
+		// Walks, the slab rise as a walk, then a 1-block drop at its measured ticks.
+		assertEquals(5 + dropCost(1, false, Pace.WALK), onSlabs.cost(), 1e-9);
 		// Closed trapdoors as the floor: on the same level, a 0.8125 rise back up.
 		var trapdoors = new Grid(0, 6);
 		for (int z = 2; z <= 4; z++) {
@@ -1498,7 +1504,7 @@ class AStarSearchTest {
 			assertTrue(result.reached(), pace + ": not reached: " + points(result));
 			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.SNEAK, PathMove.SNEAK, PathMove.SNEAK,
 					PathMove.WALK, PathMove.WALK), List.of(result.moves()), pace.toString());
-			double walk = pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+			double walk = walk(pace);
 			// Into, inside and out of the sneak cells at sneaking speed.
 			assertEquals(2 * walk + 4 * SNEAK, result.cost(), 1e-9, pace.toString());
 		}
@@ -1694,8 +1700,7 @@ class AStarSearchTest {
 			assertEquals(List.of(from, new Point(1, 1, 0), to), points(result), pace.toString());
 			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK), List.of(result.moves()),
 					pace.toString());
-			double walk = pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
-			assertEquals(2 * walk, result.cost(), 1e-9, pace + ": not two walks at the pace");
+			assertEquals(2 * walk(pace), result.cost(), 1e-9, pace + ": not two walks at the pace");
 		}
 	}
 
@@ -2196,9 +2201,30 @@ class AStarSearchTest {
 
 	// Story 7.14: climb cells, climb moves and their costs.
 
-	/** The walk cost of a pace (a climb's cost never scales with it). */
+	/** The walk cost of one block at a pace: its ground speed in the time model. */
 	private static double walk(Pace pace) {
-		return pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / ground(pace);
+	}
+
+	/**
+	 * A pace's measured ground speed: walking, sprinting, or the chained
+	 * sprint-jump of {@link Pace#FASTEST} (Story 7.16's P2).
+	 */
+	private static double ground(Pace pace) {
+		return pace == Pace.WALK
+				? AStarSearch.WALK_SPEED
+				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.CHAIN_SPEED;
+	}
+
+	/**
+	 * The cost of dropping {@code drop} blocks off an edge: the walked fall's
+	 * ticks, 13, 15 and 17 for one, two and three ({@code ParkourReachIT}, both
+	 * paces), and on a diagonal the extra half-block of box crossed at the pace's
+	 * ground speed (Story 7.16's P2).
+	 */
+	private static double dropCost(int drop, boolean diagonal, Pace pace) {
+		return AStarSearch.DROP_TICKS[drop - 1] * AStarSearch.TICK
+				+ (diagonal ? (AStarSearch.DIAGONAL_COST - 1) * walk(pace) : 0);
 	}
 
 	/**
@@ -2298,10 +2324,10 @@ class AStarSearchTest {
 			assertEquals(List.of(top, new Point(3, 5, 0), new Point(3, 4, 0), new Point(2, 1, 0), new Point(1, 1, 0),
 					ground), points(down), pace + ": the way down");
 			// A walk into the column's top and two rungs slid, neither of them scaled by
-			// the pace, then Story 7.15's decision: a 3-block drop and two walks out,
-			// both scaled.
-			assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + (2.5 + 2) * walk(pace), down.cost(),
-					1e-9, pace + ": down is not a walk, two blocks slid, a drop and two walks");
+			// the pace, then a 3-block drop at its measured ticks and two walks out.
+			assertEquals(
+					AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + dropCost(3, false, pace) + 2 * walk(pace),
+					down.cost(), 1e-9, pace + ": down is not a walk, two blocks slid, a drop and two walks");
 		}
 	}
 
@@ -2495,10 +2521,8 @@ class AStarSearchTest {
 		assertFalse(List.of(result.moves()).contains(PathMove.DROP), "the shaft was walked into: " + points(result));
 		for (var pace : Pace.values()) {
 			var at = search(grid, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, new Point(0, 3, 1), new Point(5, 6, 2));
-			assertEquals(
-					3 * walk(pace) + AStarSearch.DIAGONAL_COST + AStarSearch.STEP_UP_COST - AStarSearch.WALK_COST
-							+ 3 * AStarSearch.CLIMB_UP_COST,
-					at.cost(), 1e-9, pace + ": into the column is a jumped diagonal walk, then one climb per block");
+			assertEquals(3 * walk(pace) + AStarSearch.STEP_UP_COST + 3 * AStarSearch.CLIMB_UP_COST, at.cost(), 1e-9,
+					pace + ": into the column is a jumped diagonal walk, then one climb per block");
 		}
 	}
 
@@ -2666,7 +2690,8 @@ class AStarSearchTest {
 				new Point(3, 1, 0)), points(down), "the way down");
 		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
 				List.of(down.moves()), "down moves");
-		assertEquals(AStarSearch.CLIMB_DOWN_COST + 2.5 + 2, down.cost(), 1e-9, "down cost");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + AStarSearch.DROP_TICKS[2] * AStarSearch.TICK + 2, down.cost(), 1e-9,
+				"down cost");
 		// Nothing is stepped out of the column, and no body hangs in a cell with no
 		// floor
 		// under it.
@@ -2685,11 +2710,10 @@ class AStarSearchTest {
 
 	@Test
 	void theClimbsOfAScaffoldingColumnCostTheSameAtEveryPace() {
-		// The Cost row: walks scale with the pace, the climbs do not. Story 7.15's
-		// decision makes the way down one block slid and a fall, so the drop scales
-		// with
-		// the pace like a walk, and the one block slid off the column's top does not.
-		var scale = AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+		// The Cost row: walks scale with the pace, the climbs and the fall do not.
+		// Story 7.15's decision makes the way down one block slid and a fall; the
+		// slide costs its own speed, the fall its ticks and the two walks the pace.
+		var scale = walk(Pace.FASTEST);
 		var up = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(3, 1, 0), new Point(0, 5, 0));
 		assertEquals(
 				List.of(new Point(3, 1, 0), new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0),
@@ -2699,8 +2723,8 @@ class AStarSearchTest {
 		var down = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(0, 5, 0), new Point(3, 1, 0));
 		assertEquals(List.of(new Point(0, 5, 0), new Point(0, 4, 0), new Point(1, 1, 0), new Point(2, 1, 0),
 				new Point(3, 1, 0)), points(down), "the pace changed the way down");
-		assertEquals(AStarSearch.CLIMB_DOWN_COST + (2.5 + 2) * scale, down.cost(), 1e-9,
-				"down is not one block slid, a fall and two walks at the pace");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + AStarSearch.DROP_TICKS[2] * AStarSearch.TICK + 2 * scale,
+				down.cost(), 1e-9, "down is not one block slid, a fall and two walks at the pace");
 	}
 
 	@Test
@@ -2746,19 +2770,19 @@ class AStarSearchTest {
 		assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(down.moves()),
 				"the top was not dropped off diagonally: " + List.of(down.moves()));
 		// The column itself keeps the frozen rule: a body hanging inside it turns
-		// straight. The diagonal fall out of its 2nd cell is the cheaper way to the
-		// floor
-		// beside it and stays refused, so the body drops straight off the side it came
-		// in
-		// on and walks the rest of the way.
+		// straight. The diagonal fall out of its 2nd cell is refused, and Story
+		// 7.16's P2 measured times now make it dearer besides: sliding one rung and
+		// walking out costs 1.44 + 2 against the 1-block hop's 2.81 + 0.41 + 1, so
+		// the body drops straight off the side it came in on and walks the rest of
+		// the way.
 		var out = search(scaffoldColumn(), PathRule.ANY, new Point(0, 2, 0), new Point(1, 1, 1));
 		assertTrue(out.reached(), "the floor beside the column was not reached from inside: " + points(out));
-		assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 0), new Point(1, 1, 1)), points(out),
-				"the way out of the column");
-		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK), List.of(out.moves()),
+		assertEquals(List.of(new Point(0, 2, 0), new Point(0, 1, 0), new Point(1, 1, 0), new Point(1, 1, 1)),
+				points(out), "the way out of the column");
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.WALK, PathMove.WALK), List.of(out.moves()),
 				"a diagonal left the column: " + List.of(out.moves()));
-		assertEquals(AStarSearch.WALK_COST + AStarSearch.DROP_COST_PER_BLOCK + AStarSearch.WALK_COST, out.cost(), 1e-9,
-				"the fall out of the column");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + 2 * AStarSearch.WALK_COST, out.cost(), 1e-9,
+				"the way out of the column");
 		// And from the field, the way up leaves the column at its top: the cell
 		// over it is climbed to, never jumped onto from two cells down its side.
 		var up = search(grid, PathRule.ANY, new Point(2, 1, 0), new Point(0, 5, 0));
@@ -2771,16 +2795,18 @@ class AStarSearchTest {
 
 	@Test
 	void aBodyInsideAScaffoldingColumnDropsOutAndDropsLandOnItsTop() {
-		// The Start inside row: the column holds a body whose feet are in its 2nd cell,
-		// and Story 7.15's decision has it step off the side it came in on: the 1-block
-		// fall to the floor is cheaper than sliding down and walking back out.
+		// The Start inside row: the column holds a body whose feet are in its 2nd
+		// cell. Story 7.15's decision had it step off the side it came in on; Story
+		// 7.16's P2 measured times hand it to the slide instead: one rung down and
+		// out (1.44 + 3 walks) beats the 1-block diagonal hop off the edge (2.81 +
+		// 0.41 + 2 walks).
 		var in = search(scaffoldColumn(), PathRule.ANY, new Point(0, 2, 0), new Point(3, 1, 0));
 		assertTrue(in.reached(), "a body inside the column was stuck: " + points(in));
-		assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0)),
-				points(in), "the way out from inside");
-		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK, PathMove.WALK), List.of(in.moves()),
-				"the body left the column another way: " + List.of(in.moves()));
-		assertEquals(AStarSearch.WALK_COST + AStarSearch.DROP_COST_PER_BLOCK + 2, in.cost(), 1e-9,
+		assertEquals(List.of(new Point(0, 2, 0), new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0),
+				new Point(3, 1, 0)), points(in), "the way out from inside");
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+				List.of(in.moves()), "the body left the column another way: " + List.of(in.moves()));
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + 3 * AStarSearch.WALK_COST, in.cost(), 1e-9,
 				"the way out from inside");
 		// The Drop onto top row: a wall block beside a column ending a level below
 		// the ledge: the fall lands on the column's top, never inside it.
@@ -2853,8 +2879,7 @@ class AStarSearchTest {
 			assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 1)), points(result), cell + ": the way down");
 			assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()),
 					cell + ": the block was not dropped off diagonally: " + List.of(result.moves()));
-			assertEquals(AStarSearch.DIAGONAL_COST + AStarSearch.DROP_COST_PER_BLOCK, result.cost(), 1e-9,
-					cell + ": the diagonal fall");
+			assertEquals(dropCost(1, true, Pace.WALK), result.cost(), 1e-9, cell + ": the diagonal fall");
 			// The same block one level higher, in the body's head: held there against it,
 			// it never turns on a diagonal, and the fall it takes is the straight one.
 			var capped = grid.set(cell, 0, 3, 0, 0, 3, 0);
@@ -2880,8 +2905,8 @@ class AStarSearchTest {
 		assertEquals(
 				List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
 				List.of(result.moves()), "the descent: " + List.of(result.moves()));
-		assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + 2.5 + 2, result.cost(), 1e-9,
-				"the descent's cost");
+		assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + dropCost(3, false, Pace.WALK) + 2,
+				result.cost(), 1e-9, "the descent's cost");
 		assertClimbedColumn(result, 3, 0);
 		for (var point : points(result)) {
 			assertTrue(point.x != 3 || point.y >= 4, "the column was fallen down: " + points(result));
@@ -2974,8 +2999,7 @@ class AStarSearchTest {
 					assertEquals(List.of(DROP_FROM, DROP_TO), points(result), message + "the way down");
 					assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()),
 							message + "the pillar was not dropped off diagonally: " + List.of(result.moves()));
-					assertEquals(AStarSearch.DIAGONAL_COST + 3 * AStarSearch.DROP_COST_PER_BLOCK, result.cost(), 1e-9,
-							message + "the diagonal fall");
+					assertEquals(dropCost(3, true, Pace.WALK), result.cost(), 1e-9, message + "the diagonal fall");
 				}
 			}
 		}
@@ -2995,10 +3019,8 @@ class AStarSearchTest {
 				"the way down");
 		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP), List.of(result.moves()),
 				"the vine was not left by a diagonal fall: " + List.of(result.moves()));
-		assertEquals(
-				AStarSearch.WALK_COST + AStarSearch.CLIMB_DOWN_COST
-						+ (AStarSearch.DIAGONAL_COST + 3 * AStarSearch.DROP_COST_PER_BLOCK),
-				result.cost(), 1e-9, "the descent's cost");
+		assertEquals(AStarSearch.WALK_COST + AStarSearch.CLIMB_DOWN_COST + dropCost(3, true, Pace.WALK), result.cost(),
+				1e-9, "the descent's cost");
 		assertClimbedColumn(result, 1, 0);
 	}
 
@@ -3046,13 +3068,40 @@ class AStarSearchTest {
 	}
 
 	/**
-	 * What a parkour stride of {@code blocks} cells costs: its planar distance at
-	 * the sprint-jump speed (Story 7.4's gap model, one walk unit per block at
-	 * {@link Pace#WALK}).
+	 * What a parkour hop costs as the first move of a path: its 11-tick flight,
+	 * flat, whatever the pace and however far the arc carries the body ({@code
+	 * ParkourReachIT}: the gap, water, diagonal and neo rows are all 11 ticks
+	 * walking or sprinting; Story 7.16's P2).
 	 */
 	private static double parkourCost(Pace pace, double blocks) {
-		return blocks
-				* (pace == Pace.WALK ? AStarSearch.WALK_COST : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_JUMP_SPEED);
+		return AStarSearch.HOP_TICKS * AStarSearch.TICK;
+	}
+
+	/**
+	 * What a hop whose apex a ceiling caps costs: its 3 ticks, the arc cut short on
+	 * the ceiling above ({@code ParkourReachIT}'s ceil rows; Story 7.16's P2).
+	 */
+	private static double cappedCost() {
+		return AStarSearch.CAPPED_TICKS * AStarSearch.TICK;
+	}
+
+	/**
+	 * What a hop out of a climbable column costs: its 11-tick flight and the 2
+	 * ticks the clamp of the leaf it leaves costs it ({@code ParkourReachIT}'s
+	 * win-25 row, against the ladder wall's 13 for a free take-off; Story 7.16's
+	 * P2).
+	 */
+	private static double climbHopCost() {
+		return (AStarSearch.HOP_TICKS + AStarSearch.CLIMB_RUN_UP_TICKS) * AStarSearch.TICK;
+	}
+
+	/**
+	 * What a hop that lands {@code drop} blocks below its take-off costs: its
+	 * falling flight, 13, 14 and 16 ticks for one, two and three, whatever the pace
+	 * ({@code ParkourReachIT}'s drop rows; Story 7.16's P2).
+	 */
+	private static double hopDropCost(int drop) {
+		return AStarSearch.FALL_TICKS[Math.min(drop, AStarSearch.FALL_TICKS.length) - 1] * AStarSearch.TICK;
 	}
 
 	/**
@@ -3114,14 +3163,20 @@ class AStarSearchTest {
 	@Test
 	void diagonalsOffBothAxesAreHoppedAtSprintPace() {
 		// The matrix's Diagonal gap row: a landing off both axes over void columns, on
-		// the
-		// take-off's own level. Every stride the sweep's shape (1 to 3 cells on each
-		// axis,
-		// never 3 on both) and the measured reach of a full apex leave them is one
-		// PARKOUR
-		// point, costed its planar distance at the sprint-jump speed.
+		// the take-off's own level. Every stride the sweep's shape (1 to 3 cells on
+		// each axis, never 3 on both) and the measured reach of a full apex leave them
+		// is one PARKOUR point. The (1,1) corner is the flight's cheapest rival and
+		// loses to it no more: cutting the void's corner on foot costs sqrt(2) blocks
+		// at the pace's ground speed, well under the hop's 11 ticks (Story 7.16's P2
+		// behaviour matrix).
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
-			for (int[] ab : new int[][]{{1, 1}, {2, 1}, {2, 2}, {3, 1}, {3, 2}}) {
+			var near = new Point(2, 1, 2);
+			var corner = search(diagonalGap(1, 1), PathRule.ANY, pace, DIAGONAL_FROM, near);
+			var cornerMessage = "the (1,1) diagonal at " + pace + ": " + points(corner) + " " + List.of(corner.moves());
+			assertEquals(List.of(DIAGONAL_FROM, near), points(corner), cornerMessage);
+			assertEquals(List.of(PathMove.START, PathMove.WALK), List.of(corner.moves()), cornerMessage);
+			assertEquals(AStarSearch.DIAGONAL_COST * walk(pace), corner.cost(), 1e-9, cornerMessage);
+			for (int[] ab : new int[][]{{2, 1}, {2, 2}, {3, 1}, {3, 2}}) {
 				var landing = new Point(1 + ab[0], 1, 1 + ab[1]);
 				var result = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, pace, DIAGONAL_FROM, landing);
 				var message = "the (" + ab[0] + "," + ab[1] + ") diagonal at " + pace + ": " + points(result) + " "
@@ -3188,7 +3243,7 @@ class AStarSearchTest {
 			assertEquals(List.of(TAKE_OFF, landing), points(result), "wrong landing: " + message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
 			assertEquals(List.of(), gapJumps(result), "a gap jump under a ceiling: " + message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
 		}
 		// The same ceiling over a 2-block gap: the stride wants 2.2 cells of reach, the
 		// capped arc carries 1.34, and the 1-wide corridor is cut.
@@ -3203,7 +3258,7 @@ class AStarSearchTest {
 				"the 2-block gap was not hopped under a slab: " + points(room));
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(room.moves()),
 				"not a parkour stride: " + List.of(room.moves()));
-		assertEquals(parkourCost(Pace.FASTEST, 3), room.cost(), 1e-9, "the capped stride's cost");
+		assertEquals(cappedCost(), room.cost(), 1e-9, "the capped stride's cost");
 	}
 
 	@Test
@@ -3225,7 +3280,7 @@ class AStarSearchTest {
 			assertEquals(List.of(from, landing), points(result), "wrong landing: " + message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
 			assertEquals(List.of(), gapJumps(result), "the ledge was reached by a gap jump: " + message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
 		}
 	}
 
@@ -3448,7 +3503,7 @@ class AStarSearchTest {
 	void aNeoSwingsRoundAPillarOnTheTakeOffsRowOrFile() {
 		// The matrix's Neo row: a 1-wide wall between the take-off and the landing, on
 		// one axis, with the side column beside it clear. Either way round the pillar
-		// is one PARKOUR point at the sprint paces, costed its planar distance.
+		// is one PARKOUR point at the sprint paces, costed its flight.
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
 			for (var grid : List.of(neoRow(), neoFile())) {
 				var result = search(grid, PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
@@ -3561,7 +3616,7 @@ class AStarSearchTest {
 			assertTrue(result.reached(), "not leapt: " + message);
 			assertEquals(List.of(from, landing), points(result), "wrong landing: " + message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+			assertEquals(climbHopCost(), result.cost(), 1e-9, "wrong cost: " + message);
 		}
 		// Through a leaf: a trapdoor's leaf in the gap column is a block the leap hits.
 		var leaf = vineTakeOff().shape(BlockModelTest.DOOR_NORTH, 0, 1, 3);
@@ -3599,7 +3654,7 @@ class AStarSearchTest {
 		assertEquals(List.of(from, landing), points(result), "the ladder leap: " + points(result));
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
 				"wrong moves: " + List.of(result.moves()));
-		assertEquals(parkourCost(Pace.FASTEST, 2), result.cost(), 1e-9, "the ladder leap's cost");
+		assertEquals(climbHopCost(), result.cost(), 1e-9, "the ladder leap's cost");
 	}
 
 	@Test
@@ -3770,12 +3825,15 @@ class AStarSearchTest {
 	}
 
 	/**
-	 * A take-off on a bank at z 6..7 and a landing at (a, 2, 6 − b) held by a leaf
-	 * alone: the strip z 2..5 is void on its floor level and the ground stops at z
-	 * 2, so nothing catches the body and a hop is the only way onto the landing.
+	 * A take-off on the bank's lone column at z 6..7 and a landing at (a, 2, 6 − b)
+	 * held by a leaf alone: the strip z 2..5 is void on its floor level, the ground
+	 * stops at z 2, and the bank stands only at x 0 — no stood-on cell is adjacent
+	 * to the landing, so a hop is the only way onto it and the search's choice
+	 * between the flight and a rim-walk is never in question (Story 7.16's P2 made
+	 * a corner step along a wide bank cheaper than any hop).
 	 */
 	private static Grid leafIsland(int a, int b, List<BoundingBox> leaf) {
-		var grid = new Grid(0, 1, 1, 3, 7).solid(0, 1, 6, 3, 1, 7).set(Cell.OPEN, 0, 1, 2, 3, 1, 5);
+		var grid = new Grid(0, 1, 1, 3, 7).set(Cell.OPEN, 1, 1, 6, 3, 1, 7).set(Cell.OPEN, 0, 1, 2, 3, 1, 5);
 		return grid.shape(leaf, a, 1, 6 - b);
 	}
 
@@ -3900,7 +3958,7 @@ class AStarSearchTest {
 	 * (Story 7.18's {@code AStarSearch.postCost}).
 	 */
 	private static double postCost(Pace pace) {
-		return AStarSearch.WALK_COST * (pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED);
+		return walk(pace);
 	}
 
 	/**
@@ -3940,7 +3998,7 @@ class AStarSearchTest {
 		assertEquals(List.of(WINDOW_FROM, edge), points(hop), "not hopped beside the pane: " + points(hop));
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(hop.moves()),
 				"not a parkour stride: " + List.of(hop.moves()));
-		assertEquals(parkourCost(Pace.FASTEST, 2), hop.cost(), 1e-9, "wrong cost: " + points(hop));
+		assertEquals(cappedCost(), hop.cost(), 1e-9, "wrong cost: " + points(hop));
 		// The same stride with a fence post left standing at the slab's north face: the
 		// (2,1) diagonal is gone, so the way onto the strip is the hop and the walk.
 		var strip = new Point(3, 2, 1);
@@ -3948,8 +4006,7 @@ class AStarSearchTest {
 		assertEquals(List.of(WINDOW_FROM, edge, strip), points(along), "the strip was not walked on: " + points(along));
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK), List.of(along.moves()),
 				"wrong moves: " + List.of(along.moves()));
-		assertEquals(parkourCost(Pace.FASTEST, 2) + postCost(Pace.FASTEST), along.cost(), 1e-9,
-				"wrong cost: " + points(along));
+		assertEquals(cappedCost() + postCost(Pace.FASTEST), along.cost(), 1e-9, "wrong cost: " + points(along));
 		// The sprint paces both, and no plain gap jump crosses the window: its landing
 		// cell holds a post, and 7.4's gap asks an open column.
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
@@ -3977,7 +4034,7 @@ class AStarSearchTest {
 			var message = "the (2,2) diagonal at " + pace + ": " + points(result) + " " + List.of(result.moves());
 			assertEquals(List.of(WINDOW_FROM, landing), points(result), "not hopped diagonally: " + message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
-			assertEquals(parkourCost(pace, Math.hypot(2, 2)), result.cost(), 1e-9, "wrong cost: " + message);
+			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
 			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
 		}
 		// One cell short along the strip, the (2,1) corner is landed on beside the pane
@@ -4111,7 +4168,7 @@ class AStarSearchTest {
 					+ List.of(result.moves());
 			assertEquals(List.of(from, landing), points(result), message);
 			assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(result.moves()), message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
+			assertEquals(hopDropCost(2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
 		}
 	}
 
@@ -4134,7 +4191,7 @@ class AStarSearchTest {
 					+ List.of(result.moves());
 			assertEquals(List.of(from, landing), points(result), message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
+			assertEquals(hopDropCost(2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
 		}
 	}
 
@@ -4160,7 +4217,7 @@ class AStarSearchTest {
 	void aDiagonalHopOntoAClearHeadStillStands() {
 		// P1a's control: the same field and the same trapdoor, hanging one column past
 		// the landing: the (2,2) diagonal's landing is open air feet and head, and the
-		// stride is still hopped for exactly its distance.
+		// stride is still hopped, costed its flight.
 		var grid = diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 4, 2, 3);
 		var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
 		assertEquals(List.of(DIAGONAL_FROM, DIAGONAL_CORNER), points(result),
@@ -4177,13 +4234,13 @@ class AStarSearchTest {
 		// stands with its feet in the post's own cell, which no {@code clear} of plain
 		// air would ever allow. The guard leaves band landings alone: the (2,2)
 		// diagonal
-		// onto the window's edge is still hopped for exactly its distance.
+		// onto the window's edge is still hopped, costed its flight.
 		var landing = new Point(3, 2, 0);
 		var result = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
 		var message = "the band landing was refused: " + points(result) + " " + List.of(result.moves());
 		assertEquals(List.of(WINDOW_FROM, landing), points(result), message);
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
-		assertEquals(parkourCost(Pace.FASTEST, Math.hypot(2, 2)), result.cost(), 1e-9, message);
+		assertEquals(cappedCost(), result.cost(), 1e-9, message);
 	}
 
 	@Test
@@ -4202,8 +4259,10 @@ class AStarSearchTest {
 			assertEquals(PathMove.WALK, result.moves()[1], "a stride left the post cell: " + message);
 		}
 		// The very same void, hopped from the cell beside the strip: it is the post the
-		// search refuses to leave, not the gap.
-		var plain = new Grid(2, 6).set(Cell.OPEN, 0, 0, 3, 0, 0, 3);
+		// search refuses to leave, not the gap. The bridge is one wide, so the flight
+		// is cheaper than any way round: at a sprint, two diagonal steps round a 1-hole
+		// cost 7.9 ticks against the jump's 11.
+		var plain = new Grid(0, 6).set(Cell.OPEN, 0, 0, 3, 0, 0, 3);
 		assertTrue(hops(plain, PathRule.ANY, Pace.FASTEST, from, to), "the same gap was not hopped off a floor");
 	}
 
@@ -4246,9 +4305,9 @@ class AStarSearchTest {
 	void aClimbJumpStillLeavesTheColumnLevelOrLower() {
 		// P1b's control: the same leap off the same rung with the step gone, and the
 		// landing one level below the feet, are still the matrix's Climb jump row, two
-		// cells of corridor at every pace, one PARKOUR point, its planar distance. The
-		// guard asks a landing above the take-off, never the level and lower ones a
-		// body is handed by climbing a rung first.
+		// cells of corridor at every pace, one PARKOUR point costed its flight and the
+		// column's clamp. The guard asks a landing above the take-off, never the level
+		// and lower ones a body is handed by climbing a rung first.
 		var from = new Point(0, 1, 2);
 		var level = new Point(0, 1, 4);
 		for (var pace : Pace.values()) {
@@ -4257,7 +4316,7 @@ class AStarSearchTest {
 					+ List.of(result.moves());
 			assertEquals(List.of(from, level), points(result), message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, message);
+			assertEquals(climbHopCost(), result.cost(), 1e-9, message);
 		}
 		var bank = new Grid(0, 12).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 2, 3, 2,
 				BlockModel.EAST);
@@ -4269,7 +4328,8 @@ class AStarSearchTest {
 					+ List.of(result.moves());
 			assertEquals(List.of(high, lower), points(result), message);
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
-			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, message);
+			assertEquals(hopDropCost(1) + AStarSearch.CLIMB_RUN_UP_TICKS * AStarSearch.TICK, result.cost(), 1e-9,
+					message);
 		}
 	}
 
@@ -4289,7 +4349,7 @@ class AStarSearchTest {
 	void aGapHopFliesWaterOnlyBelowItsOwnLevels() {
 		// The triage's T6 with T17's row: the Decision lets a hop cross the water below
 		// the level it leaves, nothing higher. The pond under the bank is flown, costed
-		// its planar distance, and by a parkour stride alone at every pace: Story 7.4's
+		// its flight, and by a parkour stride alone at every pace: Story 7.4's
 		// gap asks an open column, which a wet one is not. The same lane with the water
 		// standing at the feet, at the head, or in the sky over it holds a body that
 		// swims, which is Story 7.17's, and no arc flies it: the corridor stays cut.
@@ -4375,7 +4435,7 @@ class AStarSearchTest {
 		var message = "the band landing over stone was refused: " + points(stone) + " " + List.of(stone.moves());
 		assertEquals(List.of(WINDOW_FROM, edge), points(stone), message);
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(stone.moves()), message);
-		assertEquals(parkourCost(Pace.FASTEST, 2), stone.cost(), 1e-9, message);
+		assertEquals(cappedCost(), stone.cost(), 1e-9, message);
 	}
 
 	/**
@@ -4414,5 +4474,73 @@ class AStarSearchTest {
 				assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, message);
 			}
 		}
+	}
+
+	@Test
+	void aRimHopIsGoneRoundAtEveryPace() {
+		// Story 7.16's T14 case, told by the measured times: the (2,1) diagonal over
+		// a pond's rim corner, with the bank stood on the whole way beside it. The
+		// way round costs a block and a diagonal at the pace's ground speed, the
+		// flight its 11 ticks whatever the pace. Sprinting and chaining walk the rim
+		// (1.856 and 1.447 against 2.374); a walking body never sees the stride — a
+		// line that rides stood-on ground beside it is asked for its offset entire,
+		// 2.236 cells against the walking jump's 1.85 — and the old model's (2,1)
+		// rim hop that beat the walked L simply closes (Story 7.16's P2).
+		var shore = new Grid(0, 1, 1, 3, 7).solid(0, 1, 6, 3, 1, 7).set(Cell.OPEN, 0, 1, 2, 3, 1, 5).shape(LEAF_WEST, 2,
+				1, 5);
+		var to = new Point(2, 2, 5);
+		for (var pace : Pace.values()) {
+			var result = search(shore, PathRule.ANY, pace, ISLAND_FROM, to);
+			var message = "the rim was hopped at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertEquals(List.of(ISLAND_FROM, new Point(1, 2, 6), to), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK), List.of(result.moves()), message);
+			assertEquals((1 + AStarSearch.DIAGONAL_COST) * walk(pace), result.cost(), 1e-9, message);
+		}
+	}
+
+	@Test
+	void theHeuristicNeverOverestimatesTheWay() {
+		// T3's rule, now that costs are times: the heuristic is the straight-line
+		// distance at the cheapest cost per block any of the pace's moves reaches.
+		// It is at most the true cost of the way, at the start and again at every
+		// point the path passes — each of which is its own start.
+		assertAdmissible(new Grid(10, 0), PathRule.ANY, new Point(0, 1, 0), new Point(10, 1, 0));
+		assertAdmissible(trench(4), PathRule.ANY, new Point(0, 1, 1), new Point(0, 1, 8));
+		assertAdmissible(ladderWall(5), PathRule.ANY, new Point(0, 1, 0), new Point(4, 6, 0));
+		assertAdmissible(scaffoldColumn(), PathRule.ANY, new Point(3, 1, 0), new Point(0, 5, 0));
+		assertAdmissible(course(), PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 11));
+	}
+
+	/**
+	 * Asserts the pace's heuristic of every point of a searched path, each point
+	 * asked as its own start against its own subsearch (Story 7.16's P2: the
+	 * Euclidean heuristic at the pace's cheapest block must stay admissible).
+	 */
+	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to) {
+		for (var pace : Pace.values()) {
+			var result = search(grid, rule, pace, from, to);
+			assertTrue(result.reached(), pace + ": nothing reached: " + points(result));
+			var direct = heuristic(from, to, pace);
+			assertTrue(direct <= result.cost() + 1e-9,
+					pace + ": the heuristic overestimates the way: " + direct + " against " + result.cost());
+			var line = points(result);
+			for (int i = 0; i + 1 < line.size(); i++) {
+				var rest = search(grid, rule, pace, line.get(i), to);
+				assertTrue(rest.reached(), pace + " from " + line.get(i) + ": " + points(rest));
+				var h = heuristic(line.get(i), to, pace);
+				assertTrue(h <= rest.cost() + 1e-9, pace + ": the heuristic overestimates the way from " + line.get(i)
+						+ ": " + h + " against " + rest.cost());
+			}
+		}
+	}
+
+	/**
+	 * Story 7.16's P2 heuristic: straight-line distance at the pace's cheapest
+	 * block.
+	 */
+	private static double heuristic(Point from, Point to, Pace pace) {
+		var reach = pace == Pace.WALK ? AStarSearch.WALK_PARKOUR_REACH : AStarSearch.PARKOUR_REACH;
+		return Math.hypot(to.x - from.x, to.z - from.z) * AStarSearch.TICK
+				/ Math.max(ground(pace), reach / AStarSearch.HOP_TICKS);
 	}
 }
