@@ -1705,7 +1705,7 @@ final class AStarSearch {
 		if (apex <= 0) {
 			return;
 		}
-		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band + back) || !allowed(lx, ly, lz)
+		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band + back, false) || !allowed(lx, ly, lz)
 				|| !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 			return;
 		}
@@ -1933,7 +1933,7 @@ final class AStarSearch {
 			}
 		}
 		double apex = Math.min(rise, ceilingRise(lx, lz, y, floor));
-		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset + band)) {
+		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset + band, true)) {
 			return;
 		}
 		// The rule is the last word, on a flight the map and the reach already allow
@@ -2071,18 +2071,43 @@ final class AStarSearch {
 	 *            {@link ParkourReach#bandOffset} adds for a post band; a line that
 	 *            rubs an obstacle's face is refused for its raw offset above, which
 	 *            is where that stricter rule lives
+	 * @param diagonal
+	 *            whether this is a diagonal hop's landing, which the press seam's
+	 *            second word also judges (Story 7.16's SEAM): a capped arc flown
+	 *            onto a raised lip off both axes has only the ticks it really has
+	 *            to cross it, and a landing beyond them is one the walker grazes
+	 *            and falls
 	 * @return whether the arc reaches the landing and stands the body on it
 	 */
-	private boolean parkourReaches(int x, int y, int z, double floor, double apex, double travel) {
+	private boolean parkourReaches(int x, int y, int z, double floor, double apex, double travel, boolean diagonal) {
 		double lip = (y - 1) + grid.low(x, y - 1, z);
+		double shelf = ParkourReach.shelf(apex, lip, floor);
+		double charged = ParkourReach.charged(travel, false);
 		// ParkourReachIT's 0.70-headroom rows measured it from both ends: onto a lip
 		// half a block up 2 cells out the body lands (1.92 cells of carry), and the
 		// same
 		// jump aimed 3 cells out over a 2.5-deep void, or diagonally onto a window's
 		// (2,2) corner, falls short. A landing above the capped apex is clamped to it:
 		// the margin below refuses it, the way the flat law did.
-		return ParkourReach.lands(apex, lip, floor) && ParkourReach.reaches(parkourReach, apex,
-				ParkourReach.shelf(apex, lip, floor), ParkourReach.charged(travel, false));
+		return ParkourReach.lands(apex, lip, floor) && ParkourReach.reaches(parkourReach, apex, shelf, charged)
+		// Story 7.16's SEAM: a body flying a head-hitter's capped arc onto a raised
+		// lip spends its ticks, and it lets go of the ground only at the seam
+		// PathWalker presses at, not at the cell's centre the reach charges from. The
+		// square-root law reads that flight as a full apex's; this second word counts
+		// the ticks the capped arc really has and refuses what the walker could never
+		// fly - the Secretariat's (2,-1) window corner, where the arc grazes the sill
+		// and the body falls. A capped arc onto a lip half a block up is judged twice:
+		// seamReaches counts the ticks its flight has, and arcCoversLip asks how high
+		// it still is when the box reaches the lip - the corner misses its ledge by
+		// three hundredths, and only the height word takes that offer away. Both only
+		// ever take offers away, so the walk (which replays the looser law at shelf 0)
+		// still makes every hop the search keeps. A straight lip is left to the
+		// square-root law, which ParkourReachIT calibrated from the body's own
+		// measured landings (its sill-band row reaches 1.75 of that 1.92 and lands);
+		// the seam words are for the diagonal's corner, where the box rides the lip's
+		// edge and the arc has none of these ticks to spare.
+				&& (!diagonal || ParkourReach.seamReaches(parkourReach, apex, shelf, charged)
+						&& ParkourReach.arcCoversLip(parkourReach, apex, shelf, charged));
 	}
 
 	/**
