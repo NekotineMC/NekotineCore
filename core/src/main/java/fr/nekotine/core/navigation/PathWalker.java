@@ -4,6 +4,7 @@ import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.astar.ParkourReach;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -215,24 +216,28 @@ import org.bukkit.inventory.EquipmentSlot;
  * along the wall), holds forward with sprint as the pace asks, and presses jump
  * there and then: the press is what takes a body off a rung, and a seam inside
  * a block that clamps its speed to what the climb allows has nothing to stand
- * on. Its reach is the one the search measured off a ladder and offers within
- * {@link #PARKOUR_WALK_REACH} walking, no more, and the walker asks nothing of
- * it beyond that. A walking body clears a straight gap of 1 block (Story 7.4)
- * and a hop off both axes whose blocks' centres stand within
- * {@value #PARKOUR_WALK_REACH} block; a longer gap, a longer hop, or an arc a
- * ceiling caps is a sprinting body's leap only. No walking body was measured
- * clearing a capped arc — a block at the level above the head, over the
- * take-off, over any column the hop sweeps, or over the landing, leaves it no
- * room to rise ({@code ParkourReachIT}). The walker reads that ceiling, and the
- * pillar and open column of a neo, once, with the path, and refuses what the
- * body cannot do: standing on the ground, or hanging in the column a climb jump
- * leaves, with a leap that needs sprint as its current point, at
- * {@link Pace#WALK} or with {@link Body#canSprint()} false, is
- * {@link WalkStatus#STUCK} on the take-off, so it never falls into the columns
- * it would not clear; a body the rungs hold is left to slide back down the
- * column it came off. The hint asks for none of that on its own: a straight gap
- * is still read from the geometry alone, and {@link PathMove#PARKOUR} only says
- * a diagonal stride is a leap, and names the head-hitter it was searched for.
+ * on. Its reach is the search's own law, {@link ParkourReach}, replayed with
+ * the charge and apex that search recorded for the hop - and a path that
+ * records none is judged from the cells' centre distance, which stops a walking
+ * body past {@value #PARKOUR_WALK_REACH} block. A walking body - a body out of
+ * food at {@link Pace#FASTEST} among them, for a body that cannot sprint walks
+ * - leaps what that law gives to a walking reach: a straight gap of 1 block
+ * (Story 7.4), a hop off both axes within it, its (1,1) neos included (Story
+ * 7.16 measured walking bodies take them); a longer hop, or one an obstacle's
+ * face is swung past at full reach, is a sprinting body's leap only, and so is
+ * a straight gap of 2 blocks. No walking body was measured clearing an arc a
+ * ceiling caps - a block at the level above the head, over the take-off, over
+ * any column the hop sweeps, or over the landing, leaves it no room to rise
+ * ({@code ParkourReachIT}), and a walking body is stopped by that cap at any
+ * distance. The walker reads the ceiling, and the pillar and open column of a
+ * neo, once, with the path, and refuses what the body cannot do: standing on
+ * the ground, or hanging in the column a climb jump leaves, with a leap the
+ * body's pace cannot fly as its current point, is {@link WalkStatus#STUCK} on
+ * the take-off, so it never falls into the columns it would not clear; a body
+ * the rungs hold is left to slide back down the column it came off. The hint
+ * asks for none of that on its own: a straight gap is still read from the
+ * geometry alone, and {@link PathMove#PARKOUR} only says a diagonal stride is a
+ * leap, and names the head-hitter it was searched for.
  *
  * <p>
  * Points are aimed at their block centre, except past a post and onto a leaf:
@@ -380,17 +385,19 @@ public final class PathWalker {
 
 	/**
 	 * How far apart, centre to centre, the blocks of a parkour hop may be for a
-	 * walking body to make it without sprinting, in blocks. Story 7.16 measured the
-	 * reach of a leap taken at {@link Pace#WALK} at 1.85 block past the take-off
-	 * block's edge ({@code ParkourReachIT}'s walking runs), and the search's own
-	 * test is that the landing's near face is within it: the body's box leaves the
-	 * take-off's centre half a block plus its own half-width before the flight
-	 * counts, so the hop is walked up to 1.85 + 0.5 + 0.3 = 2.65 block away. A
-	 * straight gap of 1 block (2 blocks from centre to centre) is within it, one of
-	 * 2 blocks is not, and a diagonal (2,1) hop is: what the planar distance is
-	 * told to the walking pace, as the search tells it.
+	 * walking body to make it, in blocks, when the path carries no recorded charge
+	 * for the hop: {@code ParkourReach}'s walking leap reaches 1.85 block past the
+	 * take-off seam ({@code ParkourReachIT}'s walking runs), and a centre-to-centre
+	 * distance leaves that seam 0.5 block plus the body's own half-width early
+	 * ({@link ParkourReach#charged}), so the hop reads walkable up to 1.85 + 0.5 +
+	 * 0.3 = 2.65 block away. A hinted path of this library's own search carries the
+	 * hop's true charge and apex, which {@link Track#hopRefused} asks the shared
+	 * law with; this figure is what a foreign, unhinted, or unrecorded path is
+	 * judged by, reading the cell geometry alone: a walking body is stopped past
+	 * it, a sprinting one not at all. Whether a walking body may cross a straight
+	 * gap of 2 blocks at all is the search's own rule, not this measure's.
 	 */
-	public static final double PARKOUR_WALK_REACH = 2.65;
+	public static final double PARKOUR_WALK_REACH = ParkourReach.WALK_REACH + 0.5 + BlockModel.BODY_HALF_WIDTH;
 
 	/**
 	 * How far off the line of a hop off both axes the body may stand and leap from
@@ -734,12 +741,15 @@ public final class PathWalker {
 	 * unbandable on their take-off side (the hop to a point whose cell an aim would
 	 * leave inside a post) and so must be refused on the take-off. A point
 	 * {@link #leaves()} marks is aimed at a leaf's plate: that plate is the only
-	 * floor its cell has.
+	 * floor its cell has. For each parkour hop the search recorded,
+	 * {@link #charged} keeps what it charged the flight and {@link #apex} how high
+	 * the arc rose, so the walk asks the same law at its own pace (Story 7.16's
+	 * review, W1).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
 			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, boolean[] unflyable,
-			boolean reaches) {
+			double[] charged, double[] apex, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -769,21 +779,30 @@ public final class PathWalker {
 		}
 
 		/**
-		 * Whether point {@code i} is a leap a walking body makes no: a straight gap of
-		 * more than 1 block (Story 7.4), which the planar measure below reads
-		 * unchanged, a {@link PathMove#PARKOUR} hop off both axes whose blocks' centres
-		 * are more than {@link #PARKOUR_WALK_REACH} blocks apart (as far as a straight
-		 * gap of 2 blocks, further than a (2,1) hop), or a parkour hop whose arc a
-		 * ceiling caps, which was measured at a sprinting pace only.
+		 * Whether point {@code i} is a leap the body cannot fly at its pace: the one
+		 * law of {@link ParkourReach}, asked with the charge and apex the search
+		 * recorded for this very hop at the reach the body's pace gives a leap (Story
+		 * 7.16's review, W1) - so the walk refuses exactly what the search would not
+		 * have flown it. An arc below the free apex keeps the ceiling's word: no
+		 * walking body was measured clearing one. Where the path records nothing - a
+		 * foreign hint, or a straight gap, which is Story 7.4's measure and not a
+		 * parkour one - the cell geometry stands in, charged as
+		 * {@link #PARKOUR_WALK_REACH} explains, and only a walking body is refused: a
+		 * sprinting one was never stopped by an unhinted leap's length.
 		 */
-		boolean gapNeedsSprint(int i) {
+		boolean hopRefused(int i, double reach, boolean sprints) {
 			if (!isGap(i)) {
 				return false;
 			}
-			if (capped[i]) {
-				return true;
+			if (charged[i] != 0) {
+				return !ParkourReach.reaches(reach, apex[i], 0, charged[i])
+						|| !sprints && apex[i] < ParkourReach.APEX - 1e-6;
 			}
-			return Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]) > PARKOUR_WALK_REACH;
+			if (capped[i]) {
+				return !sprints;
+			}
+			return !sprints && !ParkourReach.reaches(reach, ParkourReach.APEX, 0,
+					ParkourReach.charged(Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]), false));
 		}
 
 		/**
@@ -1151,7 +1170,7 @@ public final class PathWalker {
 		if (cursor == last && arrived(location, level, onGround) && !newerGoalPending()) {
 			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
 		}
-		if ((track.hopUnflyable(cursor) || track.gapNeedsSprint(cursor) && !canSprintForGaps())
+		if ((track.hopUnflyable(cursor) || track.hopRefused(cursor, hopReach(), canSprintForGaps()))
 				&& onTakeOff(location, level, onGround)) {
 			// Never jump a gap or a parkour hop the body cannot clear: stop on the
 			// take-off. A body hanging in a column is stopped the same way, and the
@@ -1462,6 +1481,21 @@ public final class PathWalker {
 		for (int i = 1; i < n; i++) {
 			parkour[i] = hinted != null && hinted.getMove(i) == PathMove.PARKOUR;
 		}
+		// What the search charged each of those hops and the apex it flew to, where it
+		// records at all (Story 7.16's review, W1): the walk replays the law with them,
+		// and a zero charge keeps the planar fallback.
+		var charged = new double[n];
+		var hopApex = new double[n];
+		for (int i = 1; i < n; i++) {
+			if (parkour[i]) {
+				charged[i] = hinted.parkourCharged(i);
+				hopApex[i] = hinted.parkourApex(i);
+				if (charged[i] <= 0 || hopApex[i] <= 0) {
+					charged[i] = 0;
+					hopApex[i] = 0;
+				}
+			}
+		}
 		var ax = new double[n];
 		var az = new double[n];
 		var aimed = new boolean[n];
@@ -1487,7 +1521,7 @@ public final class PathWalker {
 		var neos = neoHops(blocks, xs, ys, zs, parkour, ax, az);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour, neos);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, leaves, alongX,
-				gapLo, gapHi, unflyable, path.canReachFinalPoint());
+				gapLo, gapHi, unflyable, charged, hopApex, path.canReachFinalPoint());
 	}
 
 	/**
@@ -1498,9 +1532,11 @@ public final class PathWalker {
 	 * search measures a capped arc at a sprinting pace only (no walking body
 	 * cleared one: Story 7.16's {@code ParkourReachIT}), so the walker has to know
 	 * the hop needs sprint even where its planar distance is short, and refuses it
-	 * at {@link Pace#WALK} or for a body that cannot sprint. Every point gets an
-	 * entry, but only a hinted leap is read: an unhinted gap's own geometry decides
-	 * whether it is sprinted, as Story 7.4 wrote it.
+	 * at {@link Pace#WALK} or for a body that cannot sprint. A hinted hop the
+	 * search recorded replays with its capped apex instead, which carries the same
+	 * word; this mark is what an unrecorded path is judged by (Story 7.16's review,
+	 * W1). Every point gets an entry, but only a hinted leap is read: an unhinted
+	 * gap's own geometry decides whether it is sprinted, as Story 7.4 wrote it.
 	 */
 	private boolean[] cappedHops(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] parkour,
 			Neo[] neos) {
@@ -2406,10 +2442,12 @@ public final class PathWalker {
 			// body can never stand on: its box meets the wall short of the seam. The run-
 			// up is bounded by that wall; once the body reaches it, with the whole of the
 			// reachable line-up behind it, the neo is jumped from there and the in-air
-			// swing (below) carries it round the pillar (Story 7.16 B3b). A walking pace
-			// cannot make the swing, so it keeps stopping on the take-off as before.
+			// swing (below) carries it round the pillar (Story 7.16 B3b). No pace gate: a
+			// walking body jumps the neos its reach makes - Story 7.16 measured a walking
+			// (1,1) - and the refusal above has stopped it on the take-off for the ones
+			// it does not (Story 7.16's review, W1).
 			boolean neoRun = hop && !fromRungs && !committed && onTakeOff && neo != null && aligned && !seam
-					&& canSprintForGaps() && pastTakeOff(location) > 0 && againstNeoPillar(neo, location);
+					&& pastTakeOff(location) > 0 && againstNeoPillar(neo, location);
 			jump = onTakeOff && !committed && (fromRungs || seam || neoRun);
 			if (onTakeOff && !jump && hop && !committed) {
 				yaw = lineUpYaw(location);
@@ -2486,6 +2524,17 @@ public final class PathWalker {
 	/** Whether the body may sprint for a gap: a pace above walking, and food. */
 	private boolean canSprintForGaps() {
 		return pace != Pace.WALK && body.canSprint();
+	}
+
+	/**
+	 * How far a leap carries for the walk's refusal: {@link ParkourReach}'s
+	 * sprinting reach when the body can run the gap off, its walking reach when it
+	 * cannot - a pace of {@link Pace#WALK}, or a body out of food (Story 7.16's
+	 * review, W1: the hungry body jumps what a walking leap makes, neos included,
+	 * and is stopped on the take-off by the same law the search read).
+	 */
+	private double hopReach() {
+		return canSprintForGaps() ? ParkourReach.REACH : ParkourReach.WALK_REACH;
 	}
 
 	/**

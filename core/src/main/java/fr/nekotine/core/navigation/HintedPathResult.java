@@ -17,4 +17,31 @@ public interface HintedPathResult extends PathResult {
 	 *             if there is no point at that index
 	 */
 	PathMove getMove(int index);
+
+	/**
+	 * What a parkour hop's flight was charged under {@code ParkourReach}, the
+	 * distance its body must carry: {@code 0} where the point is not reached by a
+	 * hinted parkour hop, or the path's maker records none. A walker without the
+	 * number measures the hop itself, less precisely (Story 7.16's review, W1).
+	 *
+	 * @param index
+	 *            index of a point in {@link #getPoints()}
+	 * @return the hop's charged reach, or {@code 0} where nothing is known
+	 */
+	default double parkourCharged(int index) {
+		return 0;
+	}
+
+	/**
+	 * How far above the floor it left a parkour hop's arc rose, which a ceiling
+	 * caps; {@code 0} where the point is not a hinted parkour hop or nothing is
+	 * known, as {@link #parkourCharged} explains.
+	 *
+	 * @param index
+	 *            index of a point in {@link #getPoints()}
+	 * @return the hop's apex, or {@code 0} where nothing is known
+	 */
+	default double parkourApex(int index) {
+		return 0;
+	}
 }
