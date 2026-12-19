@@ -3084,12 +3084,12 @@ class PathWalkerIT {
 	 * points and the bot's health before and after, relative to the centre column
 	 * ({@code x} and {@code z}), with the lowest feet level reached, the number of
 	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven,
-	 * the jump key it held and whether the server had it on the ground on that same
-	 * tick, and the tick-by-tick trace of the walk.
+	 * the jump key it held, whether the server had it on the ground, and what the
+	 * walker answered on that same tick, and the tick-by-tick trace of the walk.
 	 */
 	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Point> points, double lowestFeet,
 			Point end, double healthBefore, double healthAfter, int fails, List<Location> locations,
-			List<Boolean> jumpHeld, List<Boolean> grounded, String trace) {
+			List<Boolean> jumpHeld, List<Boolean> grounded, List<WalkStatus> statuses, String trace) {
 	}
 
 	/**
@@ -3149,7 +3149,7 @@ class PathWalkerIT {
 				return new Parkour(w.phases(), moves, points, Math.min(lowest, end.getY()),
 						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
 						health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
-						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), trace.toString());
+						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), List.copyOf(w.statuses), trace.toString());
 			});
 		} finally {
 			cleanUp(roster, events, walk);
@@ -3249,23 +3249,24 @@ class PathWalkerIT {
 	}
 
 	/**
-	 * A 1-wide floor lane along dx -1 to 1 at the floor level, a 1-block void gap
-	 * at dx 1 (stone far below it, so a fall is one block), a stone wall at dx 3
-	 * two high from feet level, and a climbable column at dx 2 against it. The
-	 * floor block under the column (dx 2) is dug and the rungs run two below feet
-	 * level up three above it, so there is nothing for the bot to stand on: it
-	 * spawns hanging on the climbable, and a leap off it leaves from the hang, not
-	 * the ground.
+	 * A climbable column at dx 2 nailed to a wall stub at dx 3, standing on a
+	 * single floor block, its rungs at that block's level and two higher. The
+	 * landing is a shelf whose top is the upper rung's own level, starting at
+	 * column {@code dx} with a void between it and the column, and the shaft's
+	 * floor below that. Nothing else reaches the shelf: the only floor is 2 below
+	 * its top, out of any stride's rise, and a leap off a rung reaches level or
+	 * lower only, so the path climbs the column and leaves it from the hang.
+	 * {@code dx} is 0 for the gap the body clears and -1 for the wider one it does
+	 * not leap at walking pace.
 	 */
-	private static void climbJumpOff(Structure structure, BlockData climbable) {
-		structure.fill(-3, FLOOR_Y, 0, 2, FLOOR_Y, 0);
-		dig(structure, 1, FLOOR_Y, 0);
-		dig(structure, 2, FLOOR_Y, 0);
-		structure.fill(1, FLOOR_Y - 1, 0, 1, FLOOR_Y - 1, 0);
+	private static void climbJumpOff(Structure structure, BlockData climbable, int dx) {
+		structure.fill(2, FLOOR_Y, 0, 2, FLOOR_Y, 0);
 		structure.fill(3, FEET_Y, 0, 3, FEET_Y + 2, 0);
-		for (int dy = -2; dy <= 2; dy++) {
+		for (int dy = 0; dy <= 2; dy++) {
 			place(structure, 2, FEET_Y + dy, 0, climbable);
 		}
+		structure.fill(-3, FEET_Y + 1, 0, dx, FEET_Y + 1, 0);
+		structure.fill(-3, SHAFT_Y, 0, 1, SHAFT_Y, 0);
 	}
 
 	@Test
@@ -3274,26 +3275,57 @@ class PathWalkerIT {
 		var vine = Material.VINE.createBlockData(data -> ((MultipleFacing) data).setFace(BlockFace.EAST, true));
 		for (var climbable : List.of(ladder, vine)) {
 			var what = climbable.getAsString();
-			var hang = new Point(2, FEET_Y, 0);
-			var landing = new Point(0, FEET_Y, 0);
-			var run = parkourWalk(s -> climbJumpOff(s, climbable), hang, landing, Pace.FASTEST, Pace.FASTEST);
+			var foot = new Point(2, FEET_Y, 0);
+			var rung = new Point(2, FEET_Y + 2, 0);
+			var landing = new Point(0, FEET_Y + 2, 0);
+			var run = parkourWalk(s -> climbJumpOff(s, climbable, landing.x()), foot, landing, Pace.FASTEST,
+					Pace.FASTEST);
 			assertParkourWalk(run, what + " jump at FASTEST", landing, true);
-			// The floor under the column is dug, so the bot has nothing to stand on: it
-			// starts on the hang, and the leap that clears the gap leaves that hang, not
-			// the ground. This is what the name promises and the old fixture never
-			// checked (the bot stood on the floor and strode a plain 2-block gap).
-			assertFalse(run.grounded().get(0), what + ": the bot stood on the column, it never hung: " + run);
-			int leap = run.jumpHeld().indexOf(true);
-			assertTrue(leap >= 0, what + ": the walker never pressed jump to leap: " + run);
-			assertFalse(run.grounded().get(leap), what + ": the leap left from the ground, not the hang: " + run);
-			// At walking pace the leap is a jump the pace cannot make, and the bot has
-			// no floor to fall back on: it hangs, the walking refusal keeps it clinging,
-			// and it never drops into the gap. The column cell is where it stays stuck.
-			var stuck = parkourWalk(s -> climbJumpOff(s, climbable), hang, new Point(-1, FEET_Y, 0), Pace.FASTEST,
-					Pace.WALK);
-			assertFalse(stuck.grounded().get(0), what + ": the stuck bot stood on the column, it never hung: " + stuck);
-			assertStuckOnTheTakeOff(stuck, what + " 3-out jump at WALK", hang);
+			// The leap leaves a rung, not a floor: the shelf stands 2 above the only
+			// block to stand on and out past the void, so the path climbs the column to
+			// its top rung and jumps from the hang, and on the tick the jump key went
+			// down there the server had the bot off the ground at that height. The old
+			// fixture checked none of it: the bot stood on the floor and strode a gap.
+			assertTrue(run.points().contains(foot) && run.points().contains(rung),
+					what + ": the path does not climb the column before it leaps: " + run);
+			int leap = aRungJump(run);
+			assertTrue(leap >= 0, what + ": the walker never jumped from the rungs: " + run);
+			assertFalse(run.grounded().get(leap), what + ": the leap left the ground, not the hang: " + run);
+			// One column wider is a leap the walking pace cannot make: the refusal stops
+			// the bot on the rungs it climbed to, hanging above the column's own foot, and
+			// it never drops into the gap. The keys let go, it slides back down the rungs
+			// it came off, and stays in the column: the gap it had no pace for is one it
+			// never enters.
+			var gap = new Point(-1, FEET_Y + 2, 0);
+			var stuck = parkourWalk(s -> climbJumpOff(s, climbable, gap.x()), foot, gap, Pace.FASTEST, Pace.WALK);
+			assertTrue(stuck.moves().contains(PathMove.PARKOUR), what + ": no PARKOUR move: " + stuck);
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), stuck.phases(),
+					what + ": the walking leap was not refused: " + stuck);
+			assertTrue(stuck.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + stuck.lowestFeet() + ": " + stuck);
+			assertEquals(0, stuck.fails(), what + ": PlayerFailMoveEvent fired: " + stuck);
+			int refused = stuck.statuses().indexOf(WalkStatus.STUCK);
+			assertTrue(refused > 0, what + ": the walk never stalled: " + stuck);
+			assertFalse(stuck.grounded().get(refused), what + ": the refusal stood the bot on a floor: " + stuck);
+			assertTrue(stuck.locations().get(refused).getY() >= FEET_Y + 1.5,
+					what + ": the refusal came below the rungs it leaps from: " + stuck);
+			assertEquals(foot.x(), stuck.end().x(), what + ": the bot left the column it hangs in: " + stuck);
+			assertEquals(foot.z(), stuck.end().z(), what + ": the bot left the column it hangs in: " + stuck);
+			assertTrue(stuck.end().y() >= FEET_Y, what + ": the bot fell off the column's foot: " + stuck);
 		}
+	}
+
+	/**
+	 * @return the first tick whose location stands on the upper rungs with the jump
+	 *         key held, which is the tick a climb jump leaves the column on, or -1
+	 *         for none
+	 */
+	private static int aRungJump(Parkour run) {
+		for (int i = 0; i < run.locations().size(); i++) {
+			if (run.jumpHeld().get(i) && run.locations().get(i).getY() >= FEET_Y + 1.5) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	/**
