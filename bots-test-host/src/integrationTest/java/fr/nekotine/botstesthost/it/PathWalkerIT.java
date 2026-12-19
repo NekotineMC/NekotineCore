@@ -3473,4 +3473,128 @@ class PathWalkerIT {
 		assertParkourWalk(run, "window panes diagonal at FASTEST", new Point(1, FEET_Y + 1, 1), true);
 		assertNeverTouchedPanes(run, panes, "window panes diagonal at FASTEST");
 	}
+
+	// Story 7.16 B6b: a landing whose only floor is a leaf's
+	// plate, on real blocks. The arc of a hop flies further
+	// than that plate is wide, so the flight brakes in the air
+	// - PathWalkerTest pins the keys it writes - and these
+	// rows are what the brake is for: the bot comes down on
+	// the plate and stands there once the walker lets go of its
+	// keys, over a shaft that holds nothing else.
+
+	/**
+	 * Stone at the shaft's bottom: four below the floor, so a missed landing hurts.
+	 */
+	private static final int SHAFT_Y = FLOOR_Y - 4;
+
+	/**
+	 * A lane three wide along dz -10 to -1, the whole plane past it dug out to a
+	 * shaft four blocks deep, and one cell {@code (dx, dz)} of that shaft holding
+	 * nothing but an open trapdoor leaf against its north edge. The lane's end is
+	 * the only take-off and the plate the only floor of the landing: a body that
+	 * overshoots the leaf, or is stopped short of it past the lane, has nothing
+	 * under it and falls.
+	 */
+	private static void leafPlate(Structure structure, int dx, int dz) {
+		var leaf = Bukkit.createBlockData("minecraft:oak_trapdoor[facing=south,open=true]");
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, -1);
+		structure.fill(-1, SHAFT_Y, 0, 10, SHAFT_Y, 10);
+		for (int x = -1; x <= 10; x++) {
+			for (int z = 0; z <= 10; z++) {
+				dig(structure, x, FLOOR_Y, z);
+			}
+		}
+		place(structure, dx, FLOOR_Y, dz, leaf);
+	}
+
+	/**
+	 * A hop onto a plate, walked clean: arrived on the leaf's cell at the feet
+	 * level the plate's top carries, with no {@code PlayerFailMoveEvent} and no
+	 * damage, and never below that level - which is the brake's whole point, since
+	 * the shaft under the landing takes a body that comes down past the plate. The
+	 * ten settled ticks after the arrival, with its keys let go, are where the
+	 * brake left it.
+	 */
+	private static void assertHoppedOnThePlate(Parkour run, String what, int dx, int dz, PathMove stride) {
+		assertTrue(run.moves().contains(stride), what + ": not hopped onto the plate: " + run);
+		assertParkourWalk(run, what, new Point(dx, FEET_Y, dz), stride == PathMove.PARKOUR);
+	}
+
+	/**
+	 * A plate the search gives no hop to: its path is all walking moves, and the
+	 * bot driven at that pace stops on the lane's floor at the shaft's edge - never
+	 * flown, never fallen, and no {@code PlayerFailMoveEvent}.
+	 */
+	private static void assertNoHopOffered(Parkour run, String what) {
+		assertTrue(run.moves().stream().noneMatch(m -> m == PathMove.PARKOUR || m == PathMove.GAP_JUMP),
+				what + ": a hop was offered to a plate no arc reaches: " + run);
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), run.phases(), what + ": not stuck: " + run);
+		assertTrue(run.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + run.lowestFeet() + ": " + run);
+		assertEquals(run.healthBefore(), run.healthAfter(), 1e-3, what + ": health changed: " + run);
+		assertEquals(0, run.fails(), what + ": PlayerFailMoveEvent fired: " + run);
+	}
+
+	@Test
+	void theBotBrakesATwoBlockGapOntoALeafsPlateAtSprintPace() throws Exception {
+		// Two void cells between the lane and the leaf, flown
+		// from the lane's end: the search reads the stride as a
+		// gap jump.
+		var run = parkourWalk(s -> leafPlate(s, 0, 2), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 2), Pace.FASTEST,
+				Pace.FASTEST);
+		assertHoppedOnThePlate(run, "leaf plate across a 2-block gap at FASTEST", 0, 2, PathMove.GAP_JUMP);
+	}
+
+	@Test
+	void theBotBrakesAThreeBlockGapOntoALeafsPlateAtSprintPace() throws Exception {
+		// Three void cells: the sprint's arc reaches past the
+		// plate by a block and more, so the brake alone is what
+		// keeps the body on the leaf.
+		var run = parkourWalk(s -> leafPlate(s, 0, 3), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 3), Pace.FASTEST,
+				Pace.FASTEST);
+		assertHoppedOnThePlate(run, "leaf plate across a 3-block gap at FASTEST", 0, 3, PathMove.GAP_JUMP);
+	}
+
+	@Test
+	void theBotBrakesAOneBlockGapOntoALeafsPlateAtWalkingPace() throws Exception {
+		// The one gap a walking body makes at all: a plate one
+		// cell past the lane, leapt without sprinting, and
+		// braked the same way.
+		var run = parkourWalk(s -> leafPlate(s, 0, 1), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 1), Pace.WALK,
+				Pace.WALK);
+		assertHoppedOnThePlate(run, "leaf plate across a 1-block gap at WALK", 0, 1, PathMove.GAP_JUMP);
+	}
+
+	@Test
+	void theBotBrakesDiagonalGapsOntoALeafsPlateAtSprintPace() throws Exception {
+		// The landing one cell off the lane, at the two reaches
+		// the sprint makes: the brake holds the flight on its
+		// line, where the heading it aimed at would turn about
+		// as the body came level with the plate.
+		for (int dz : new int[]{1, 2}) {
+			var run = parkourWalk(s -> leafPlate(s, 1, dz), new Point(0, FEET_Y, -5), new Point(1, FEET_Y, dz),
+					Pace.FASTEST, Pace.FASTEST);
+			assertHoppedOnThePlate(run, "leaf plate diagonal at dz " + dz + " at FASTEST", 1, dz, PathMove.PARKOUR);
+		}
+	}
+
+	@Test
+	void aPlateAcrossAFourBlockGapIsNoHopTheSprintMakes() throws Exception {
+		// Measured, not forced: four void cells is further than
+		// the arc carries, so the search offers no hop at all -
+		// only a walk, which stops the bot on the lane's floor
+		// at the shaft's edge.
+		var run = parkourWalk(s -> leafPlate(s, 0, 4), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 4), Pace.FASTEST,
+				Pace.FASTEST);
+		assertNoHopOffered(run, "leaf plate across a 4-block gap at FASTEST");
+	}
+
+	@Test
+	void aPlateAcrossATwoBlockGapIsNoHopTheWalkingPaceMakes() throws Exception {
+		// The same refusal at the walking pace: its leap reaches
+		// a plate one cell past the lane, not two, and the
+		// search says so before the bot ever moves.
+		var run = parkourWalk(s -> leafPlate(s, 0, 2), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 2), Pace.WALK,
+				Pace.WALK);
+		assertNoHopOffered(run, "leaf plate across a 2-block gap at WALK");
+	}
 }

@@ -255,7 +255,17 @@ import org.bukkit.inventory.EquipmentSlot;
  * a post both aims keeps the post's band, or the two intersected when they
  * share an axis. The blocks are read as a line reads them, through the walk's
  * rule, and the aim is frozen with the path. How the body moves there is
- * unchanged: the pace still sprints, and jumps where a jump is allowed.
+ * unchanged: the pace still sprints, and jumps where a jump is allowed. Only a
+ * hop whose landing is such a plate brakes: its arc flies some three and a half
+ * blocks from the seam, further than the band is wide, and the shaft behind the
+ * leaf catches nothing, so once the room left to the aim is no more than
+ * {@link #HOP_BRAKE} times the body's step of the last tick, the air holds the
+ * backward key instead of the forward one, and neither once the body stops
+ * gaining on the aim, which sets it down at the middle of the band with no
+ * speed left to slide it off the plate's far edge (Story 7.16's Package B6b). A
+ * braking hop keeps the heading of its line rather than the aim's, which would
+ * turn about as the body came level with it; its seam and its sprint are its
+ * own still.
  *
  * <h2>Lines</h2>
  *
@@ -403,6 +413,19 @@ public final class PathWalker {
 	 * reached it within this much.
 	 */
 	private static final double NEO_CONTACT = 0.05;
+
+	/**
+	 * How far, in multiples of the body's own step of the last tick along the
+	 * plate's axis, the room left to a leaf plate's aim still counts as a braking
+	 * arc (Story 7.16's B6b). A body braking in the air loses a tenth of its speed
+	 * and the input's own measure every tick, so it covers about three times the
+	 * step it had before it stops: a sprint pace's 0.29 block per tick brakes over
+	 * 0.85 block, the walking pace's 0.15 over 0.45. The rule reads a little beyond
+	 * that, since the fall which follows the brake still carries the body on;
+	 * against its own last step rather than a fixed length is what holds it to the
+	 * pace it is driven at.
+	 */
+	private static final double HOP_BRAKE = 3.1;
 
 	/** Ticks between two right-clicks on the same closed door. */
 	public static final int DOOR_RETRY_TICKS = 10;
@@ -614,6 +637,22 @@ public final class PathWalker {
 	}
 
 	/**
+	 * What a body in the air does about the leaf's plate it comes down on (see
+	 * {@link #brakeOnPlate}).
+	 */
+	private enum Brake {
+
+		/** Hold forward: the aim is still further than the brake would carry. */
+		RUN,
+
+		/** Hold backward: the arc overshoots the plate, so the air brakes it. */
+		BRAKE,
+
+		/** Hold neither: the brake has done its work, the body falls onto the plate. */
+		GLIDE
+	}
+
+	/**
 	 * What a body does about its cursor when the move it is on climbs: either its
 	 * feet are in a climbable block, or the block it is heading for is one.
 	 */
@@ -683,11 +722,12 @@ public final class PathWalker {
 	 * ceiling caps and which of those a wall pillar stands in the way of (the neo
 	 * to swing round it), and which are aimed off their block centre because they
 	 * pass a post or stand on a leaf (their aim, the axis the band runs across, and
-	 * the band they must stay in).
+	 * the band they must stay in). A point {@link #leaves()} marks is aimed at a
+	 * leaf's plate: that plate is the only floor its cell has.
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
-			boolean[] aimed, boolean[] alongX, double[] gapLo, double[] gapHi, boolean reaches) {
+			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -836,6 +876,20 @@ public final class PathWalker {
 
 	/** Closest distance to the current point since the last progress. */
 	private double best;
+
+	/**
+	 * Where the body stood on the previous tick that drove it, or {@code null}
+	 * before the first: the hop braking for a leaf's plate reads the step of its
+	 * own last tick off this (see {@link #brakeOnPlate}).
+	 */
+	private Location previous;
+
+	/**
+	 * What the body in the air does about the plate it comes down on this tick (see
+	 * {@link #brakeOnPlate}): read afresh while the hop flies, held once it glides,
+	 * and given up when the body stands or reaches the point it was braking for.
+	 */
+	private Brake brake = Brake.RUN;
 
 	/** The walker's own tick count. */
 	private long ticks;
@@ -1034,7 +1088,7 @@ public final class PathWalker {
 			if (++stall >= stuckTicks) {
 				return finish(WalkStatus.STUCK);
 			}
-			writeMovement(null, false, false, false, false);
+			writeMovement(null, false, false, false, false, false);
 			return status;
 		}
 		if (!track.world().equals(location.getWorld())) {
@@ -1052,6 +1106,11 @@ public final class PathWalker {
 			} else {
 				break;
 			}
+		}
+		if (cursor != start) {
+			// The brake belongs to the hop the body was flying to; the point it reached
+			// is behind it now, and the next flight reads its own plate again.
+			brake = Brake.RUN;
 		}
 		if (line != null && cursor != line.end()) {
 			// Past the line's end.
@@ -1092,6 +1151,7 @@ public final class PathWalker {
 			drive(location, level, onGround, climb);
 			openDoor(location);
 		}
+		previous = location;
 		searchIfMoved();
 		return status;
 	}
@@ -1368,6 +1428,7 @@ public final class PathWalker {
 		var ax = new double[n];
 		var az = new double[n];
 		var aimed = new boolean[n];
+		var leaves = new boolean[n];
 		var alongX = new boolean[n];
 		var gapLo = new double[n];
 		var gapHi = new double[n];
@@ -1378,11 +1439,11 @@ public final class PathWalker {
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour);
 		var neos = neoHops(blocks, xs, ys, zs, parkour);
-		aimLeaves(blocks, world, xs, ys, zs, aimed, alongX, gapLo, gapHi);
-		aimPosts(blocks, xs, ys, zs, parkour, aimed, alongX, gapLo, gapHi);
+		aimLeaves(blocks, world, xs, ys, zs, aimed, leaves, alongX, gapLo, gapHi);
+		aimPosts(blocks, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
-		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, alongX, gapLo,
-				gapHi, path.canReachFinalPoint());
+		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, leaves, alongX,
+				gapLo, gapHi, path.canReachFinalPoint());
 	}
 
 	/**
@@ -1616,10 +1677,12 @@ public final class PathWalker {
 	 * the hop flies along, its dominant one with a tie along x as the search
 	 * chooses it, the side is the one toward the take-off, and only a next point
 	 * walking along the strip (never one stepping further along the flight) joins
-	 * the move's ends.
+	 * the move's ends. A point whose leaf band this post's band replaces stops
+	 * being a plate the body comes down on, and is no longer marked in
+	 * {@code leaves}.
 	 */
 	private void aimPosts(LineBlocks blocks, int[] xs, int[] ys, int[] zs, boolean[] parkour, boolean[] aimed,
-			boolean[] alongX, double[] gapLo, double[] gapHi) {
+			boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi) {
 		int n = xs.length;
 		var feet = new Shape[n];
 		var head = new Shape[n];
@@ -1718,6 +1781,7 @@ public final class PathWalker {
 					gapHi[e] = Math.min(gapHi[e], band[1]);
 				} else {
 					aimed[e] = true;
+					leaves[e] = false;
 					alongX[e] = along;
 					gapLo[e] = band[0];
 					gapHi[e] = band[1];
@@ -1759,10 +1823,11 @@ public final class PathWalker {
 	 * as thin along one axis as along the other leave the point unaimed, at the
 	 * block centre. {@link #aimPosts} runs after this: it intersects a leaf point's
 	 * band when the post aims across the same axis, and replaces it when it aims
-	 * across the other.
+	 * across the other. A point aimed here is marked in {@code leaves}, which is
+	 * how a hop knows to brake for the plate it comes down on (see {@link #drive}).
 	 */
 	private void aimLeaves(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] aimed,
-			boolean[] alongX, double[] gapLo, double[] gapHi) {
+			boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi) {
 		for (int i = 0; i < xs.length; i++) {
 			var floor = blocks.shape(xs[i], ys[i] - 1, zs[i]);
 			if (floor.reading().kind() != Kind.EDGE || clearance.climbable(world, xs[i], ys[i] - 1, zs[i])) {
@@ -1779,6 +1844,7 @@ public final class PathWalker {
 			boolean along = spanZ < spanX;
 			double base = along ? zs[i] : xs[i];
 			aimed[i] = true;
+			leaves[i] = true;
 			alongX[i] = along;
 			gapLo[i] = base + (along ? plate.minZ() : plate.minX()) - BlockModel.BODY_HALF_WIDTH
 					+ BlockModel.FLOOR_OVERLAP;
@@ -1853,6 +1919,8 @@ public final class PathWalker {
 		best = distanceTo(cursor, location);
 		line = null;
 		scan = -1;
+		brake = Brake.RUN;
+		previous = null;
 	}
 
 	/**
@@ -1896,6 +1964,7 @@ public final class PathWalker {
 		trackGoal = null;
 		searching = false;
 		pending = null;
+		previous = null;
 	}
 
 	/** Starts a search to the current goal. */
@@ -2062,6 +2131,7 @@ public final class PathWalker {
 		Movement movement;
 		boolean sneak = sneaking(location, level);
 		boolean forward = true;
+		Brake air = Brake.RUN;
 		if (climb != Climb.NONE) {
 			// Up the column, or onto the floor above its top: forward only. Sprint
 			// throws the body past the exit and sneak stops it on the rungs. A jump
@@ -2150,6 +2220,27 @@ public final class PathWalker {
 					yaw = neo.yaw(location);
 				}
 			}
+			// A landing held only by a leaf's plate is narrower along the plate's own
+			// axis than the arc that flies to it: the flight from the seam carries the
+			// body some three and a half blocks, the band of the plate under one, and the
+			// shaft behind the leaf catches nothing. So such a hop brakes in the air: the
+			// forward key gives way to the backward one while the body still gains on the
+			// aim, and to neither once it stops gaining, which leaves it to fall the rest
+			// of the way onto the plate it was aimed at (Story 7.16's Package B6b). The
+			// seam and the sprint are their own still, and a body standing on the ground
+			// holds no brake: its own walk reads the keys again.
+			if (track.leaves()[cursor] && !onGround && !fromRungs) {
+				air = brakeOnPlate(location);
+			} else {
+				brake = Brake.RUN;
+			}
+			if (air != Brake.RUN) {
+				// The heading must stay on the hop's line: aimed at the aim, it turns
+				// about as the body comes level with it, and the backward key then drives
+				// the body forward, off the plate's far edge and into the shaft.
+				yaw = hopLineYaw();
+				forward = false;
+			}
 		} else if (line != null) {
 			movement = movement(location, level, onGround);
 			double along = line.along(location.getX(), location.getZ());
@@ -2162,7 +2253,7 @@ public final class PathWalker {
 					&& stepNeedsJump(cursor, location);
 			jump = step || movement == Movement.SPRINT_JUMP;
 		}
-		writeMovement(yaw, forward, jump, movement != Movement.WALK, sneak);
+		writeMovement(yaw, forward, jump, movement != Movement.WALK, sneak, air == Brake.BRAKE);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
@@ -2313,6 +2404,64 @@ public final class PathWalker {
 		boolean inFile = x + half >= neo.pillarX() && x - half <= neo.pillarX() + 1;
 		boolean met = z + half >= neo.pillarZ() && z - half <= neo.pillarZ() + 1;
 		return inFile && met;
+	}
+
+	/**
+	 * What the hop in the air does about the plate it comes down on: it flies while
+	 * the room left to the cursor's aim is more than {@link #HOP_BRAKE} times the
+	 * body's own step of the last tick along the axis the plate is thin on, braked
+	 * while that step still gains on the aim, and gliding once it stops gaining -
+	 * which is where the brake leaves it, a little short of the aim, with no speed
+	 * left to slide it off the plate's far edge. The brake is read afresh every
+	 * tick, so a body that finds its speed again gets its forward key back; only
+	 * the glide is held, for the rest of the flight - a body with no key creeps
+	 * forward as it falls, and re-arming the brake on that creep would rock it
+	 * between the two keys across the ticks of the landing.
+	 *
+	 * <p>
+	 * The plate must lie across the hop's travel: a leaf nailed to the side of the
+	 * cell the body walks onto (Story 7.16's pond) keeps its flight whole, since
+	 * flying at it overshoots nothing of the aim.
+	 */
+	private Brake brakeOnPlate(Location location) {
+		if (brake == Brake.GLIDE) {
+			return brake;
+		}
+		if (cursor == 0 || previous == null) {
+			return Brake.RUN;
+		}
+		int i = cursor;
+		// The plate's thin axis: alongX reads the band as running across z.
+		boolean acrossZ = track.alongX()[i];
+		int from = acrossZ ? track.zs()[i - 1] : track.xs()[i - 1];
+		int to = acrossZ ? track.zs()[i] : track.xs()[i];
+		if (from == to) {
+			return Brake.RUN;
+		}
+		double dir = Math.signum(to - from);
+		double aim = acrossZ ? track.az()[i] : track.ax()[i];
+		double now = acrossZ ? location.getZ() : location.getX();
+		// What the body's last tick gained on the plate.
+		double gain = (now - (acrossZ ? previous.getZ() : previous.getX())) * dir;
+		if (gain <= 0) {
+			brake = Brake.GLIDE;
+		} else if ((aim - now) * dir <= HOP_BRAKE * gain) {
+			brake = Brake.BRAKE;
+		} else {
+			brake = Brake.RUN;
+		}
+		return brake;
+	}
+
+	/**
+	 * @return the heading along the cursor's hop line, from the block before it to
+	 *         the aim the body brakes for, which is the direction a braking body
+	 *         keeps
+	 */
+	private float hopLineYaw() {
+		double dx = track.ax()[cursor] - (track.xs()[cursor - 1] + 0.5);
+		double dz = track.az()[cursor] - (track.zs()[cursor - 1] + 0.5);
+		return (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f;
 	}
 
 	/** The movement for this tick, from the pace and where the body is. */
@@ -2639,10 +2788,16 @@ public final class PathWalker {
 		lastDoorClick = ticks;
 	}
 
-	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint, boolean sneak) {
+	/**
+	 * Writes the keys of this tick. {@code backward} is the counter-move of a hop
+	 * braking for a leaf's plate (see {@link #brakeOnPlate}); every other driving
+	 * sends it false, as the walk never walks backwards to a point.
+	 */
+	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint, boolean sneak,
+			boolean backward) {
 		controls.setHeading(heading);
 		controls.setForward(forward);
-		controls.setBackward(false);
+		controls.setBackward(backward);
 		controls.setLeft(false);
 		controls.setRight(false);
 		controls.setJump(jump);
@@ -2651,7 +2806,7 @@ public final class PathWalker {
 	}
 
 	private void neutral() {
-		writeMovement(null, false, false, false, false);
+		writeMovement(null, false, false, false, false, false);
 	}
 
 	private WalkStatus finish(WalkStatus end) {
