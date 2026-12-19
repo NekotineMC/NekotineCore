@@ -3284,6 +3284,76 @@ class AStarSearchTest {
 	 * flight passes, leaving the body 2.5 of room: an apex of 0.70, which is the
 	 * head-hitter the seam rule reads (Story 7.16).
 	 */
+	@Test
+	void theSeamRefusesTheSecretariatsRaisedDiagonalCorner() {
+		// Story 7.16's SEAM (C2b retires the {@code 199 13 149} offer): the real
+		// Secretariat window corner is the hop a bot fell on. Its feet stand at y 2 on
+		// a bottom slab (top 1.5); the landing is a full block whose top is half a
+		// block over that slab (a shelf of 0.5); a ceiling leaves 2.5 of headroom over
+		// the swept line, capping the arc at 0.70. The square-root law charged that
+		// flight 1.44 cells of box - inside its 1.92 carry - so it offered the corner.
+		// But the arc that meets a raised lip is already on its way back down: the
+		// {@code win-25} rows traced it at 12.97 at the face of a 13.0 ledge, missing
+		// the top by three hundredths of a block, and the body grazed the column and
+		// fell. The lip's height word, not the carry, is what takes that offer away.
+		var to = new Point(3, 2, 1);
+		var capped = search(secretariatCorner(true), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
+		assertFalse(hops(capped, WINDOW_FROM, to), "the (+2,-1) window corner was leapt to: " + points(capped));
+		// And no parkour stride lands on the corner at all, however the path is routed:
+		// the capped arc onto the raised lip is gone round, never leapt to.
+		var pts = points(capped);
+		assertFalse(parkourJumps(capped).stream().anyMatch(i -> pts.get(i).equals(to)),
+				"the (+2,-1) corner was a parkour landing: " + pts + " " + List.of(capped.moves()));
+	}
+
+	@Test
+	void theSeamStillCarriesTheRaisedCornerWithoutALipOrUnderFreeSkies() {
+		// The kept siblings: the same (+2,-1) diagonal is a plain hop when the landing
+		// is at the take-off's own level (shelf 0 - there is no raised lip for the arc
+		// to have fallen below), and when its lip is raised but the ceiling is gone (a
+		// full apex the seam's carry holds). It is only the capped arc meeting the
+		// raised lip that the height word takes away.
+		var to = new Point(3, 2, 1);
+		var level = search(secretariatCorner(false), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
+		assertEquals(List.of(WINDOW_FROM, to), points(level), "the level corner was lost: " + points(level));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(level.moves()),
+				"the level corner was not one stride: " + List.of(level.moves()));
+		var sky = search(secretariatSky(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
+		assertEquals(List.of(WINDOW_FROM, to), points(sky), "the open-sky corner was lost: " + points(sky));
+	}
+
+	/**
+	 * The Secretariat's (+2,-1) window corner: a bottom slab the feet stand on at
+	 * cell y 2, a single void column below the line, and a full-block landing
+	 * column at x 3 whose top is half a block over the slab. {@code raised} gives
+	 * that landing a block of rise (a shelf of 0.5); level leaves it on the slab's
+	 * own plane. A top slab over the whole line caps the arc at 0.70;
+	 * {@link #secretariatSky()} omits it.
+	 */
+	private static Grid secretariatCorner(boolean raised) {
+		// Feet at y 2 on a bottom slab (top 1.5); a void column at x 2; a full block
+		// at y 4 over the swept line, leaving 2.5 of room for a 1.8 body (an apex of
+		// 0.70); the landing column at x 3. Raised gives it a block of rise (a shelf
+		// of 0.5); level leaves it on the slab's own plane.
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 1, 3, 4, 2).set(Cell.OPEN, 2,
+				0, 1, 2, 0, 2);
+		if (raised) {
+			grid.solid(3, 1, 1, 3, 1, 1);
+		} else {
+			grid.shape(BlockModelTest.BOTTOM_SLAB, 3, 1, 1);
+		}
+		return grid;
+	}
+
+	/**
+	 * {@link #secretariatCorner} with its landing raised, under open sky (no
+	 * ceiling).
+	 */
+	private static Grid secretariatSky() {
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).set(Cell.OPEN, 2, 0, 1, 2, 0, 2);
+		return grid.solid(3, 1, 1, 3, 1, 1);
+	}
+
 	private static Grid cappedDiagonalGap(int a, int b) {
 		var ceiling = diagonalGap(a, b);
 		for (int i = 0; i <= a; i++) {
@@ -4253,14 +4323,22 @@ class AStarSearchTest {
 			assertTrue(result.reached(), "no way round to the strip's end: " + message);
 			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
 		}
-		// One cell short along the strip, the (2,1) corner is landed on beside the pane
-		// all the same, and the strip is walked on from either cell.
+		// One cell short along the strip: the (+2,-1) corner beside the pane is the
+		// Secretariat's window lip. At this capped apex onto a lip half a block up, the
+		// arc is already back below the ledge when the box reaches it, so Story 7.16's
+		// SEAM (C2b retires the 199 13 149 offer) takes the diagonal away: the corner
+		// is
+		// gone round - the straight edge is hopped and the strip walked on - never
+		// leapt
+		// to diagonally.
 		var next = new Point(3, 2, 1);
 		var along = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, landing, next);
 		assertEquals(List.of(landing, next), points(along),
 				"the strip was not walked from the landing: " + points(along));
-		assertTrue(hops(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, next),
-				"the (2,1) diagonal was not landed beside the pane");
+		var corner = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, next);
+		assertFalse(hops(corner, WINDOW_FROM, next),
+				"the (+2,-1) window corner was leapt to under its capped arc: " + points(corner));
+		assertTrue(corner.reached(), "no way round onto the strip's corner: " + points(corner));
 		// The same diagonal at a walking pace hops nothing under a ceiling, and a wall
 		// standing from the strip's west face refuses it at every pace: the body flies
 		// along posts, it never crosses one.

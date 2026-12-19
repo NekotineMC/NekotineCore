@@ -243,6 +243,51 @@ public final class ParkourReach {
 	}
 
 	/**
+	 * Whether a capped arc is still above a raised landing when its box reaches the
+	 * landing's lip (Story 7.16's SEAM). A full apex or a landing at the floor it
+	 * leaves has no lip to clear, so the seam's {@link #seamReaches} alone judges
+	 * it; but a body whose arc a ceiling cut short meets a lip half a block over
+	 * its take-off as it is already falling back, and the question is not how far
+	 * the arc carries but how high it is at the moment the box touches the column.
+	 *
+	 * <p>
+	 * The box leaves the ground at the press seam, {@link #GAP_TAKEOFF} past its
+	 * cell's centre, and runs the rest of {@code charged} along the line at the
+	 * pace's airborne rate (the free arc's {@code paceReach} over its
+	 * {@link #SEAM_MAX} ticks). The arc returns to the landing's top
+	 * {@link #riseTicks} ticks up and {@link #fallTicks} down from its capped apex.
+	 * If the lip arrives after the arc has dropped below it, the body grazes the
+	 * column's face and falls - the Secretariat's (2,-1) window corner, which the
+	 * {@code win-25} rows measured missing its ledge by three hundredths of a
+	 * block.
+	 * </p>
+	 *
+	 * @param paceReach
+	 *            how far a jump at the free apex carries: {@link #REACH} or
+	 *            {@link #WALK_REACH}
+	 * @param apex
+	 *            the hop's capped apex, which a ceiling set below {@link #APEX}
+	 * @param shelf
+	 *            how far the landing's lip stands over the floor it leaves,
+	 *            {@link #shelf}
+	 * @param charged
+	 *            the distance the body must fly to stand on the landing,
+	 *            {@link #charged}
+	 * @return whether the arc is still high enough at the lip to land on it
+	 */
+	static boolean arcCoversLip(double paceReach, double apex, double shelf, double charged) {
+		if (!capped(apex) || shelf <= EPSILON) {
+			return true;
+		}
+		// The pace's airborne rate, and the ticks for the box to reach the lip past the
+		// seam it left the ground at.
+		double ticksToLip = (charged - GAP_TAKEOFF) * SEAM_MAX / paceReach;
+		// The ticks the capped arc is still at or above the lip's top.
+		double ticksAboveLip = riseTicks(apex) + fallTicks(apex - shelf);
+		return ticksToLip <= ticksAboveLip + EPSILON;
+	}
+
+	/**
 	 * The ticks a free apex spends in the air, less its seam: {@link #seamCarry}'s
 	 * divisor.
 	 */

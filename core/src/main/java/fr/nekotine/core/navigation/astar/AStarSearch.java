@@ -2031,13 +2031,18 @@ final class AStarSearch {
 		// square-root law reads that flight as a full apex's; this second word counts
 		// the ticks the capped arc really has and refuses what the walker could never
 		// fly - the Secretariat's (2,-1) window corner, where the arc grazes the sill
-		// and the body falls. It only ever takes offers away, so the walk (which
-		// replays the looser law at shelf 0) still makes every hop the search keeps. A
-		// straight lip is left to the square-root law, which ParkourReachIT calibrated
-		// from the body's own measured landings (its sill-band row reaches 1.75 of that
-		// 1.92 and lands); the seam word is for the diagonal's corner, where the box
-		// rides the lip's edge and the arc has none of these ticks to spare.
-				&& (!diagonal || ParkourReach.seamReaches(parkourReach, apex, shelf, charged));
+		// and the body falls. A capped arc onto a lip half a block up is judged twice:
+		// seamReaches counts the ticks its flight has, and arcCoversLip asks how high
+		// it still is when the box reaches the lip - the corner misses its ledge by
+		// three hundredths, and only the height word takes that offer away. Both only
+		// ever take offers away, so the walk (which replays the looser law at shelf 0)
+		// still makes every hop the search keeps. A straight lip is left to the
+		// square-root law, which ParkourReachIT calibrated from the body's own
+		// measured landings (its sill-band row reaches 1.75 of that 1.92 and lands);
+		// the seam words are for the diagonal's corner, where the box rides the lip's
+		// edge and the arc has none of these ticks to spare.
+				&& (!diagonal || ParkourReach.seamReaches(parkourReach, apex, shelf, charged)
+						&& ParkourReach.arcCoversLip(parkourReach, apex, shelf, charged));
 	}
 
 	/**
