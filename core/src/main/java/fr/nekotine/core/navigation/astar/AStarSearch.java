@@ -80,25 +80,28 @@ import java.util.Arrays;
  * bottom minus the body's height ({@link #PARKOUR_BODY}), and the horizontal
  * reach, {@link #PARKOUR_REACH} at a walking body's
  * {@link #WALK_PARKOUR_REACH}, shrinks with the square root of the apex (flight
- * time does). A landing must sit below the apex by
- * {@link #PARKOUR_LANDING_MARGIN} and be reached with the body's box past its
- * near face. Four kinds use it. A <em>diagonal gap</em> lands off both axes, 1
- * to 3 cells on one and 1 to 2 on the other, over columns that are air at the
- * body's feet and head, water at most in the row under them, and hold no floor
- * at its level: the gap it flies. A <em>neo</em> is the same landing with one
- * of those columns a full block, on the take-off's own row or file: the wall
- * the body swings past, which the grid reads {@link Cell#SOLID} over the whole
- * height the body passes (Story 7.16's review T13: {@link Cell#BLOCKED} is a
- * hazard or no data, nothing to swing past). Both land on the take-off's level,
- * and neither leaves a door, an edge cell or a column. A <em>climb jump</em> is
- * a straight gap out of a climbable cell, to the same level or lower, over
- * {@link #MAX_PARKOUR_GAP} columns rather than {@link #MAX_GAP}: the clamp on
- * its speed costs it the widest gap. A <em>head-hitter</em> is any of these
- * under a ceiling: the block above the body's head needs no longer be air (a
- * slab or a closed trapdoor leaves room for the body alone, and a plate that
- * fills its cell, an open leaf or a door, caps it the same way, while a rung or
- * a vine caps nothing and a wall, post or no data stops the arc), and the
- * capped apex decides how far and how high the jump lands, so a low ceiling
+ * time does), and a landing raised over the floor takes its rise off the flight
+ * too (Story 7.16's "R" refit, measured by {@code ParkourReachIT}'s ledge
+ * rows). A landing must sit below the apex by {@link #PARKOUR_LANDING_MARGIN}
+ * and be reached with the body's box past its near face. Four kinds use it. A
+ * <em>diagonal gap</em> lands off both axes, 1 to 3 cells on one and 1 to 2 on
+ * the other, over columns that are air at the body's feet and head, water at
+ * most in the row under them, and hold no floor at its level: the gap it flies.
+ * A <em>neo</em> is the same landing with one of those columns a full block, on
+ * the take-off's own row: the wall the body swings past, which the grid reads
+ * {@link Cell#SOLID} over the whole height the body passes (Story 7.16's review
+ * T13: {@link Cell#BLOCKED} is a hazard or no data, nothing to swing past). A
+ * pillar in the run's own file the body lands on top of rather than swings
+ * round, so it is no wall (Story 7.16's "R" refit). Both land on the take-off's
+ * level, and neither leaves a door, an edge cell or a column. A <em>climb
+ * jump</em> is a straight gap out of a climbable cell, to the same level or
+ * lower, over {@link #MAX_PARKOUR_GAP} columns rather than {@link #MAX_GAP}:
+ * the clamp on its speed costs it the widest gap. A <em>head-hitter</em> is any
+ * of these under a ceiling: the block above the body's head needs no longer be
+ * air (a slab or a closed trapdoor leaves room for the body alone, and a plate
+ * that fills its cell, an open leaf or a door, caps it the same way, while a
+ * rung or a vine caps nothing and a wall, post or no data stops the arc), and
+ * the capped apex decides how far and how high the jump lands, so a low ceiling
  * leaves a 1-block hop at {@link Pace#FASTEST} and nothing at all at
  * {@link Pace#WALK}: no walking body cleared a capped jump. A gap column,
  * straight or swept, may hold water in the row under the body: it flies over it
@@ -368,11 +371,12 @@ final class AStarSearch {
 	 * How far a jump at that apex carries, in blocks, from the centre of the
 	 * take-off's cell to the point a body's box meets the landing
 	 * ({@code ParkourReachIT}: a sprinting jump lands 3 columns out, falls at 4; a
-	 * walking one lands 1 column out, falls at 2).
+	 * walking one lands 1 column out, falls at 2). A capped apex or a landing
+	 * raised over the floor shrinks it, as {@link #parkourReaches} reads.
 	 */
 	static final double PARKOUR_REACH = 3.34;
 
-	/** The same reach of a walking body's jump, in blocks. */
+	/** The same reach of a walking body's jump, in blocks, shrunk the same way. */
 	static final double WALK_PARKOUR_REACH = 1.85;
 
 	/**
@@ -1756,10 +1760,14 @@ final class AStarSearch {
 					// is the body's box that makes the diagonal a jump, not its corners.
 					platforms++;
 					column = ceilingRise(cx, cz, y, floor);
-				} else if (neoPillar(cx, y, cz) && (i == 0 || j == 0) && ++walls <= 1 && allowed(cx, y, cz)) {
+				} else if (neoPillar(cx, y, cz) && j == 0 && ++walls <= 1 && allowed(cx, y, cz)) {
 					// The wall pillar beside the line: a full block whose face the body's
 					// box swings past, the one blocked column a neo clears. A leaf, a
-					// door, a post: no jump passes through one (Story 7.15's rule).
+					// door, a post: no jump passes through one (Story 7.15's rule). The
+					// pillar must stand on the take-off's own row: Story 7.16's "R" refit,
+					// measured in ParkourReachIT's T7, found a pillar in the file the run
+					// goes down is jumped onto, not swung, so only the side pillar is a
+					// wall the body clears.
 					continue;
 				} else if (strip && fliesTheStrip(cx, y, cz, lx, lz, hx, hz)) {
 					// The strip the body lands in: its posts stand along the flight, and the
@@ -1920,16 +1928,30 @@ final class AStarSearch {
 	 *         a capped apex flies for less time, and reach grows with the square
 	 *         root of the apex (flight time does), so the jump covers
 	 *         {@link #PARKOUR_REACH} times that factor at full height and less
-	 *         under a ceiling; and the landing's top stays
-	 *         {@link #PARKOUR_LANDING_MARGIN} below the apex, the body landing on
-	 *         the way down (both measured by Story 7.16's {@code ParkourReachIT}).
+	 *         under a ceiling; a landing raised over the floor takes its rise off
+	 *         the flight too, since the arc falls past the lip's height before it
+	 *         can land (Story 7.16's "R" refit, {@code ParkourReachIT}'s ledge
+	 *         rows); and the landing's top stays {@link #PARKOUR_LANDING_MARGIN}
+	 *         below the apex, the body landing on the way down (both measured by
+	 *         Story 7.16's {@code ParkourReachIT}).
 	 */
 	private boolean parkourReaches(int x, int y, int z, double floor, double rise, double offset) {
-		double reach = parkourReach * Math.sqrt(rise / PARKOUR_APEX);
+		double lip = (y - 1) + grid.low(x, y - 1, z);
+		// Story 7.16's "R" refit: the flight is the rise to the apex and the fall from
+		// it to the landing's lip, both square-root ticks, so the reach is the flat one
+		// scaled by (√apex + √(apex − shelf)) against the flat jump's 2√PARKOUR_APEX.
+		// ParkourReachIT's 0.70-headroom rows measured it from both ends: onto a lip
+		// half a block up 2 cells out the body lands (1.92 cells of carry), and the
+		// same
+		// jump aimed 3 cells out over a 2.5-deep void, or diagonally onto a window's
+		// (2,2) corner, falls short. A landing above the capped apex is clamped to it:
+		// the margin below refuses it, the way the flat law did.
+		double shelf = Math.min(rise, Math.max(0, lip - floor));
+		double reach = parkourReach * (Math.sqrt(rise) + Math.sqrt(rise - shelf)) / (2 * Math.sqrt(PARKOUR_APEX));
 		if (offset - 0.5 - PARKOUR_EDGE > reach + EPSILON) {
 			return false;
 		}
-		return (y - 1) + grid.low(x, y - 1, z) <= floor + rise - PARKOUR_LANDING_MARGIN + EPSILON;
+		return lip <= floor + rise - PARKOUR_LANDING_MARGIN + EPSILON;
 	}
 
 	/**
