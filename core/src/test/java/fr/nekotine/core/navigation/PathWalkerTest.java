@@ -2,6 +2,7 @@ package fr.nekotine.core.navigation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -4712,5 +4713,184 @@ class PathWalkerTest {
 		body.at(1.5, 0, 0.5);
 		assertEquals(WalkStatus.STUCK, step(walker), "a body flew a hop onto a post cell it could not band beside");
 		assertEquals(NEUTRAL, body.applied());
+	}
+
+	// Story 7.16 B6b: the arc of a hop onto a leaf's plate flies further
+	// than the plate is wide, and the shaft behind the leaf catches
+	// nothing, so the flight brakes itself. The room left to the plate's
+	// aim is read against the body's own step of the last tick: the
+	// forward key gives way to the backward one, and to neither once the
+	// body stops gaining. A braking hop keeps the heading of its line,
+	// which is the direction it flew. The brake belongs to a plate
+	// landing alone: a landing the ground holds, or a leaf nailed along
+	// the flight instead of across it, is flown whole; and the band still
+	// decides the arrival, so a body carried past the plate is walked
+	// back into it.
+
+	/**
+	 * The aim of the plate of a leaf in the cell at {@code z}, for a hop running
+	 * across z: the middle of the band of centres whose box still overlaps that
+	 * plate.
+	 */
+	private static double plateAim(int z) {
+		return z + 3 / 32.0;
+	}
+
+	/**
+	 * A hop from (0, 0, 0) over two void cells onto the plate of the leaf at (0,
+	 * -1, 3), at {@code pace}.
+	 */
+	private PathWalker plateHopWalker(Pace pace) {
+		floor(0, 0, 0, 0);
+		leaf(0, -1, 3, BlockModel.NORTH);
+		return hopWalker(pace, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
+	}
+
+	@Test
+	void aHopOntoALeafPlateBrakesItsArcIntoTheBand() {
+		var walker = plateHopWalker(Pace.FASTEST);
+		body.at(0.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// The take-off aims the plate's band, not its cell's centre, and holds forward.
+		assertHopKeys(yawToAim(0.5, plateAim(3)), false, true, movement(body.applied()));
+		// The seam: the jump, the forward key still held.
+		body.at(0.5, 0, 0.5 + PathWalker.GAP_TAKEOFF);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.5, plateAim(3)), true, true, movement(body.applied()));
+		// The flight's first ticks: the plate is further off than a
+		// braking arc covers at the body's own speed, so the hop
+		// flies whole.
+		body.onGround = false;
+		body.at(0.5, 0.4, 1.1);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.5, plateAim(3)), false, true, movement(body.applied()));
+		// A step of 0.29 against a room of 0.79: three of them are
+		// left to the aim, which is a braking arc, so the air gives
+		// the forward key for the backward one.
+		body.at(0.5, 0.9, 2.3);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var braking = movement(body.applied());
+		assertFalse(braking.contains("forward true"), "a braking hop still held forward: " + braking);
+		assertTrue(braking.contains("backward true"), "the arc did not brake: " + braking);
+		assertFalse(braking.contains("jump true"), "a braking hop jumped again: " + braking);
+		assertTrue(braking.contains("sprint true"), "the brake took the sprint off: " + braking);
+		// The step no longer gains on the plate: both keys give way
+		// and the body falls the rest of the way onto it, with
+		// nothing left to slide it off the far edge.
+		body.at(0.5, 1.2, 2.3);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var gliding = movement(body.applied());
+		assertFalse(gliding.contains("forward true"), "a gliding hop held forward: " + gliding);
+		assertFalse(gliding.contains("backward true"), "the brake did not give way: " + gliding);
+		// A gliding body creeps forward as it falls; the brake
+		// stays given up rather than rocking the flight between
+		// the two keys.
+		body.at(0.5, 0.9, 2.34);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var creeping = movement(body.applied());
+		assertFalse(creeping.contains("forward true"), "the creep steered the body forward: " + creeping);
+		assertFalse(creeping.contains("backward true"), "the creep re-armed the brake: " + creeping);
+		// Landed past the plate's far edge - the band ends at
+		// 3.4375 - the body has overshot the leaf: the walk is not
+		// arrived, the ground holds no brake, and the heading
+		// pulls it back across the plate.
+		body.onGround = true;
+		body.at(0.5, 0, 3.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a body past the plate arrived");
+		var pulled = movement(body.applied());
+		assertFalse(pulled.contains("backward true"), "a grounded walk held the brake: " + pulled);
+		assertEquals(180, Math.abs(yaw(pulled)), 0.01, "overshooting the plate did not pull back: " + pulled);
+		// In the band, and only there, the hop is arrived at - and its keys given up.
+		body.at(0.5, 0, plateAim(3) + 0.06);
+		assertEquals(WalkStatus.ARRIVED, step(walker), "the plate's band did not arrive");
+		assertEquals(NEUTRAL, body.applied());
+	}
+
+	@Test
+	void aBrakingHopKeepsTheHeadingOfItsLine() {
+		// The (1, 2) diagonal onto the plate of the leaf at (1, -1,
+		// 2): the body is off its line, as a braking flight is, so
+		// the aim's heading would turn across the plate - and the
+		// backward key, held along that heading, would drive the
+		// body forward, past its far edge. The brake answers with
+		// the line it flew instead.
+		floor(0, 0, 0, 0);
+		leaf(1, -1, 2, BlockModel.NORTH);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 2), Set.of(1)));
+		// The line from the take-off's centre to the aim, which a tick of the sprint's
+		// flight travels 0.287 of, 0.243 along z.
+		double line = headingFrom(0.5, 0.5, 1.5, plateAim(2));
+		body.at(0.5, 0, 0.5);
+		step(walker);
+		body.at(0.67, 0, 0.77);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the diagonal's seam did not jump");
+		body.onGround = false;
+		body.at(0.82, 0.4, 1.01);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(1.5, plateAim(2)), false, true, movement(body.applied()));
+		body.at(1.08, 0.8, 1.25);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(1.5, plateAim(2)), false, true, movement(body.applied()));
+		// A step of 0.24 left, 0.60 of them to the aim: braking,
+		// and along the line rather than the aim, which would turn
+		// the body about as it came level with it.
+		body.at(1.25, 1.0, 1.49);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var braking = movement(body.applied());
+		assertTrue(braking.contains("backward true"), "the diagonal did not brake: " + braking);
+		assertFalse(braking.contains("forward true"), "a braking hop still held forward: " + braking);
+		assertEquals(line, yaw(braking), 0.01, "the brake left the hop's line: " + braking);
+		assertNotEquals(yawToAim(1.5, plateAim(2)), yaw(braking), 0.01, "the brake kept the aim's turning heading");
+	}
+
+	@Test
+	void aLeafNailedAlongTheFlightIsFlownWhole() {
+		// Story 7.16's pond: the leaf stands against the side of the
+		// cell the body walks onto, so its plate is thin along x
+		// while the hop runs across z. Flying at it overshoots
+		// nothing of the aim, and the flight keeps its keys.
+		floor(0, 0, 0, 0);
+		leaf(0, -1, 2, BlockModel.WEST);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 2), Set.of(1)));
+		body.at(0.5, 0, 0.5);
+		step(walker);
+		// The plate's own aim, x 0.09375, is what the line runs to:
+		// the seam sits on it.
+		body.at(0.436, 0, 0.814);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
+		body.onGround = false;
+		// The body is on the plate's band and within a braking room
+		// of it, along an axis the flight does not travel: the hop
+		// holds its arc.
+		body.at(0.2, 0.9, 2.0);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.09375, 2.5), false, true, movement(body.applied()));
+		body.at(0.12, 0.5, 2.35);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.09375, 2.5), false, true, movement(body.applied()));
+	}
+
+	@Test
+	void aHopTheGroundHoldsIsFlownWhole() {
+		// A landing the floor holds on its own is no plate: its arc
+		// is the one Story 7.4 measured, and nothing about it is
+		// braked for width.
+		floor(0, 0, 0, 0);
+		floor(0, 3, 0, 3);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
+		body.at(0.5, 0, 0.5);
+		step(walker);
+		body.at(0.5, 0, 0.8);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
+		body.onGround = false;
+		body.at(0.5, 0.9, 2.6);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.5, 3.5), false, true, movement(body.applied()));
+		body.at(0.5, 0.4, 3.0);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.5, 3.5), false, true, movement(body.applied()));
 	}
 }
