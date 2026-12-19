@@ -241,7 +241,10 @@ import java.util.Arrays;
  * their own speed, the same at every pace: a body in a column is clamped,
  * whatever keys it holds. The heuristic is the straight-line distance to the
  * goal at the cheapest cost per block any of these moves reaches, so it never
- * overestimates.
+ * overestimates; the open set weights it by a stated factor (default
+ * {@link #WEIGHT}, a bounded weighted A*), which settles a node sooner at the
+ * price of a path provably no dearer than that factor times the cheapest (Story
+ * 7.16's PF-3).
  *
  * <h2>Determinism</h2>
  *
@@ -292,6 +295,28 @@ final class AStarSearch {
 	 * PF-2).
 	 */
 	static final double CHAIN_REACH = 5.0;
+
+	/**
+	 * The default how far the priority is inflated: the open set orders by
+	 * {@code g +
+	 * weight · h}, a bounded weighted A* (Story 7.16's PF-3). {@link #heuristic}
+	 * itself stays the unweighted, admissible octile bound — only the ordering is
+	 * weighted — so the search trades a little path cost for far fewer expansions
+	 * on hole-heavy maps where the admissible heuristic alone over-explores the
+	 * ellipse the cheap flights buy. Because {@code h} is admissible and consistent
+	 * off a capped arc and the goal is settled when it is popped, every path
+	 * returned is at most {@code weight} times the cheapest: the classic
+	 * suboptimality bound of weighted A*. Re-opening a cheaper node (PF-4a) is kept
+	 * and can only tighten that, never widen it: it drives a returned cost down
+	 * toward the true optimum where a ceiling-capped arc had made the first route
+	 * dearer, so the bound still holds with the weight on. This constant is the
+	 * weight a plain {@code search} uses; each {@link AStarSearch} carries its own
+	 * {@link #weight}, so a caller that wants another (a test computing an exact
+	 * reference path at 1) passes it to the weighted overload rather than mutating
+	 * shared state — searches run on several threads and a mutable static would
+	 * race.
+	 */
+	static final double WEIGHT = 1.2;
 
 	/** A player's sneaking speed, as a fraction of its walking speed. */
 	static final double SNEAK_SPEED = 0.3;
@@ -480,6 +505,15 @@ final class AStarSearch {
 	private final int maxGap;
 
 	/**
+	 * The heuristic weight {@link #run} and {@link #relax} order the open set by:
+	 * {@code g + weight · h}. Fixed per search (a final field, never shared state)
+	 * so concurrent searches cannot affect one another; {@link #WEIGHT} is the
+	 * value a plain {@code search} passes, and the weighted overload passes another
+	 * (a test's exact reference path at 1).
+	 */
+	private final double weight;
+
+	/**
 	 * How far this pace's jump carries at its full apex, before a ceiling caps it:
 	 * {@link ParkourReach#REACH} or {@link ParkourReach#WALK_REACH}.
 	 */
@@ -559,6 +593,11 @@ final class AStarSearch {
 	private int sweptVoids = -1;
 
 	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight) {
+		this(grid, view, rule, pace, stepHeight, WEIGHT);
+	}
+
+	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight) {
+		this.weight = weight;
 		this.grid = new PassageGrid(grid, view, rule);
 		this.view = view;
 		this.rule = rule;
@@ -637,8 +676,21 @@ final class AStarSearch {
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int sx, int sy,
 			int sz, int gx, int gy, int gz, int budget) {
+		return search(grid, view, rule, pace, stepHeight, WEIGHT, sx, sy, sz, gx, gy, gz, budget);
+	}
+
+	/**
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, int, int, int, int, int, int, int)}
+	 * at a chosen heuristic {@code weight} rather than the default {@link #WEIGHT}:
+	 * the open set orders by {@code g + weight · h}, so every path is within
+	 * {@code weight} of the cheapest. Package-private for a caller that wants an
+	 * exact reference path (weight 1) alongside the weighted one; the weight is
+	 * carried per search, never written to shared state.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
+			int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
 		check(budget, pace, stepHeight);
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight, weight);
 		var cells = search.grid;
 		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
 	}
@@ -778,7 +830,7 @@ final class AStarSearch {
 		this.gz = gz;
 		int start = idOf(sx, sy, sz);
 		g[start] = 0;
-		f[start] = h[start];
+		f[start] = weight * h[start];
 		move[start] = (byte) PathMove.START.ordinal();
 		// The body is already there: the rule never removes the start.
 		flags[start] |= RULE_KNOWN | RULE_ALLOWED;
@@ -2308,10 +2360,12 @@ final class AStarSearch {
 			// a later one; re-opening the node lets that better way propagate and its
 			// successors be relaxed again, rather than leaving the dearer one closed.
 			// With an admissible heuristic this branch never fires, so the reopen costs
-			// nothing where the search was already optimal.
+			// nothing where the search was already optimal. It is kept under the weight
+			// (PF-3): it can only drive the returned cost down, so the ≤ weight bound
+			// still holds and a capped arc's shortcut is not lost to the inflation.
 			flags[id] &= ~CLOSED;
 			g[id] = candidate;
-			f[id] = candidate + h[id];
+			f[id] = candidate + weight * h[id];
 			parent[id] = current;
 			move[id] = (byte) how.ordinal();
 			if (heapIndex[id] < 0) {
@@ -2337,7 +2391,13 @@ final class AStarSearch {
 	 * distance at {@link #scale} or {@link #chainScale}, a full flight less but
 	 * never cheaper per octile-block than {@link #cheapest} (Story 7.16's PF-1).
 	 * The search re-opens a node a cheaper way reaches, which covers the one edge
-	 * that does break the bound, a flight a ceiling caps (Story 7.16's PF-4a).
+	 * that does break the bound, a flight a ceiling caps (Story 7.16's PF-4a). This
+	 * value itself is never weighted: the priority inflates it to
+	 * {@code g + weight ·
+	 * h}, where {@code weight} is the search's own factor (default
+	 * {@link #WEIGHT}), and because {@code h} is this admissible bound the weighted
+	 * search returns a path within {@code weight} of the cheapest. Keeping
+	 * {@code h} raw lets the admissibility test check it directly.
 	 */
 	private double heuristic(int x, int z) {
 		double dx = Math.abs(x - gx);

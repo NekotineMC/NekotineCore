@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
@@ -878,16 +879,19 @@ class AStarSearchTest {
 		// way round (1,1), two walks and the same 8-tick step straight up, costs one
 		// walk less: the extra cost at (1,1) that flips the path is exactly one
 		// block (Story 7.16's P2, where the step rose sqrt(2) + 1 against a round
-		// way of 4).
+		// way of 4). Story 7.16's PF-3 weights the heuristic, so the flip the search
+		// OBSERVES sits below the model's one-block crossover (at ~0.75, where the
+		// weighted priorities cross); the two pins straddle the model crossover
+		// itself (one block) by more than that inflation to stay on their sides.
 		var grid = new Grid(2, 2).solid(1, 1, 1, 1, 1, 1).solid(2, 1, 1, 2, 1, 1);
 		var from = new Point(0, 1, 0);
 		var to = new Point(2, 2, 1);
 		var pillar = new Point(1, 2, 1);
-		var over = search(grid, costAt(pillar, 0.95), from, to);
+		var over = search(grid, costAt(pillar, 0.5), from, to);
 		assertTrue(over.reached());
 		assertEquals(List.of(from, pillar, to), points(over), "the diagonal step is priced too high");
 		assertEquals(PathMove.STEP_UP, over.moves()[1]);
-		var around = search(grid, costAt(pillar, 1.05), from, to);
+		var around = search(grid, costAt(pillar, 1.5), from, to);
 		assertTrue(around.reached());
 		assertAdjacent(around);
 		assertFalse(points(around).contains(pillar), "the diagonal step is priced too low: " + points(around));
@@ -899,15 +903,18 @@ class AStarSearchTest {
 		// diagonal walk to (2,1,2), costs sqrt(2) + 1 + sqrt(2). Every way round
 		// (1,1,1) costs 2 + sqrt(2) + 1, so the extra cost at (1,1,1) that flips the
 		// path is 2 - sqrt(2), about 0.586 (1 if a diagonal drop cost a straight one).
+		// Story 7.16's PF-3 weights the heuristic, so the search observes the flip a
+		// little above the model's 0.586 (at ~0.75); the pins bracket the model
+		// crossover by more than the inflation rather than straddling it by a hair.
 		var grid = new Grid(2, 2).solid(0, 1, 0, 0, 2, 0);
 		var from = new Point(0, 3, 0);
 		var to = new Point(2, 1, 2);
 		var landing = new Point(1, 1, 1);
-		var over = search(grid, costAt(landing, 0.55), from, to);
+		var over = search(grid, costAt(landing, 0.35), from, to);
 		assertTrue(over.reached());
 		assertEquals(List.of(from, landing, to), points(over), "the diagonal drop is priced too high");
 		assertEquals(PathMove.DROP, over.moves()[1]);
-		var around = search(grid, costAt(landing, 0.65), from, to);
+		var around = search(grid, costAt(landing, 1.0), from, to);
 		assertTrue(around.reached());
 		assertAdjacent(around);
 		assertFalse(points(around).contains(landing), "the diagonal drop is priced too low: " + points(around));
@@ -928,6 +935,17 @@ class AStarSearchTest {
 
 	private static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to) {
 		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
+	}
+
+	/**
+	 * The same search at an explicit heuristic {@code weight} (the reference
+	 * optimum is weight 1), so a test reads a different weight off one search
+	 * without mutating shared state.
+	 */
+	private static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to,
+			double weight) {
+		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, weight, from.x,
+				from.y, from.z, to.x, to.y, to.z, BUDGET);
 	}
 
 	/** The indexes of the gap jumps of a path. */
@@ -4667,15 +4685,21 @@ class AStarSearchTest {
 	 * way).
 	 */
 	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to, List<Pace> paces) {
+		// Story 7.16's PF-3: the search weights its priority, so it may return a way
+		// dearer than the cheapest. Admissibility is a claim about the cheapest — that
+		// the heuristic never overestimates it — so the reference cost is read off an
+		// unweighted (weight 1) search, and the heuristic checked here is the raw
+		// octile
+		// bound, never the weighted priority.
 		for (var pace : paces) {
-			var result = search(grid, rule, pace, from, to);
+			var result = search(grid, rule, pace, from, to, 1.0);
 			assertTrue(result.reached(), pace + ": nothing reached: " + points(result));
 			var direct = heuristic(from, to, pace);
 			assertTrue(direct <= result.cost() + 1e-9,
 					pace + ": the heuristic overestimates the way: " + direct + " against " + result.cost());
 			var line = points(result);
 			for (int i = 0; i + 1 < line.size(); i++) {
-				var rest = search(grid, rule, pace, line.get(i), to);
+				var rest = search(grid, rule, pace, line.get(i), to, 1.0);
 				assertTrue(rest.reached(), pace + " from " + line.get(i) + ": " + points(rest));
 				var h = heuristic(line.get(i), to, pace);
 				assertTrue(h <= rest.cost() + 1e-9, pace + ": the heuristic overestimates the way from " + line.get(i)
@@ -4699,5 +4723,67 @@ class AStarSearchTest {
 		double dx = Math.abs(to.x - from.x);
 		double dz = Math.abs(to.z - from.z);
 		return (Math.max(dx, dz) + (AStarSearch.DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;
+	}
+
+	/**
+	 * A flat field with holes punched at random in its floor at {@code seed}, the
+	 * two corner squares near a start or goal left stood so both have somewhere to
+	 * stand. Story 7.16's PF-3: the grid where an admissible search over-explores
+	 * the ellipse the cheap flights buy, which the weight is meant to cut.
+	 */
+	private static Grid holedField(int size, double probability, long seed) {
+		var grid = new Grid(size - 1, size - 1);
+		var random = new Random(seed);
+		for (int x = 0; x < size; x++) {
+			for (int z = 0; z < size; z++) {
+				if (x + z <= 2 || (size - 1 - x) + (size - 1 - z) <= 2) {
+					continue;
+				}
+				if (random.nextDouble() < probability) {
+					grid.set(Cell.OPEN, x, 0, z, x, 0, z);
+				}
+			}
+		}
+		return grid;
+	}
+
+	@Test
+	void theWeightedWayStaysWithinItsBoundOfTheOptimum() {
+		// Story 7.16's PF-3: weighting the priority settles nodes sooner, so the search
+		// explores far less of a holed field, at the price of a way that is not the
+		// cheapest. Because the heuristic stays the unweighted, admissible octile bound
+		// and the goal is settled when popped, that price is provably capped: the
+		// returned cost is never more than the weight times the cheapest. A hole field
+		// of
+		// a fixed seed shows both halves of that bargain — the weight really pays a
+		// little cost, and it really stays inside the bound while cutting the
+		// expansions.
+		// The optimum is read off a per-search weight of 1, the weighted way off the
+		// production default: no test writes shared state, so it cannot race a search
+		// running on another thread.
+		var field = holedField(32, 0.15, 1234L);
+		var from = new Point(0, 1, 0);
+		var to = new Point(31, 1, 31);
+		double weight = AStarSearch.WEIGHT;
+		assertTrue(weight > 1.0, "the default weight is 1, so there is no bound to check");
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var optimum = search(field, PathRule.ANY, pace, from, to, 1.0);
+			var weighted = search(field, PathRule.ANY, pace, from, to);
+			assertTrue(optimum.reached(), pace + ": no optimal way: " + points(optimum));
+			assertTrue(weighted.reached(), pace + ": no weighted way: " + points(weighted));
+			// The weight pays: it can never return a way cheaper than the optimum...
+			assertTrue(weighted.cost() >= optimum.cost() - 1e-9,
+					pace + ": the weight beat the optimum: " + weighted.cost() + " against " + optimum.cost());
+			// ...and never dearer than the bound it states.
+			assertTrue(weighted.cost() <= weight * optimum.cost() + 1e-9, pace + ": the weight broke its own bound: "
+					+ weighted.cost() + " against " + weight + " times " + optimum.cost());
+			// The bargain: this field genuinely costs the weight a little (the bound
+			// is not vacuously satisfied by an already-optimal path)...
+			assertTrue(weighted.cost() > optimum.cost() + 1e-9,
+					pace + ": the weight cost nothing here, so the bound is vacuous");
+			// ...and buys back a large slice of the search's expansions.
+			assertTrue(weighted.expanded() * 3 < optimum.expanded(), pace + ": the weight did not cut the expansions: "
+					+ weighted.expanded() + " against " + optimum.expanded());
+		}
 	}
 }
