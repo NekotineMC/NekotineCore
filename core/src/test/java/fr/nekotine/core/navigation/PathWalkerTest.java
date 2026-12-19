@@ -5020,6 +5020,53 @@ class PathWalkerTest {
 		assertHopKeys(yawToAim(0.5, 3.5), false, true, movement(body.applied()));
 	}
 
+	// Story 7.16's review W5: the plate a hop leaves from. A panel nailed to the
+	// edge the body came in at loses the floor {@code
+	// ParkourReach.NEAR_TAKE_OFF_BACK}
+	// before the block's far edge does, so the seam is drawn inside the plate's
+	// band - {@code ParkourReachIT}'s W5M runs press the jump at 0.38 to 0.49 of
+	// the cell where a block leaves at its 0.8 - and a panel nailed along the line
+	// a straight hop runs holds the seam but narrows the band across it, so the
+	// heading keeps the band to the seam instead of turning for the landing.
+
+	@Test
+	void aHopOffANearLeafPlateJumpsInsideThePlate() {
+		// The plate stands against the edge the body entered the cell from: its
+		// far edge, 0.1875 into the cell, is where the block's floor ends. The
+		// seam sits back by a stride of that last centre still on the panel, so
+		// a body at the cell's own centre is past it and leaps; the plain seam
+		// would have it walk on 0.3 further, onto the box's last overlap.
+		leaf(0, -1, 0, BlockModel.NORTH);
+		floor(0, 3, 0, 3);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
+		body.onGround = true;
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(yawToAim(0.5, 3.5), true, true, movement(body.applied()));
+	}
+
+	@Test
+	void aStraightHopOffASideLeafPlateHoldsItsBandToTheSeam() {
+		// The panel runs along the hop: the seam stays the block's, but the band
+		// across the line is the plate's own. A body off its middle turns for the
+		// landing's centre, and that turn slides the box off the panel before the
+		// seam is met; the heading holds the band straight instead, and the jump
+		// comes on the plain seam.
+		leaf(0, -1, 0, BlockModel.WEST);
+		floor(0, 3, 0, 3);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
+		body.onGround = true;
+		body.applied();
+		body.at(0.42, 0, 0.4);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var lined = movement(body.applied());
+		assertFalse(lined.contains("jump true"), "a side plate jumped off its seam: " + lined);
+		assertEquals(yawToAim(plateAim(0), 1.4), yaw(lined), 1e-3,
+				"the side plate turned for the landing off its band: " + lined);
+		body.at(0.42, 0, 0.8);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the side plate's seam did not jump");
+	}
+
 	// Story 7.16 W2 and W3 (review triage): the take-off predicates. A hop counts
 	// as
 	// taken only where its swing came down - the neo's own side column, with the
