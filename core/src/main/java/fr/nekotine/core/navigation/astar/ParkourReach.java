@@ -81,6 +81,16 @@ public final class ParkourReach {
 	 */
 	public static final double TOUCH = 0.5 + EDGE;
 
+	/**
+	 * How far past the centre of its take-off cell a walking body actually lets go
+	 * of the ground, in blocks: the seam the jump key is pressed at. It mirrors
+	 * {@code PathWalker.GAP_TAKEOFF}, which drives the body off that point. The
+	 * reach law charges a hop from the cell's centre, so the box already carries
+	 * this much of the flight over the take-off's own ground before the arc begins,
+	 * and a body flying a capped arc onto a raised lip cannot spend it twice.
+	 */
+	public static final double GAP_TAKEOFF = 0.3;
+
 	private static final double EPSILON = 1e-6;
 
 	private ParkourReach() {
@@ -160,6 +170,105 @@ public final class ParkourReach {
 	 */
 	public static boolean reaches(double paceReach, double apex, double shelf, double charged) {
 		return charged <= carry(paceReach, apex, shelf) + EPSILON;
+	}
+
+	/**
+	 * @param apex
+	 *            how far above the floor the arc rises, which a ceiling caps
+	 * @return whether a ceiling cut the apex below the free {@link #APEX}, so the
+	 *         flight lasts fewer ticks than the square-root reach law assumes and
+	 *         the seam the body takes off from eats into it (see
+	 *         {@link #seamCarry})
+	 */
+	static boolean capped(double apex) {
+		return apex < APEX - 1e-6;
+	}
+
+	/**
+	 * How far the seam leaves a capped arc to carry, in blocks. A body flying a
+	 * full apex is in the air for the whole rise-and-fall of that arc; a ceiling
+	 * that cuts the apex short leaves it a proportion of those ticks, and it spends
+	 * {@link #GAP_TAKEOFF} of its horizontal run still on the take-off's ground
+	 * before the jump key bites. The count of airborne ticks a capped arc gets,
+	 * less that dead stretch, scales the pace's reach the same way the free arc's
+	 * {@link #carry} does.
+	 *
+	 * <p>
+	 * The rise and fall are square-root ticks off the measured jump: the body
+	 * leaves the ground at 0.42 a block a tick and loses about 0.085 a tick to
+	 * gravity, so {@link #riseTicks} is the ticks to the apex and
+	 * {@link #fallTicks} the ticks to fall the rest; the landing's own tick is the
+	 * catch. These reproduce {@code ParkourReachIT}'s per-tick traces: the
+	 * 0.70-apex window rows reach their lip half a block up at the twelfth tick,
+	 * and a landing 0.5 up on the (2,1) corner needs the whole arc to cross it.
+	 *
+	 * @param paceReach
+	 *            how far a jump at the free apex carries: {@link #REACH} or
+	 *            {@link #WALK_REACH}
+	 * @param apex
+	 *            the hop's capped apex, which a ceiling set below {@link #APEX}
+	 * @param shelf
+	 *            how far of the fall the landing takes off it, {@link #shelf}
+	 * @return how far the body's box flies, seam included, before the capped arc
+	 *         ends
+	 */
+	static double seamCarry(double paceReach, double apex, double shelf) {
+		return paceReach * (riseTicks(apex) + fallTicks(apex - shelf) + 1) / SEAM_MAX;
+	}
+
+	/**
+	 * Whether a capped arc, judged from the walker's press seam, still reaches the
+	 * landing. A full apex is no head-hitter and needs no second word:
+	 * {@link #reaches} already carries it. Below the free apex, the arc spends its
+	 * ticks, and only {@link #seamCarry} of them are left to the flight once the
+	 * body has run the seam out past its cell's centre.
+	 *
+	 * @param paceReach
+	 *            the pace's carry at its full apex, {@link #REACH} or
+	 *            {@link #WALK_REACH}
+	 * @param apex
+	 *            the hop's apex, which a ceiling caps
+	 * @param shelf
+	 *            how far the landing's rise takes off the arc's fall,
+	 *            {@link #shelf}
+	 * @param charged
+	 *            the distance the body must fly, {@link #charged}
+	 * @return whether the seam leaves the capped arc far enough to land
+	 */
+	static boolean seamReaches(double paceReach, double apex, double shelf, double charged) {
+		if (!capped(apex)) {
+			return true;
+		}
+		return charged - GAP_TAKEOFF <= seamCarry(paceReach, apex, shelf) + EPSILON;
+	}
+
+	/**
+	 * The ticks a free apex spends in the air, less its seam: {@link #seamCarry}'s
+	 * divisor.
+	 */
+	private static final double SEAM_MAX = riseTicks(APEX) + fallTicks(APEX) + 1;
+
+	/**
+	 * @param rise
+	 *            how far the arc climbs, capped at the free apex where the ceiling
+	 *            stops it
+	 * @return how many ticks a body jumping to a {@code rise} of {@link #APEX}
+	 *         spends climbing: the initial 0.42 a block a tick decaying about 0.085
+	 *         a tick, solved for the height
+	 */
+	private static double riseTicks(double rise) {
+		double under = 0.21390625 - 0.17 * Math.min(rise, APEX);
+		return under <= 0 ? 5.0 : (0.4625 - Math.sqrt(under)) / 0.085;
+	}
+
+	/**
+	 * @param drop
+	 *            how far the arc falls back, the apex less the landing's rise
+	 * @return how many ticks a body falling from rest covers {@code drop} blocks:
+	 *         0.02 a tick squared, the same decay the climb reads
+	 */
+	private static double fallTicks(double drop) {
+		return (Math.sqrt(1 + 100 * Math.max(0, drop)) - 1) / 2;
 	}
 
 	/**
