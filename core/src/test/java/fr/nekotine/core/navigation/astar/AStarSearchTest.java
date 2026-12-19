@@ -34,7 +34,9 @@ import org.junit.jupiter.api.Test;
  * reach their {@code ParkourReachIT} measured, and its review package P1a: a
  * parkour landing is come down through, never landed through, and P1b: a leap
  * leaves a column level or lower, a hop flies water only below its own body, a
- * band lands on a solid floor, and a pillar is a full wall.
+ * band lands on a solid floor, and a pillar is a full wall; and its "R" refit:
+ * a landing raised over the floor takes that rise off the reach, and the only
+ * pillar a neo swings is the take-off's row, never its file.
  */
 class AStarSearchTest {
 
@@ -3269,8 +3271,9 @@ class AStarSearchTest {
 		// on.
 		// The feet never change cell level, the ledge's floor, 2.0, sits exactly at the
 		// take-off floor plus the apex minus the margin, 1.5 + 0.7 - 0.2, and a stride
-		// of
-		// 2 cells is well inside the 2.5 such an apex carries.
+		// of 2 cells is inside the 1.92 that apex carries to a lip half a block up
+		// (Story 7.16's "R" refit, ParkourReachIT's secretariat row: the flat 2.50 is
+		// what a landing at the take-off's own level gets).
 		var from = new Point(0, 2, 1);
 		var landing = new Point(0, 2, 3);
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
@@ -3282,6 +3285,43 @@ class AStarSearchTest {
 			assertEquals(List.of(), gapJumps(result), "the ledge was reached by a gap jump: " + message);
 			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
 		}
+	}
+
+	@Test
+	void aRaisedLandingTakesItsRiseOffTheCappedArc() {
+		// Story 7.16's "R" refit in the shape of ParkourReachIT's ceil-25-2 row: a
+		// window ledge 3 cells out, its lip half a block over the slab the body
+		// leaves, under the window's own 2.5 of headroom. The apex alone would carry
+		// the flat law's 2.50 cells of box across, but the arc falls to the lip's
+		// height, not the floor's: 1.92 remain, the stride wants 2.2, and the body
+		// drops into the void instead. Give the fall back at the ceiling - 3.0 of
+		// room, an apex of 1.20, the win-30 row - and the same jump lands; keep the
+		// 0.70 ceiling but the ledge at the slab's own level, no rise off the floor
+		// taken out of the flight, and it lands there too.
+		var from = new Point(1, 2, 2);
+		var landing = new Point(4, 2, 2);
+		var ledge = new Grid(6, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 3, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 3, 0, 2).solid(4, 1, 2, 4, 1, 2);
+		var result = search(ledge, PathRule.ANY, Pace.FASTEST, from, landing);
+		var message = "the raised 3-cell ledge: " + points(result) + " " + List.of(result.moves());
+		assertFalse(hops(result, from, landing), "the lip's rise was not taken off the reach: " + message);
+		assertEquals(List.of(), parkourJumps(result), "a stride reached the raised ledge: " + message);
+		// The roomier ceiling: a top slab leaves 3.0, capping the apex at 1.20.
+		var high = ledge.shape(BlockModelTest.TOP_SLAB, 1, 4, 2).shape(BlockModelTest.TOP_SLAB, 2, 4, 2)
+				.shape(BlockModelTest.TOP_SLAB, 3, 4, 2);
+		var risen = search(high, PathRule.ANY, Pace.FASTEST, from, landing);
+		var risenMessage = "the 1.20 apex refused the ledge: " + points(risen) + " " + List.of(risen.moves());
+		assertEquals(List.of(from, landing), points(risen), risenMessage);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(risen.moves()), risenMessage);
+		assertEquals(cappedCost(), risen.cost(), 1e-9, "wrong cost: " + risenMessage);
+		// The flat lip: the same 0.70 apex over a landing at the take-off floor's own
+		// level carries the full 2.50 across, as the old law said it would anywhere.
+		var flat = new Grid(6, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 3, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 3, 0, 2).shape(BlockModelTest.BOTTOM_SLAB, 4, 1, 2);
+		var crossed = search(flat, PathRule.ANY, Pace.FASTEST, from, landing);
+		var crossedMessage = "the flat 3-cell lip was not hopped: " + points(crossed) + " " + List.of(crossed.moves());
+		assertEquals(List.of(from, landing), points(crossed), crossedMessage);
+		assertEquals(cappedCost(), crossed.cost(), 1e-9, "wrong cost: " + crossedMessage);
 	}
 
 	@Test
@@ -3494,26 +3534,35 @@ class AStarSearchTest {
 		return diagonalGap(2, 1).solid(2, 1, 1, 2, 2, 1);
 	}
 
-	/** The same neo with its pillar on the take-off's file: (1,1,2). */
+	/**
+	 * The same neo with its pillar on the take-off's file: (1,1,2) - the run's own
+	 * file, which Story 7.16's "R" refit measured as jumped onto rather than swung
+	 * round ({@code ParkourReachIT}'s T7).
+	 */
 	private static Grid neoFile() {
 		return diagonalGap(2, 1).solid(1, 1, 2, 1, 2, 2);
 	}
 
 	@Test
-	void aNeoSwingsRoundAPillarOnTheTakeOffsRowOrFile() {
+	void aNeoSwingsRoundAPillarOnTheTakeOffsRowNotItsFile() {
 		// The matrix's Neo row: a 1-wide wall between the take-off and the landing, on
-		// one axis, with the side column beside it clear. Either way round the pillar
-		// is one PARKOUR point at the sprint paces, costed its flight.
+		// the take-off's own row, with the side column beside it clear. The pillar is
+		// one PARKOUR point at the sprint paces, costed its flight. The same pillar in
+		// the file the run goes down is no wall to swing: Story 7.16's "R" refit
+		// measured it landed on top of, and the search now goes round it.
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
-			for (var grid : List.of(neoRow(), neoFile())) {
-				var result = search(grid, PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
-				var message = "the neo at " + pace + ": " + points(result) + " " + List.of(result.moves());
-				assertTrue(result.reached(), "not hopped: " + message);
-				assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), "wrong landing: " + message);
-				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
-						"wrong moves: " + message);
-				assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, "wrong cost: " + message);
-			}
+			var result = search(neoRow(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+			var message = "the neo at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not hopped: " + message);
+			assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, "wrong cost: " + message);
+			// The file pillar: refused, but the landing is still reached the long way
+			// round, so this pins the refused hop and not an unreachable goal.
+			var filed = search(neoFile(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+			var filedMessage = "the file neo at " + pace + ": " + points(filed) + " " + List.of(filed.moves());
+			assertFalse(hops(filed, NEO_FROM, NEO_LANDING), "swung a pillar in the run's file: " + filedMessage);
+			assertTrue(filed.reached(), "no way round the file pillar: " + filedMessage);
 		}
 	}
 
@@ -3964,11 +4013,12 @@ class AStarSearchTest {
 	/**
 	 * The Secretariat's window with its pane, as route (a) jumps it: feet at y 2 on
 	 * a bottom slab at x 1 whose top is 1.5, a 1-block void at x 2, a full block 2
-	 * levels above the feet cell over both (an apex of 0.70, a reach of 2.50 cells
-	 * of box), and the window's edge at x 3, z 0 to 2: a floor half a block over
-	 * the slab's top, carrying a 2-high pane strip along z. {@code pane} is the
-	 * strip's footprint, so the same fixture stands a gap too narrow for the body
-	 * or a wall flush with the jamb.
+	 * levels above the feet cell over both (an apex of 0.70: Story 7.16's "R" refit
+	 * carries it 1.92 cells of box onto the lip half a block over the slab, 2.50 to
+	 * a landing at the floor's own level), and the window's edge at x 3, z 0 to 2:
+	 * a floor half a block over the slab's top, carrying a 2-high pane strip along
+	 * z. {@code pane} is the strip's footprint, so the same fixture stands a gap
+	 * too narrow for the body or a wall flush with the jamb.
 	 */
 	private static Grid windowPane(BlockModel.Footprint pane) {
 		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 2, 4, 2)
@@ -4024,17 +4074,20 @@ class AStarSearchTest {
 
 	@Test
 	void aDiagonalHopLandsBesideThePostsItFliesAlong() {
-		// Route (b): the same jump off both axes, onto (3, 2, 0). Its sweep crosses the
-		// strip's own cells, which the body flies along as the ground beside the line
-		// it
-		// is, and it comes down west of the pane the same way the straight hop does.
+		// Route (b): the same jump off both axes, onto the strip's far corner. The
+		// (2,1) corner beside the pane is landed on, and the arc comes down west of
+		// the pane the way the straight hop does. The (2,2) corner, however, is the
+		// window's own lip a body can not clear at this apex: Story 7.16's "R" refit
+		// measured it falling into the void ({@code ParkourReachIT}'s win-25-2-2 fell,
+		// while its (2,1) and (1,2) rivals landed) - the ledge half a block over the
+		// take-off's slab takes that rise off the flight, leaving 1.92 cells of box
+		// where the corner wants 2.03. The strip's end is walked to along it instead.
 		var landing = new Point(3, 2, 0);
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
 			var result = search(windowPane(PANE_NS), PathRule.ANY, pace, WINDOW_FROM, landing);
 			var message = "the (2,2) diagonal at " + pace + ": " + points(result) + " " + List.of(result.moves());
-			assertEquals(List.of(WINDOW_FROM, landing), points(result), "not hopped diagonally: " + message);
-			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
-			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
+			assertFalse(hops(result, WINDOW_FROM, landing), "the (2,2) lip was hopped: " + message);
+			assertTrue(result.reached(), "no way round to the strip's end: " + message);
 			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
 		}
 		// One cell short along the strip, the (2,1) corner is landed on beside the pane
@@ -4102,8 +4155,9 @@ class AStarSearchTest {
 	@Test
 	void aPostLandingsReachIsMeasuredToTheBand() {
 		// A floor holding the body only past its own middle pushes the band in with it,
-		// and the arc is asked to reach the band: 1.75 of the 2.50 a capped arc carries
-		// two cells on, landed, and 2.75 of them three cells on, refused. The cell's
+		// and the arc is asked to reach the band: 1.75 of the 1.92 a capped arc carries
+		// two cells onto its lip (Story 7.16's "R" refit), landed, and 2.75 of them
+		// three cells on, refused. The cell's
 		// centre would have asked 1.20 and 2.20: a pane 3 cells out is past the jump.
 		var near = new Point(3, 2, 2);
 		var straight = search(sillWindow(1), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, near);
@@ -4232,11 +4286,15 @@ class AStarSearchTest {
 		// P1a's exception, Package A6's band: a diagonal coming down beside a pane
 		// strip
 		// stands with its feet in the post's own cell, which no {@code clear} of plain
-		// air would ever allow. The guard leaves band landings alone: the (2,2)
-		// diagonal
-		// onto the window's edge is still hopped, costed its flight.
+		// air would ever allow. The guard leaves band landings alone: with room enough
+		// for the arc to carry the lip - the window of Story 7.16's "R" refit held at
+		// 3 blocks of headroom, an apex of 1.20 ({@code ParkourReachIT}'s win-30-2-2
+		// landed at 2.49) - the (2,2) diagonal onto the window's edge is still hopped,
+		// costed its flight.
 		var landing = new Point(3, 2, 0);
-		var result = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
+		var room = windowPane(PANE_NS).set(Cell.OPEN, 1, 4, 2, 2, 4, 2).shape(BlockModelTest.TOP_SLAB, 1, 4, 2)
+				.shape(BlockModelTest.TOP_SLAB, 2, 4, 2);
+		var result = search(room, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
 		var message = "the band landing was refused: " + points(result) + " " + List.of(result.moves());
 		assertEquals(List.of(WINDOW_FROM, landing), points(result), message);
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
@@ -4458,21 +4516,22 @@ class AStarSearchTest {
 		// a wall it swings. Before P1b all three were a pillar and the hop's box rubbed
 		// or passed straight through them. In the world every full cube reads SOLID, so
 		// the course below is all that is left standing: the matrix's Neo row, hopped
-		// on either side at the sprint paces for exactly its distance.
+		// beside its row pillar at the sprint paces for exactly its distance. The same
+		// pillar in the run's own file is jumped onto, not swung, and is refused with
+		// it (Story 7.16's "R" refit).
 		assertNoNeo(diagonalGap(2, 1).set(Cell.BLOCKED, 2, 1, 1, 2, 2, 1), "a column of no data");
 		assertNoNeo(diagonalGap(2, 1).solid(2, 1, 1, 2, 1, 1), "a pillar one block high");
 		assertNoNeo(diagonalGap(2, 1).shape(BlockModelTest.BOTTOM_SLAB, 2, 1, 1).solid(2, 2, 1, 2, 2, 1),
 				"a course of slabs");
+		assertNoNeo(neoFile(), "a pillar in the run's own file");
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
-			for (var grid : List.of(neoRow(), neoFile())) {
-				var result = search(grid, PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
-				var message = "the neo's full wall was not swung at " + pace + ": " + points(result) + " "
-						+ List.of(result.moves());
-				assertTrue(result.reached(), message);
-				assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), message);
-				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
-				assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, message);
-			}
+			var result = search(neoRow(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+			var message = "the neo's full wall was not swung at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, message);
 		}
 	}
 
