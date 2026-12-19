@@ -12,6 +12,7 @@ import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.astar.ParkourReach;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -3625,8 +3626,27 @@ class PathWalkerTest {
 	// on
 	// the take-off (STUCK) when the body cannot sprint for it.
 
-	/** A path whose points at {@code hops} are {@link PathMove#PARKOUR} hops. */
-	private record Parkour(Path path, Set<Integer> hops) implements HintedPathResult {
+	/**
+	 * A path whose points at {@code hops} are {@link PathMove#PARKOUR} hops, with
+	 * what the search charged each one and the apex it flew to where the row gives
+	 * the arrays (Story 7.16's review, W1): shorter than the points, the rest
+	 * record nothing, and the walker falls back on the cell geometry.
+	 */
+	private record Parkour(Path path, Set<Integer> hops, double[] charged, double[] apex) implements HintedPathResult {
+
+		Parkour(Path path, Set<Integer> hops) {
+			this(path, hops, new double[0], new double[0]);
+		}
+
+		@Override
+		public double parkourCharged(int index) {
+			return index < charged.length ? charged[index] : 0;
+		}
+
+		@Override
+		public double parkourApex(int index) {
+			return index < apex.length ? apex[index] : 0;
+		}
 
 		@Override
 		public List<Location> getPoints() {
@@ -4134,6 +4154,112 @@ class PathWalkerTest {
 		body.at(1.20, 0.5, 2.90);
 		assertEquals(WalkStatus.WALKING, step(sprint));
 		assertHopKeys(headingFrom(1.20, 2.90, 1.5, 3.5), false, true, movement(body.applied()));
+	}
+
+	// Story 7.16's review, W1: the walk replays the search's own reach law with the
+	// charge and apex the search recorded for each hinted hop, so it refuses what
+	// the
+	// search would not have flown at its pace - and keeps the run-up its leap's
+	// geometry asks for at a walking pace too.
+
+	/** The hop of case 1, with the record the search keeps for it. */
+	private Parkour recordedHop(double charged, double apex) {
+		return new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3), Set.of(3), new double[]{0, 0, 0, charged},
+				new double[]{0, 0, 0, apex});
+	}
+
+	@Test
+	void aHopChargedPastWalkingReachIsStuckOnTheTakeOffAndFlownByASprinter() {
+		// The (2,1) hop off the pillar's face rubs it, so its search charged the flight
+		// the whole 2.236 block, with no seam credit, and a walking search never offers
+		// it. The blocks' centres sit inside the 2.65 block the planar measure used to
+		// give a walking body, which flew a hop the law refuses: the charge is what
+		// stops the walk on the take-off now, and a sprinting body flies the same one.
+		solid.add("1 0 2");
+		var hop = recordedHop(Math.hypot(2, 1), ParkourReach.APEX);
+		var walker = hopWalker(Pace.WALK, hop);
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.STUCK, step(walker), "a hop past the walking carry flew at WALK");
+		assertEquals(NEUTRAL, body.applied());
+		var sprint = hopWalker(Pace.SPRINT, hop);
+		body.at(0.5, 0, 1.5);
+		step(sprint);
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(sprint), "a sprinting body was stopped by the charge");
+		var on = seam(0, 2, 2, 3, 0.25);
+		body.at(on[0], 0, on[1]);
+		assertEquals(WalkStatus.WALKING, step(sprint));
+		assertTrue(movement(body.applied()).contains("jump true"), "the recorded hop did not jump on the face");
+	}
+
+	@Test
+	void aHopChargedInsideWalkingReachFliesAtWalkPaceWhereItsCentresWouldNot() {
+		// The same hop banded instead of rubbed: the search charged it 1.95 block -
+		// past
+		// the walking carry, so a walking search leaves it out, and the record keeps
+		// the
+		// walk to that word - while a charge of 1.60 is a walking leap, whatever the
+		// cells' centres say.
+		solid.add("1 0 2");
+		var far = hopWalker(Pace.WALK, recordedHop(1.95, ParkourReach.APEX));
+		body.at(0.5, 0, 1.5);
+		step(far);
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.STUCK, step(far), "a charge past the walking carry flew at WALK");
+		var near = hopWalker(Pace.WALK, recordedHop(1.6, ParkourReach.APEX));
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(near));
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(near), "a charge inside the walking carry was refused at WALK");
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the seam");
+	}
+
+	@Test
+	void aHopRecordedUnderACappedApexIsStuckAtWalkAndFlownAtSprint() {
+		// The apex in the record carries the ceiling's word: no walking body was
+		// measured clearing a capped arc, at any charge, and a sprinting body flies it
+		// with the carry its apex leaves. The charge here is inside the walking reach,
+		// so only the apex can stop it.
+		var hop = recordedHop(1.6, 0.9);
+		var walker = hopWalker(Pace.WALK, hop);
+		body.at(0.5, 0, 1.5);
+		step(walker);
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.STUCK, step(walker), "a capped arc walked at WALK");
+		var sprint = hopWalker(Pace.SPRINT, hop);
+		body.at(0.5, 0, 1.5);
+		step(sprint);
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(sprint), "a capped arc stopped a sprinting body");
+	}
+
+	@Test
+	void aWalkingNeoIsJumpedOffItsPillarsFaceAndNotFromClearOfIt() {
+		// Review W1: bounding the run-up by the pillar the hop swings round is the
+		// leap's
+		// geometry, not a sprinting pace's privilege - a walking body clears this (2,1)
+		// hop (Story 7.16 measured it), and used to jump it from the seam, with the
+		// wall
+		// still a hair ahead. It runs into the face and jumps there, as a sprinted one
+		// does (review W2).
+		var walker = neoHopWalker(Pace.WALK);
+		runUpNeoHop(walker);
+		var on = seam(0, 2, 2, 3, 0.25);
+		body.at(on[0], 0, on[1]);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(headingFrom(on[0], on[1], 2.5, 3.5), true, false, movement(body.applied()));
+		// A hair back, clear of the face by the contact it is read with: the run-up
+		// holds
+		// and aims the seam.
+		var off = seam(0, 2, 2, 3, 0.1118);
+		body.at(off[0], 0, off[1]);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var lines = movement(body.applied());
+		assertFalse(lines.contains("jump true"), "jumped clear of the pillar's face");
+		var seamPoint = seam(0, 2, 2, 3, PathWalker.GAP_TAKEOFF);
+		assertHopKeys(headingFrom(off[0], off[1], seamPoint[0], seamPoint[1]), false, false, lines);
 	}
 
 	@Test

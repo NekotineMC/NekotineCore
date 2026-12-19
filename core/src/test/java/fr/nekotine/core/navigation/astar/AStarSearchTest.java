@@ -3299,6 +3299,37 @@ class AStarSearchTest {
 	}
 
 	@Test
+	void aParkourHopRecordsItsChargeAndApex() {
+		// Story 7.16's review, W1: the search writes beside each hop what it charged
+		// the
+		// flight and the apex it flew to, so the walk replays the same law instead of
+		// guessing it from the cells. The stride's charge is its band-less offset less
+		// the contact the reach check credits, at the free apex.
+		var landing = new Point(3, 1, 2);
+		var stride = search(diagonalGap(2, 1), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(stride.moves()),
+				"not a parkour stride: " + points(stride));
+		assertEquals(ParkourReach.charged(Math.hypot(2, 1), false), stride.hopCharged()[1], 1e-9,
+				"the record's charge: " + points(stride));
+		assertEquals(ParkourReach.APEX, stride.hopApex()[1], 1e-9, "the record's apex: " + points(stride));
+		// A head-hitter's arc is capped, and the record says so: an apex under the free
+		// one, which is how a walk refuses a leap no walking body cleared.
+		var capped = search(headHitter(1, 2, null), PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 4));
+		assertTrue(capped.reached(), "not hopped: " + points(capped));
+		assertTrue(capped.hopApex()[1] < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + capped.hopApex()[1]);
+		assertTrue(capped.hopCharged()[1] > 0, "no charge was recorded: " + points(capped));
+		// The hop survives the moves built on it, and they record nothing of their own:
+		// a walk out of a landing keeps the take-off's cell free of a stale record.
+		var along = search(windowJamb(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK), List.of(along.moves()),
+				"wrong moves: " + List.of(along.moves()));
+		assertTrue(along.hopCharged()[1] > 0, "the hop's charge was lost on the walk: " + points(along));
+		assertTrue(along.hopApex()[1] > 0, "the hop's apex was lost on the walk: " + points(along));
+		assertEquals(0, along.hopCharged()[2], 1e-9, "a walk recorded a hop");
+		assertEquals(0, along.hopCharged()[0], 1e-9, "the start recorded a hop");
+	}
+
+	@Test
 	void aHeadHitterRisesHalfABlockOntoTheWindowLedge() {
 		// The matrix's Head-hitter rise row, the Secretariat window: a floor half a
 		// block

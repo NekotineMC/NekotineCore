@@ -733,7 +733,8 @@ class PathWalkerIT {
 	 * {@code RUNWAY_TO - RUNWAY_FROM} blocks to its end, starting at {@code pace};
 	 * {@code before} runs at each tick before the walker. {@code build} adds to the
 	 * runway (a ceiling, a door); {@code hungry} empties the bot's food before it
-	 * starts.
+	 * starts and keeps it empty on every tick, since the bundle's peaceful server
+	 * refills the bar a body can sprint on again within a few seconds.
 	 */
 	private static PacedRun runway(Pace pace, Consumer<Walk> before, Consumer<Structure> build, boolean hungry)
 			throws Exception {
@@ -761,10 +762,19 @@ class PathWalkerIT {
 				points.add(new Location(structure.world, structure.cx, FEET_Y, structure.cz + dz));
 			}
 			var path = new Plain(points, true);
+			// The peaceful bar fills back up: a body hungry on the first tick is able to
+			// sprint again a few seconds into the run, so a hungry run is kept hungry.
+			Consumer<Walk> starve = w -> {
+				if (hungry) {
+					bot.player().setFoodLevel(0);
+					bot.player().setSaturation(0);
+				}
+				before.accept(w);
+			};
 			walk = start(bot, w -> {
 				w.setPace(pace);
 				w.follow(path);
-			}, before);
+			}, starve);
 			awaitDone(walk);
 			PaperServer.awaitTicks(5);
 			var w = walk;
@@ -854,7 +864,7 @@ class PathWalkerIT {
 		var run = runway(Pace.FASTEST, w -> {
 		}, s -> {
 		}, true);
-		assertFalse(run.sprinting().contains(true), "a hungry bot sprinted");
+		assertFalse(run.sprinting().contains(true), "a hungry bot sprinted: " + run.sprinting());
 		assertTrue(run.highestFeet() < JUMPED, "a hungry bot jumped on the flat: " + run.highestFeet());
 	}
 

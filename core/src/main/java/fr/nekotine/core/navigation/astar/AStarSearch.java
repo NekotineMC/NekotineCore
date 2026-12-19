@@ -75,48 +75,52 @@ import java.util.Arrays;
  * Story 7.16 adds the parkour jumps, all hinted {@link PathMove#PARKOUR} and
  * all measured by {@code ParkourReachIT}: the leap a player takes that no
  * straight gap describes. Their reach is one model, the flight a body actually
- * makes: the apex rises {@link #PARKOUR_APEX} blocks over the floor it leaves,
- * a ceiling over the take-off or a swept column caps it to that ceiling's
- * bottom minus the body's height ({@link #PARKOUR_BODY}), and the horizontal
- * reach, {@link #PARKOUR_REACH} at a walking body's
- * {@link #WALK_PARKOUR_REACH}, shrinks with the square root of the apex (flight
- * time does), and a landing raised over the floor takes its rise off the flight
- * too (Story 7.16's "R" refit, measured by {@code ParkourReachIT}'s ledge
- * rows). A landing must sit below the apex by {@link #PARKOUR_LANDING_MARGIN}
- * and be reached with the body's box past its near face. Four kinds use it. A
- * <em>diagonal gap</em> lands off both axes, 1 to 3 cells on one and 1 to 2 on
- * the other, over columns that are air at the body's feet and head, water at
- * most in the row under them, and hold no floor at its level: the gap it flies.
- * A <em>neo</em> is the same landing with one of those columns a full block, on
- * the take-off's own row: the wall the body swings past, which the grid reads
- * {@link Cell#SOLID} over the whole height the body passes (Story 7.16's review
- * T13: {@link Cell#BLOCKED} is a hazard or no data, nothing to swing past). A
- * pillar in the run's own file the body lands on top of rather than swings
- * round, so it is no wall (Story 7.16's "R" refit). Both land on the take-off's
- * level, and neither leaves a door, an edge cell or a column. A <em>climb
- * jump</em> is a straight gap out of a climbable cell, to the same level or
- * lower, over {@link #MAX_PARKOUR_GAP} columns rather than {@link #MAX_GAP}:
- * the clamp on its speed costs it the widest gap. A <em>head-hitter</em> is any
- * of these under a ceiling: the block above the body's head needs no longer be
- * air (a slab or a closed trapdoor leaves room for the body alone, and a plate
- * that fills its cell, an open leaf or a door, caps it the same way, while a
- * rung or a vine caps nothing and a wall, post or no data stops the arc), and
- * the capped apex decides how far and how high the jump lands, so a low ceiling
- * leaves a 1-block hop at {@link Pace#FASTEST} and nothing at all at
- * {@link Pace#WALK}: no walking body cleared a capped jump. A gap column,
- * straight or swept, may hold water in the row under the body: it flies over it
- * and lands on the far side, or not at all (it never lands in water, water at
- * its own feet or head or in the sky above them stops the arc, Story 7.16's
- * review T6, and lava is no gap column). Faces are asked for as the body
- * crosses them ({@link #entersFree}), never ahead of a landing it stops at,
- * which is what lets it land under an open trapdoor leaf (a diagonal's landing
- * asks its own two cells for plain air, as the walked diagonal does, Story
- * 7.16's review T2); and the rule allows every swept cell at the feet levels
- * the arc takes it through. A landing with nothing but a leaf under its feet is
- * a landing by that leaf's edge alone: the edge facing the take-off along the
- * hop's dominant axis, unless the ground beyond the landing is as high as its
- * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
- * Package A5).
+ * makes, and it is {@link ParkourReach}: the apex rises
+ * {@link ParkourReach#APEX} blocks over the floor it leaves, a ceiling over the
+ * take-off or a swept column caps it to that ceiling's bottom minus the body's
+ * height ({@link ParkourReach#BODY}), and the horizontal reach,
+ * {@link ParkourReach#REACH} at a walking body's
+ * {@link ParkourReach#WALK_REACH}, shrinks with the square root of the apex
+ * (flight time does), and a landing raised over the floor takes its rise off
+ * the flight too (Story 7.16's "R" refit, measured by {@code ParkourReachIT}'s
+ * ledge rows). A landing must sit below the apex by
+ * {@link ParkourReach#LANDING_MARGIN} and be reached with the body's box past
+ * its near face. A hop the search keeps is recorded in its path with the
+ * distance it charged and the apex it flew to, which is what {@code PathWalker}
+ * asks again at the pace its body walks: the two read the same law, never their
+ * own. Four kinds use it. A <em>diagonal gap</em> lands off both axes, 1 to 3
+ * cells on one and 1 to 2 on the other, over columns that are air at the body's
+ * feet and head, water at most in the row under them, and hold no floor at its
+ * level: the gap it flies. A <em>neo</em> is the same landing with one of those
+ * columns a full block, on the take-off's own row: the wall the body swings
+ * past, which the grid reads {@link Cell#SOLID} over the whole height the body
+ * passes (Story 7.16's review T13: {@link Cell#BLOCKED} is a hazard or no data,
+ * nothing to swing past). A pillar in the run's own file the body lands on top
+ * of rather than swings round, so it is no wall (Story 7.16's "R" refit). Both
+ * land on the take-off's level, and neither leaves a door, an edge cell or a
+ * column. A <em>climb jump</em> is a straight gap out of a climbable cell, to
+ * the same level or lower, over {@link #MAX_PARKOUR_GAP} columns rather than
+ * {@link #MAX_GAP}: the clamp on its speed costs it the widest gap. A
+ * <em>head-hitter</em> is any of these under a ceiling: the block above the
+ * body's head needs no longer be air (a slab or a closed trapdoor leaves room
+ * for the body alone, and a plate that fills its cell, an open leaf or a door,
+ * caps it the same way, while a rung or a vine caps nothing and a wall, post or
+ * no data stops the arc), and the capped apex decides how far and how high the
+ * jump lands, so a low ceiling leaves a 1-block hop at {@link Pace#FASTEST} and
+ * nothing at all at {@link Pace#WALK}: no walking body cleared a capped jump. A
+ * gap column, straight or swept, may hold water in the row under the body: it
+ * flies over it and lands on the far side, or not at all (it never lands in
+ * water, water at its own feet or head or in the sky above them stops the arc,
+ * Story 7.16's review T6, and lava is no gap column). Faces are asked for as
+ * the body crosses them ({@link #entersFree}), never ahead of a landing it
+ * stops at, which is what lets it land under an open trapdoor leaf (a
+ * diagonal's landing asks its own two cells for plain air, as the walked
+ * diagonal does, Story 7.16's review T2); and the rule allows every swept cell
+ * at the feet levels the arc takes it through. A landing with nothing but a
+ * leaf under its feet is a landing by that leaf's edge alone: the edge facing
+ * the take-off along the hop's dominant axis, unless the ground beyond the
+ * landing is as high as its own feet and catches the overshoot
+ * ({@link #leafLanding}, Story 7.16's Package A5).
  *
  * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
@@ -371,49 +375,6 @@ final class AStarSearch {
 	static final int MAX_PARKOUR_GAP = 2;
 
 	/**
-	 * How far above the floor it leaves a jump's apex rises, in blocks: measured at
-	 * both paces by {@code ParkourReachIT}, and the same for a straight, diagonal
-	 * or climb take-off.
-	 */
-	static final double PARKOUR_APEX = 1.25;
-
-	/**
-	 * How far a jump at that apex carries, in blocks, from the centre of the
-	 * take-off's cell to the point a body's box meets the landing
-	 * ({@code ParkourReachIT}: a sprinting jump lands 3 columns out, falls at 4; a
-	 * walking one lands 1 column out, falls at 2). A capped apex or a landing
-	 * raised over the floor shrinks it, as {@link #parkourReaches} reads.
-	 */
-	static final double PARKOUR_REACH = 3.34;
-
-	/** The same reach of a walking body's jump, in blocks, shrunk the same way. */
-	static final double WALK_PARKOUR_REACH = 1.85;
-
-	/**
-	 * How far a capped apex brings the feet below the ceiling that caps it, in
-	 * blocks: the body's own height, which is all a jump has to pass under a
-	 * ceiling with ({@code ParkourReachIT}: a block 2 above the feet capped the
-	 * apex at 0.20, a slab over a body standing on a bottom slab, 0.70: both are
-	 * the ceiling's bottom minus exactly this).
-	 */
-	static final double PARKOUR_BODY = 1.8;
-
-	/**
-	 * How far below its apex a parkour landing's top stays, in blocks: a body lands
-	 * going down, and a landing at the apex's own height is brushed, not cleared
-	 * ({@code ParkourReachIT}: both landed head-hitters cleared their landing by
-	 * exactly this much, and one a hair higher fell short of it).
-	 */
-	static final double PARKOUR_LANDING_MARGIN = 0.2;
-
-	/**
-	 * How far past a landing cell's near face a body's box must reach to stand on
-	 * it, in blocks: its own half-width. A jump that gets that far has landed,
-	 * however little of the floor holds it.
-	 */
-	static final double PARKOUR_EDGE = BlockModel.BODY_HALF_WIDTH;
-
-	/**
 	 * One block climbed up is a flight of {@code 1 / CLIMB_UP_SPEED} ticks at this
 	 * speed, at every pace: a body in a column is clamped, whatever keys it holds.
 	 */
@@ -460,9 +421,14 @@ final class AStarSearch {
 	/**
 	 * The outcome of a search: feet block positions, the start first, with the move
 	 * that reaches each one; how many nodes the search expanded and the cost of the
-	 * returned path (see {@link SearchStats}).
+	 * returned path (see {@link SearchStats}). For each node reached by a parkour
+	 * hop, {@link #hopCharged} carries what {@link ParkourReach} charged the flight
+	 * and {@link #hopApex} how high it rose, {@code 0} where the node has no such
+	 * hop: {@code PathWalker} asks the same law at the pace its body walks (Story
+	 * 7.16's review, W1).
 	 */
-	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, boolean reached, int expanded, double cost) {
+	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, double[] hopCharged, double[] hopApex,
+			boolean reached, int expanded, double cost) {
 
 		int size() {
 			return xs.length;
@@ -514,7 +480,8 @@ final class AStarSearch {
 	private final int maxGap;
 
 	/**
-	 * How far this pace's jump carries at its full apex, before a ceiling caps it.
+	 * How far this pace's jump carries at its full apex, before a ceiling caps it:
+	 * {@link ParkourReach#REACH} or {@link ParkourReach#WALK_REACH}.
 	 */
 	private final double parkourReach;
 
@@ -559,6 +526,18 @@ final class AStarSearch {
 
 	private byte[] flags = new byte[256];
 
+	/**
+	 * What the {@link PathMove#PARKOUR} hop into each node charged its arc
+	 * ({@link ParkourReach#charged}) and with what apex it flew: recorded beside
+	 * the relax that adopts the hop, so {@code PathWalker} replays the same hop at
+	 * its own pace (Story 7.16's review, W1). {@code 0} marks a node no parkour hop
+	 * was ever offered to.
+	 */
+	private double[] hopCharged = new double[256];
+
+	/** The apex of that same hop, in blocks over the floor it left. */
+	private double[] hopApex = new double[256];
+
 	private int[] heapIndex = new int[256];
 
 	private int[] heap = new int[256];
@@ -588,7 +567,7 @@ final class AStarSearch {
 			ground = WALK_SPEED;
 			chains = false;
 			maxGap = 1;
-			parkourReach = WALK_PARKOUR_REACH;
+			parkourReach = ParkourReach.WALK_REACH;
 			jumpsUnderACeiling = false;
 		} else {
 			// Story 7.16's PF-2: FASTEST runs a walked block at the chained
@@ -600,7 +579,7 @@ final class AStarSearch {
 			ground = SPRINT_SPEED;
 			chains = pace == Pace.FASTEST;
 			maxGap = MAX_GAP;
-			parkourReach = PARKOUR_REACH;
+			parkourReach = ParkourReach.REACH;
 			jumpsUnderACeiling = true;
 		}
 		scale = WALK_COST * WALK_SPEED / ground;
@@ -1280,20 +1259,6 @@ final class AStarSearch {
 	}
 
 	/**
-	 * @param band
-	 *            a post landing's band along the axis the hop travels
-	 * @param d
-	 *            the hop's direction on that axis
-	 * @return what to add to a hop's cell offset to measure its reach to the band
-	 *         instead of the cell's centre: how far past the cell's near face the
-	 *         body's centre has to come, plus the half width
-	 *         {@link #parkourReaches} takes back off
-	 */
-	private static double bandOffset(double[] band, int d) {
-		return (d > 0 ? band[0] : 1 - band[1]) + PARKOUR_EDGE;
-	}
-
-	/**
 	 * @return whether the column a diagonal hop sweeps is a cell of the strip its
 	 *         landing stands in (Story 7.16's Package A6): the landing's own file,
 	 *         a post cell leaving the same band, so the body's box flies along the
@@ -1470,7 +1435,7 @@ final class AStarSearch {
 	private double hopCost(int dy, double apex) {
 		double ticks = dy < 0
 				? FALL_TICKS[Math.min(-dy, FALL_TICKS.length) - 1]
-				: apex < PARKOUR_APEX - EPSILON ? CAPPED_TICKS : dy == 0 ? HOP_TICKS : RISE_TICKS;
+				: apex < ParkourReach.APEX - EPSILON ? CAPPED_TICKS : dy == 0 ? HOP_TICKS : RISE_TICKS;
 		return ticks * TICK;
 	}
 
@@ -1504,7 +1469,7 @@ final class AStarSearch {
 			if (!gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 				continue;
 			}
-			relax(current, lx, ly, lz, PathMove.GAP_JUMP, hopCost(ly - y, PARKOUR_APEX));
+			relax(current, lx, ly, lz, PathMove.GAP_JUMP, hopCost(ly - y, ParkourReach.APEX));
 		}
 	}
 
@@ -1584,7 +1549,7 @@ final class AStarSearch {
 			if (gap == null) {
 				return;
 			}
-			band = bandOffset(gap, dx != 0 ? dx : dz);
+			band = ParkourReach.bandOffset(gap, dx != 0 ? dx : dz);
 		}
 		if (ly < y && (!gapsClear(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
 			// The body falls past the gap columns: air or water all the way down, and
@@ -1613,8 +1578,8 @@ final class AStarSearch {
 		if (ly < y) {
 			// And the ceiling over the flight down the landing column caps the arc the way
 			// every other swept column's does (Story 7.16's review T1): the body passes
-			// under it with all of PARKOUR_BODY, at the take-off's level, before it comes
-			// down to stand.
+			// under it with all of ParkourReach.BODY, at the take-off's level, before it
+			// comes down to stand.
 			ceiling = Math.min(ceiling, ceilingRise(lx, lz, y, floor));
 		}
 		if (ly > y && ceiling + EPSILON < rise) {
@@ -1630,6 +1595,7 @@ final class AStarSearch {
 		}
 		relax(current, lx, ly, lz, PathMove.PARKOUR,
 				hopCost(ly - y, apex) + (climbing ? CLIMB_RUN_UP_TICKS * TICK : 0));
+		recordHop(current, lx, ly, lz, ParkourReach.charged(n + 1 + band, false), apex);
 	}
 
 	/**
@@ -1737,7 +1703,7 @@ final class AStarSearch {
 	private void diagonalHop(int current, int x, int y, int z, int sx, int sz, int a, int b, double floor,
 			double takeOffRise) {
 		double offset = Math.hypot(a, b);
-		if (offset - 0.5 - PARKOUR_EDGE > parkourReach) {
+		if (ParkourReach.charged(offset, false) > parkourReach) {
 			return;
 		}
 		int lx = x + a * sx;
@@ -1763,7 +1729,7 @@ final class AStarSearch {
 			if (gap == null) {
 				return;
 			}
-			band = bandOffset(gap, hx != 0 ? hx : hz);
+			band = ParkourReach.bandOffset(gap, hx != 0 ? hx : hz);
 			strip = true;
 		} else if (!clear(lx, y, lz)) {
 			// Story 7.16's review T2: the body comes down in the landing's own column, so
@@ -1836,14 +1802,15 @@ final class AStarSearch {
 			// only promised a column could be void; the sweep is what found none.
 			return;
 		}
-		if (walls > 0 || platforms > 0
-				&& (voids > 2 || airOrWater(lx + sx, lz, y - 1, y + 1) || airOrWater(lx, lz + sz, y - 1, y + 1))) {
-			// The margin the reach check above leaves a line belongs to a body flying a
-			// clear one: columns of void on both sides, or ground beside it that the
-			// flight runs along onto ground beyond its landing. A pillar swung past, a
-			// line over three columns of void, or a landing hanging over the gap it has
-			// just crossed rubs the body's box on the obstacle's own face: the hop then
-			// costs its offset entire, and only a sprinting body has reach that far.
+		boolean rubs = walls > 0 || platforms > 0
+				&& (voids > 2 || airOrWater(lx + sx, lz, y - 1, y + 1) || airOrWater(lx, lz + sz, y - 1, y + 1));
+		if (rubs) {
+			// The margin the reach check leaves a line belongs to a body flying a clear
+			// one: columns of void on both sides, or ground beside it that the flight runs
+			// along onto ground beyond its landing. A pillar swung past, a line over three
+			// columns of void, or a landing hanging over the gap it has just crossed rubs
+			// the body's box on the obstacle's own face: the hop then costs its offset
+			// entire, and only a sprinting body has reach that far.
 			if (offset - EPSILON > parkourReach) {
 				return;
 			}
@@ -1866,6 +1833,9 @@ final class AStarSearch {
 			}
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
+		// A rubbing line keeps none of the touch credit, the raw offset the rule above
+		// charged it with; a clear one is replayed on the travel the reach check read.
+		recordHop(current, lx, y, lz, rubs ? offset : ParkourReach.charged(offset + band, false), apex);
 	}
 
 	/**
@@ -1904,8 +1874,8 @@ final class AStarSearch {
 	 *         body's feet and head, water only in the row under them, or a wall,
 	 *         hazard or unknown block above them. Anything solid above the head, a
 	 *         block or a plate, is a ceiling the body passes under with all
-	 *         {@link #PARKOUR_BODY} blocks of itself, which caps the apex (Story
-	 *         7.16's head-hitter); a rung, which collides with nothing, caps
+	 *         {@link ParkourReach#BODY} blocks of itself, which caps the apex
+	 *         (Story 7.16's head-hitter); a rung, which collides with nothing, caps
 	 *         nothing; and a capped apex is a jump only a sprinting body makes.
 	 */
 	private double arcRise(int x, int z, int y, double floor, boolean takeOff) {
@@ -1946,57 +1916,79 @@ final class AStarSearch {
 		// What hangs above the head: a block a body rises past freely (air, and a rung
 		// of a ladder or vine, which holds no collision of its own), one that stops the
 		// arc (a wall, a post, water, no data), or the ceiling of a head-hitter, which
-		// the body passes under with all PARKOUR_BODY blocks of itself and so caps the
-		// apex. Story 7.16's review T6: water over the head is no free sky, the
+		// the body passes under with all ParkourReach.BODY blocks of itself and so caps
+		// the apex. Story 7.16's review T6: water over the head is no free sky, the
 		// Decision lets a hop cross water only below the level it leaves.
 		int over = level + 2;
 		var ceiling = grid.cell(x, over, z);
 		if (ceiling == Cell.OPEN || ceiling == Cell.EDGE && grid.climbable(x, over, z)) {
-			return PARKOUR_APEX;
+			return ParkourReach.APEX;
 		}
 		if (ceiling == Cell.BLOCKED || ceiling == Cell.POST || ceiling == Cell.LIQUID) {
 			return -1;
 		}
-		double cap = over + grid.bottom(x, over, z) - floor - PARKOUR_BODY;
-		if (cap < PARKOUR_APEX - EPSILON) {
+		double cap = over + grid.bottom(x, over, z) - floor - ParkourReach.BODY;
+		if (cap < ParkourReach.APEX - EPSILON) {
 			// A capped apex is a head-hitter, and ParkourReachIT landed none of them at
 			// a walking pace: the body has no run to clear the ceiling with.
 			return jumpsUnderACeiling ? cap : -1;
 		}
-		return PARKOUR_APEX;
+		return ParkourReach.APEX;
 	}
 
 	/**
-	 * @param offset
-	 *            the landing's cell distance from the take-off's, planar
-	 * @return whether the arc reaches the landing column and stands the body on it:
-	 *         a capped apex flies for less time, and reach grows with the square
-	 *         root of the apex (flight time does), so the jump covers
-	 *         {@link #PARKOUR_REACH} times that factor at full height and less
-	 *         under a ceiling; a landing raised over the floor takes its rise off
-	 *         the flight too, since the arc falls past the lip's height before it
-	 *         can land (Story 7.16's "R" refit, {@code ParkourReachIT}'s ledge
-	 *         rows); and the landing's top stays {@link #PARKOUR_LANDING_MARGIN}
-	 *         below the apex, the body landing on the way down (both measured by
-	 *         Story 7.16's {@code ParkourReachIT}).
+	 * Whether the arc of the hop to this landing reaches it and stands the body on
+	 * it: the one law of {@link ParkourReach}, which {@code PathWalker} replays
+	 * with the numbers {@link #recordHop} keeps (Story 7.16's review, W1). A capped
+	 * apex flies for less time, and reach grows with the square root of the apex
+	 * (flight time does), so the jump covers {@link ParkourReach#REACH} times that
+	 * factor at full height and less under a ceiling; a landing raised over the
+	 * floor takes its rise off the flight too, since the arc falls past the lip's
+	 * height before it can land (Story 7.16's "R" refit, {@code ParkourReachIT}'s
+	 * ledge rows); and the landing's top stays {@link ParkourReach#LANDING_MARGIN}
+	 * below the apex, the body landing on the way down (both measured by Story
+	 * 7.16's {@code ParkourReachIT}).
+	 *
+	 * @param travel
+	 *            the landing's cell distance from the take-off's, planar, plus what
+	 *            {@link ParkourReach#bandOffset} adds for a post band; a line that
+	 *            rubs an obstacle's face is refused for its raw offset above, which
+	 *            is where that stricter rule lives
+	 * @return whether the arc reaches the landing and stands the body on it
 	 */
-	private boolean parkourReaches(int x, int y, int z, double floor, double rise, double offset) {
+	private boolean parkourReaches(int x, int y, int z, double floor, double apex, double travel) {
 		double lip = (y - 1) + grid.low(x, y - 1, z);
-		// Story 7.16's "R" refit: the flight is the rise to the apex and the fall from
-		// it to the landing's lip, both square-root ticks, so the reach is the flat one
-		// scaled by (√apex + √(apex − shelf)) against the flat jump's 2√PARKOUR_APEX.
 		// ParkourReachIT's 0.70-headroom rows measured it from both ends: onto a lip
 		// half a block up 2 cells out the body lands (1.92 cells of carry), and the
 		// same
 		// jump aimed 3 cells out over a 2.5-deep void, or diagonally onto a window's
 		// (2,2) corner, falls short. A landing above the capped apex is clamped to it:
 		// the margin below refuses it, the way the flat law did.
-		double shelf = Math.min(rise, Math.max(0, lip - floor));
-		double reach = parkourReach * (Math.sqrt(rise) + Math.sqrt(rise - shelf)) / (2 * Math.sqrt(PARKOUR_APEX));
-		if (offset - 0.5 - PARKOUR_EDGE > reach + EPSILON) {
-			return false;
+		return ParkourReach.lands(apex, lip, floor) && ParkourReach.reaches(parkourReach, apex,
+				ParkourReach.shelf(apex, lip, floor), ParkourReach.charged(travel, false));
+	}
+
+	/**
+	 * Keeps a parkour hop's two numbers for {@code PathWalker}: what the flight was
+	 * charged and the apex it rose to, so the walk asks the same
+	 * {@link ParkourReach#reaches} at the pace its body walks now (Story 7.16's
+	 * review, W1). Call it right after the {@link #relax} that offers the hop: it
+	 * records only where that relax really adopted it, so a hop a cheaper one later
+	 * replaces never leaves its numbers behind.
+	 *
+	 * @param charged
+	 *            the distance the flight carries: {@link ParkourReach#charged} of
+	 *            the landing's travel, or the raw cell offset for a line that rubs
+	 *            an obstacle's face, which keeps none of the touch credit
+	 * @param apex
+	 *            how far above the floor the arc rose, which a ceiling caps
+	 */
+	private void recordHop(int current, int x, int y, int z, double charged, double apex) {
+		int id = idOf(x, y, z);
+		if (parent[id] == current && move[id] == PathMove.PARKOUR.ordinal()) {
+			hopCharged[id] = charged;
+			hopApex[id] = apex;
 		}
-		return lip <= floor + rise - PARKOUR_LANDING_MARGIN + EPSILON;
 	}
 
 	/**
@@ -2401,6 +2393,8 @@ final class AStarSearch {
 		var py = new int[length];
 		var pz = new int[length];
 		var moves = new PathMove[length];
+		var charged = new double[length];
+		var apex = new double[length];
 		int i = length;
 		for (int id = last; id >= 0; id = parent[id]) {
 			i--;
@@ -2408,8 +2402,12 @@ final class AStarSearch {
 			py[i] = ys[id];
 			pz[i] = zs[id];
 			moves[i] = MOVES[move[id]];
+			if (moves[i] == PathMove.PARKOUR) {
+				charged[i] = hopCharged[id];
+				apex[i] = hopApex[id];
+			}
 		}
-		return new Result(px, py, pz, moves, reached, expanded, g[last]);
+		return new Result(px, py, pz, moves, charged, apex, reached, expanded, g[last]);
 	}
 
 	// Nodes
@@ -2432,6 +2430,8 @@ final class AStarSearch {
 		f[id] = Double.POSITIVE_INFINITY;
 		h[id] = heuristic(x, z);
 		parent[id] = -1;
+		hopCharged[id] = 0;
+		hopApex[id] = 0;
 		heapIndex[id] = -1;
 		return id;
 	}
@@ -2448,6 +2448,8 @@ final class AStarSearch {
 		parent = Arrays.copyOf(parent, size);
 		move = Arrays.copyOf(move, size);
 		flags = Arrays.copyOf(flags, size);
+		hopCharged = Arrays.copyOf(hopCharged, size);
+		hopApex = Arrays.copyOf(hopApex, size);
 		heapIndex = Arrays.copyOf(heapIndex, size);
 	}
 
