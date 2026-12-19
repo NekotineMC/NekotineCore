@@ -100,27 +100,30 @@ import java.util.Arrays;
  * land on the take-off's level, and neither leaves a door, an edge cell or a
  * column. A <em>climb jump</em> is a straight gap out of a climbable cell, to
  * the same level or lower, over {@link #MAX_PARKOUR_GAP} columns rather than
- * {@link #MAX_GAP}: the clamp on its speed costs it the widest gap. A
- * <em>head-hitter</em> is any of these under a ceiling: the block above the
- * body's head needs no longer be air (a slab or a closed trapdoor leaves room
- * for the body alone, and a plate that fills its cell, an open leaf or a door,
- * caps it the same way, while a rung or a vine caps nothing and a wall, post or
- * no data stops the arc), and the capped apex decides how far and how high the
- * jump lands, so a low ceiling leaves a 1-block hop at {@link Pace#FASTEST} and
- * nothing at all at {@link Pace#WALK}: no walking body cleared a capped jump. A
- * gap column, straight or swept, may hold water in the row under the body: it
- * flies over it and lands on the far side, or not at all (it never lands in
- * water, water at its own feet or head or in the sky above them stops the arc,
- * Story 7.16's review T6, and lava is no gap column). Faces are asked for as
- * the body crosses them ({@link #entersFree}), never ahead of a landing it
- * stops at, which is what lets it land under an open trapdoor leaf (a
- * diagonal's landing asks its own two cells for plain air, as the walked
- * diagonal does, Story 7.16's review T2); and the rule allows every swept cell
- * at the feet levels the arc takes it through. A landing with nothing but a
- * leaf under its feet is a landing by that leaf's edge alone: the edge facing
- * the take-off along the hop's dominant axis, unless the ground beyond the
- * landing is as high as its own feet and catches the overshoot
- * ({@link #leafLanding}, Story 7.16's Package A5).
+ * {@link #MAX_GAP}: the clamp on its speed costs it the widest gap, and the run
+ * it never had costs its reach too, which is
+ * {@link ParkourReach#CLIMB_EXIT_REACH} and not {@link ParkourReach#REACH}
+ * (Story 7.16's CLM rows, {@code hang-*}). A <em>head-hitter</em> is any of
+ * these under a ceiling: the block above the body's head needs no longer be air
+ * (a slab or a closed trapdoor leaves room for the body alone, and a plate that
+ * fills its cell, an open leaf or a door, caps it the same way, while a rung or
+ * a vine caps nothing and a wall, post or no data stops the arc), and the
+ * capped apex decides how far and how high the jump lands, so a low ceiling
+ * leaves a 1-block hop at {@link Pace#FASTEST} and nothing at all at
+ * {@link Pace#WALK}: no walking body cleared a capped jump. A gap column,
+ * straight or swept, may hold water in the row under the body: it flies over it
+ * and lands on the far side, or not at all (it never lands in water, water at
+ * its own feet or head or in the sky above them stops the arc, Story 7.16's
+ * review T6, and lava is no gap column). Faces are asked for as the body
+ * crosses them ({@link #entersFree}), never ahead of a landing it stops at,
+ * which is what lets it land under an open trapdoor leaf (a diagonal's landing
+ * asks its own two cells for plain air, as the walked diagonal does, Story
+ * 7.16's review T2); and the rule allows every swept cell at the feet levels
+ * the arc takes it through. A landing with nothing but a leaf under its feet is
+ * a landing by that leaf's edge alone: the edge facing the take-off along the
+ * hop's dominant axis, unless the ground beyond the landing is as high as its
+ * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
+ * Package A5).
  *
  * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
@@ -521,6 +524,14 @@ final class AStarSearch {
 	private final double parkourReach;
 
 	/**
+	 * How far this pace's leap out of a climbable column carries at its full apex,
+	 * before a ceiling caps it: {@link ParkourReach#CLIMB_EXIT_REACH} or
+	 * {@link ParkourReach#CLIMB_EXIT_WALK_REACH}, measured with the same pace as
+	 * {@link #parkourReach} is (Story 7.16's CLM).
+	 */
+	private final double climbExitReach;
+
+	/**
 	 * Whether this pace's body clears a jump a ceiling caps: {@code ParkourReachIT}
 	 * landed every head-hitter it drove at a sprint and fell in none of them
 	 * walking.
@@ -616,6 +627,7 @@ final class AStarSearch {
 			chains = false;
 			maxGap = 1;
 			parkourReach = ParkourReach.WALK_REACH;
+			climbExitReach = ParkourReach.CLIMB_EXIT_WALK_REACH;
 			jumpsUnderACeiling = false;
 		} else {
 			// Story 7.16's PF-2: FASTEST runs a walked block at the chained
@@ -628,6 +640,7 @@ final class AStarSearch {
 			chains = pace == Pace.FASTEST;
 			maxGap = MAX_GAP;
 			parkourReach = ParkourReach.REACH;
+			climbExitReach = ParkourReach.CLIMB_EXIT_REACH;
 			jumpsUnderACeiling = true;
 		}
 		scale = WALK_COST * WALK_SPEED / ground;
@@ -1641,9 +1654,11 @@ final class AStarSearch {
 	 * cell it stops at), and a fall checked the way a drop's is. {@code climbing}
 	 * refuses the landing above the take-off: a leap out of a column is taken from
 	 * a rung, with no standing body to spring it, so it reaches level or lower only
-	 * (Story 7.16's review T4, and the matrix's Climb jump row). {@code plate} and
-	 * {@code back} are the take-off's leaf-plate side and what it takes the flight
-	 * back off, {@link #takeOffPlate} (Story 7.16's review, W5).
+	 * (Story 7.16's review T4, and the matrix's Climb jump row), and it is charged
+	 * the hang table's carry rather than this pace's reach, by
+	 * {@link #climbExitCharge} (Story 7.16's CLM). {@code plate} and {@code back}
+	 * are the take-off's leaf-plate side and what it takes the flight back off,
+	 * {@link #takeOffPlate} (Story 7.16's review, W5).
 	 *
 	 * @param plate
 	 *            one of {@link ParkourReach#TAKE_OFF_BLOCK} and its codes
@@ -1705,13 +1720,58 @@ final class AStarSearch {
 		if (apex <= 0) {
 			return;
 		}
-		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band + back, false) || !allowed(lx, ly, lz)
-				|| !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
+		double charged;
+		if (climbing) {
+			// Story 7.16's CLM: out of a column the leap is the hang table's own, not
+			// this pace's floor-bound reach.
+			charged = climbExitCharge(lx, ly, lz, floor, apex, n + 1 + band + back);
+			if (charged < 0) {
+				return;
+			}
+		} else {
+			charged = ParkourReach.charged(n + 1 + band + back, false);
+			if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band + back, false)) {
+				return;
+			}
+		}
+		if (!allowed(lx, ly, lz) || !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1)
+				|| !fallAllowed(lx, y, lz, y - ly)) {
 			return;
 		}
 		relax(current, lx, ly, lz, PathMove.PARKOUR,
 				hopCost(ly - y, apex) + (climbing ? CLIMB_RUN_UP_TICKS * TICK : 0));
-		recordHop(current, lx, ly, lz, ParkourReach.charged(n + 1 + band + back, false), apex, plate);
+		recordHop(current, lx, ly, lz, charged, apex, plate);
+	}
+
+	/**
+	 * What a leap out of a climbable column is charged, and whether it is charged
+	 * enough to land: {@link ParkourReach#climbExitCarry} of the climb exit's own
+	 * reach at this pace, its fall below the rung credited back (Story 7.16's CLM,
+	 * the {@code hang-*} rows of {@code ParkourReachIT}). The hop is then recorded
+	 * at the fraction of this pace's flat {@link #parkourReach} the hang law just
+	 * spent, which is the number {@code PathWalker} replays with
+	 * {@link ParkourReach#reaches} at shelf 0: the walk of the same pace refuses
+	 * exactly the leap this search refused, and makes exactly the one it offered,
+	 * with {@code PathWalker} knowing nothing of columns (Story 7.16's review, W1,
+	 * kept whole).
+	 *
+	 * @param travel
+	 *            the landing's cell distance from the column's, plus a post band's
+	 *            offset and what a plate takes off the take-off
+	 * @return what {@link #recordHop} keeps for the hop, or {@code -1} when the arc
+	 *         never reaches the landing
+	 */
+	private double climbExitCharge(int lx, int ly, int lz, double floor, double apex, double travel) {
+		double lip = (ly - 1) + grid.low(lx, ly - 1, lz);
+		if (!ParkourReach.lands(apex, lip, floor)) {
+			return -1;
+		}
+		double carry = ParkourReach.climbExitCarry(climbExitReach, apex, floor - lip);
+		double charged = ParkourReach.charged(travel, false);
+		if (charged > carry + EPSILON) {
+			return -1;
+		}
+		return charged * ParkourReach.carry(parkourReach, apex, 0) / carry;
 	}
 
 	/**

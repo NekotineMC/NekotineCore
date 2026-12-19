@@ -18,7 +18,11 @@ package fr.nekotine.core.navigation.astar;
  * body's box has its own half-width in the take-off's block and half a block of
  * the cell to cross before it lands, so the hop is charged {@link #TOUCH} less
  * than the distance between the two cells' centres — unless its line rubs an
- * obstacle's face, which costs the offset entire (see {@link #charged}).
+ * obstacle's face, which costs the offset entire (see {@link #charged}). A leap
+ * whose take-off is a climbable column is judged apart: no floor springs it,
+ * and its own carry is {@link #CLIMB_EXIT_REACH} rather than {@link #REACH},
+ * with what it falls past the rung credited back the way
+ * {@link #climbExitCarry} reads it.
  *
  * <p>
  * The numbers are measured on a real bot, not modelled: see Story 7.16's
@@ -49,6 +53,48 @@ public final class ParkourReach {
 	 * and fell in the next.
 	 */
 	public static final double WALK_REACH = 1.85;
+
+	/**
+	 * How far a leap taken off a hung rung carries at the sprinting paces, in the
+	 * same blocks from the take-off column's centre as {@link #REACH}: Story 7.16's
+	 * CLM suite ({@code ParkourReachIT}'s {@code hang-*} rows) drove the climb jump
+	 * the way {@code PathWalker} takes it — hanging on the rung, the jump pressed
+	 * with no run at all behind it — and read the flight off the arc: 1.59 of these
+	 * blocks on a ladder and 1.68 on a vine (a vine's bot hangs 0.2 proud of the
+	 * centre, so it reads a hair past the ladder's), where the free jump the same
+	 * suite measures carries {@link #REACH}. The clamp a climbable block puts on
+	 * the speed before the press costs a hung leap about half of it, and the
+	 * constant has no room elsewhere: those rows landed a gap of 1 (which charges
+	 * {@link #charged}) at the rung's own height and lower, and their gap of 2
+	 * landed only two blocks down — so the reach must exceed the 1.68 that 2.2
+	 * needs of {@link #climbExitCarry}'s deepest credit, and stay under the 1.88
+	 * that same 2.2 would have to stay under to refuse a fall of one. 1.75 sits
+	 * mid-window, a touch past the vine's floor, which is the row that has to land.
+	 */
+	public static final double CLIMB_EXIT_REACH = 1.75;
+
+	/**
+	 * The same leap off a rung at a walking body's pace, in the blocks of
+	 * {@link #WALK_REACH}: the {@code hang-*} rows' walked floors are 1.43 on the
+	 * ladder and 1.46 on the vine, against the free walk jump's 1.85. The window is
+	 * shut at the top here — the suite fell in on <em>every</em> walked row two
+	 * columns out, two blocks down among them, so this reach stays under the 1.68
+	 * its sprinted pair needs for that very credit — and open at the bottom the
+	 * same way, above the 1.2 a gap of 1 charges, which walked bodies landed at the
+	 * rung's own height. 1.55, a hand's width past the measured floors, keeps both
+	 * readings: which is how the table's one landed two-column row stays
+	 * {@link #CLIMB_EXIT_REACH}'s alone.
+	 */
+	public static final double CLIMB_EXIT_WALK_REACH = 1.55;
+
+	/**
+	 * How far below its rung a climb exit's fall is credited with lengthening the
+	 * flight, in blocks: the deepest drop the {@code hang-*} rows measured, and the
+	 * only one that carried a landing two columns out. Past it nothing is credited:
+	 * the suite never leapt a fall that was longer, and its gap-3 rows fell in
+	 * whatever the drop under them.
+	 */
+	public static final double CLIMB_EXIT_MAX_DROP = 2;
 
 	/**
 	 * How far a capped apex brings the feet below the ceiling that caps it, in
@@ -199,6 +245,34 @@ public final class ParkourReach {
 	 */
 	static double carry(double paceReach, double apex, double shelf) {
 		return paceReach * (Math.sqrt(apex) + Math.sqrt(apex - shelf)) / (2 * Math.sqrt(APEX));
+	}
+
+	/**
+	 * How far a leap off a hung rung carries: the climb exit's reach over a landing
+	 * at its rung's own level, stretched by the flight its fall past that level
+	 * adds. The law is the arc's ticks, the same {@link #carry} reads — a rise to
+	 * the apex and a fall from it — with the landing's depth below the rung added
+	 * to the fall the flight has to spend. That is what the {@code hang-*} rows
+	 * show and the flat law cannot: a body dropped two blocks off its rung keeps
+	 * flying while the reach is measured, and lands a column a level landing would
+	 * fall short of, while a body one block down buys barely a sixth more flight —
+	 * never the whole column a wider gap charges. That is the pair of rows
+	 * {@code hang-ladder-2-down1} (fell in) and {@code hang-ladder-2-down2-fast}
+	 * (landed), which the flat law reads as one and the same jump.
+	 *
+	 * @param climbReach
+	 *            the pace's climb-exit carry: {@link #CLIMB_EXIT_REACH} or
+	 *            {@link #CLIMB_EXIT_WALK_REACH}
+	 * @param apex
+	 *            how far above the rung's level the arc rises, which a ceiling caps
+	 * @param drop
+	 *            how far the landing's top stands below that level, in blocks, of
+	 *            which {@link #CLIMB_EXIT_MAX_DROP} at most is credited
+	 * @return how far the body's box flies before it comes down
+	 */
+	static double climbExitCarry(double climbReach, double apex, double drop) {
+		double fall = Math.min(Math.max(0, drop), CLIMB_EXIT_MAX_DROP);
+		return climbReach * (Math.sqrt(apex) + Math.sqrt(apex + fall)) / (2 * Math.sqrt(APEX));
 	}
 
 	/**

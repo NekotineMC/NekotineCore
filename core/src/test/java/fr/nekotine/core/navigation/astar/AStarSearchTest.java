@@ -2682,9 +2682,12 @@ class AStarSearchTest {
 		// body's horizontal speed down while its feet are in a climbable block, so the
 		// leap is never a gap jump from a rung, floored or not. Story 7.16 measured
 		// what
-		// a rung does offer instead: ParkourReachIT's climb rows landed the landing 3
-		// cells on at a sprint's pace and fell short of it at a walking one, so the
-		// column is a dead end to a gap jump and a shorter leap to a parkour one.
+		// a rung does offer instead: ParkourReachIT's hang-* rows landed a landing 3
+		// cells on only two blocks down and only with the sprint key, so the column is
+		// a
+		// dead end to a gap jump and a shorter leap to a parkour one: the body climbs
+		// the
+		// rungs to pay for the wider gap with the fall, and never takes it level.
 		var corridor = new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 4);
 		var open = search(corridor, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL);
 		assertTrue(open.reached(), "a 2-block gap is not jumped at " + Pace.FASTEST + ": " + points(open));
@@ -2693,9 +2696,12 @@ class AStarSearchTest {
 		var result = search(grid, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL);
 		assertFalse(List.of(result.moves()).contains(PathMove.GAP_JUMP),
 				"a gap jump took off from a rung: " + List.of(result.moves()));
-		assertEquals(List.of(3), parkourJumps(result), "the rung was not leapt from: " + List.of(result.moves()));
-		assertTrue(hops(result, new Point(0, 1, 2), new Point(0, 1, 5)),
+		assertEquals(List.of(5), parkourJumps(result),
+				"the rung was not leapt from: " + points(result) + " " + List.of(result.moves()));
+		assertFalse(hops(result, TAKE_OFF, new Point(0, 1, 5)), "a rung was leapt 3 cells on level: " + points(result));
+		assertTrue(hops(result, new Point(0, 3, 2), new Point(0, 1, 5)),
 				"the rung's leap is not the measured one: " + points(result));
+		assertWalkerMakesHop(result, 5, Pace.FASTEST, "the rung's leap: " + points(result));
 		// At a walking pace the leap the rung offers does not reach the far side
 		// either.
 		var walking = search(grid, PathRule.ANY, Pace.WALK, GAP_FROM, GAP_GOAL);
@@ -4016,17 +4022,23 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aClimbJumpOverAWiderGapLeapsOnlyAtSprint() {
-		// WALK pace row for the climb jump: a leap 3 blocks out (two gap columns) is
-		// beyond the walking reach, so the sprint paces leap it and a walking body does
-		// not.
+	void aClimbJumpOverAWiderGapLeapsTwoDownAtSprintOnly() {
+		// WALK pace row for the climb jump, and Story 7.16's CLM for the sprinting one:
+		// a leap 3 blocks out of the rung the body hangs on is beyond the hang table's
+		// carry at either pace - its {@code hang-*-2} level rows fell in every round -
+		// and
+		// a sprinting body crosses it only from the rung two higher, buying the column
+		// back with the fall. See the {@code hang-*} rows of {@code ParkourReachIT}.
 		var grid = new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 4).vine(0, 1, 3, 2, BlockModel.EAST);
 		var from = new Point(0, 1, 2);
 		var landing = new Point(0, 1, 5);
 		var sprint = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
-		assertTrue(hops(sprint, from, landing), "the 3-block leap was not made: " + points(sprint));
+		assertFalse(hops(sprint, from, landing), "the level 3-block leap was made: " + points(sprint));
+		assertTrue(hops(sprint, new Point(0, 3, 2), landing),
+				"the 3-block leap was not made off the top rung: " + points(sprint));
 		var walked = search(grid, PathRule.ANY, Pace.WALK, from, landing);
 		assertFalse(hops(walked, from, landing), "the 3-block leap was made walking: " + points(walked));
+		assertFalse(hops(walked, new Point(0, 3, 2), landing), "the 3-block drop was made walking: " + points(walked));
 	}
 
 	@Test
@@ -4735,6 +4747,167 @@ class AStarSearchTest {
 			assertEquals(hopDropCost(1) + AStarSearch.CLIMB_RUN_UP_TICKS * AStarSearch.TICK, result.cost(), 1e-9,
 					message);
 		}
+	}
+
+	// Story 7.16's CLM: a leap whose take-off is a climbable column is charged the
+	// hang table's own carry, not the flat ground's reach. The rows below are the
+	// outcomes ParkourReachIT's {@code hang-*} rows pin: a landing one column out
+	// lands
+	// level and lower at either pace, one two columns out lands only over a
+	// two-block
+	// fall and only with the sprint key held, and three columns out never lands at
+	// all.
+
+	/**
+	 * A ladder to leap off: its three rungs in the column at x 5, the lowest at
+	 * feet {@code foot}, nailed east into the wall at x 6 and standing on the
+	 * pillar under them, with the {@code voids} columns west of the column hollowed
+	 * from that floor up to the rung - the gap a leap flies, over a pit a body only
+	 * falls in. The deck stands past the gap: the landing {@code voids} columns out
+	 * is the cell x {@code 4 - voids}, at feet 1, level with a rung at feet 1 and
+	 * two blocks under a rung at feet 3.
+	 */
+	private static Grid hangRung(int foot, int voids) {
+		return new Grid(8, 0).set(Cell.OPEN, 5 - voids, 0, 0, 4, foot, 0).solid(5, 0, 0, 5, foot - 1, 0)
+				.solid(6, 0, 0, 6, foot + 2, 0).ladder(5, foot, foot + 2, 0, BlockModel.EAST);
+	}
+
+	/**
+	 * Asserts that {@code PathWalker} makes the hop the path records at index
+	 * {@code index}: the walk replays it with the pace's flat reach, from the
+	 * charge and apex {@link AStarSearch#recordHop} kept
+	 * ({@code Track.hopRefused}), and the climb exit's charge is recorded as what
+	 * the hang law spent of that reach, so the replay lands whatever the search
+	 * offered (Story 7.16's review, W1).
+	 */
+	private static void assertWalkerMakesHop(AStarSearch.Result result, int index, Pace pace, String message) {
+		double reach = pace == Pace.WALK ? ParkourReach.WALK_REACH : ParkourReach.REACH;
+		assertTrue(result.hopCharged()[index] > 0, "no hop was recorded: " + message);
+		assertTrue(ParkourReach.reaches(reach, result.hopApex()[index], 0, result.hopCharged()[index]),
+				"the walker refused a leap the search offered: " + message);
+	}
+
+	@Test
+	void aRungLeapOneColumnOutIsOfferedAtEveryPace() {
+		// The table's landed rows, hang-ladder-1 and its -down1, -down2: a body hanging
+		// on a rung carries a landing one column out at a walking pace as well as a
+		// sprinting one, though the flat reach would have handed it two columns more.
+		var from = new Point(5, 1, 0);
+		var level = new Point(3, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(hangRung(1, 1), PathRule.ANY, pace, from, level);
+			var message = "the level rung leap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertEquals(List.of(from, level), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertWalkerMakesHop(result, 1, pace, message);
+		}
+		var lower = new Point(3, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(hangRung(3, 1), PathRule.ANY, pace, new Point(5, 3, 0), lower);
+			var message = "the rung's leap one column out and two down at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(new Point(5, 3, 0), lower), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertWalkerMakesHop(result, 1, pace, message);
+		}
+	}
+
+	@Test
+	void noRungLeapTwoColumnsOutStaysLevel() {
+		// The correction the CLM suite exists for: the old flat law let a hung body
+		// leap
+		// two columns (its 3.34 carries the 2.2 a gap of 2 charges), and not one
+		// {@code hang-*-2} row landed its level shelf, sprinted or walked, ladder or
+		// vine.
+		// What the table does hand the sprinting body is its other landed row: climb
+		// the
+		// column and take the same landing two blocks down, where the fall pays for the
+		// column the rung's own level cannot.
+		var from = new Point(5, 1, 0);
+		var level = new Point(2, 1, 0);
+		var rung = new Point(5, 3, 0);
+		for (var pace : Pace.values()) {
+			var result = search(hangRung(1, 2), PathRule.ANY, pace, from, level);
+			var message = "a level rung leap two columns out at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, from, level), message);
+			assertEquals(pace != Pace.WALK, hops(result, rung, level), message);
+			assertEquals(pace != Pace.WALK, result.reached(), message);
+			if (pace != Pace.WALK) {
+				assertWalkerMakesHop(result, 3, pace, message);
+			}
+		}
+	}
+
+	@Test
+	void aRungLeapTwoColumnsOutLandsTwoDownAtSprintOnly() {
+		// The two rows of the table that do make it: hang-ladder-2-down2-fast and
+		// hang-vine-2-down2-fast landed every round, and their walked pairs fell in.
+		// The
+		// flight a fall below the rung adds is what carries the third column.
+		var from = new Point(5, 3, 0);
+		var lower = new Point(2, 1, 0);
+		var grid = hangRung(3, 2);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, lower);
+			var message = "the leap two columns out and two down at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(pace != Pace.WALK, hops(result, from, lower), message);
+			if (pace == Pace.WALK) {
+				assertFalse(result.reached(), "a walked body leapt it: " + message);
+				continue;
+			}
+			assertEquals(List.of(from, lower), points(result), message);
+			assertWalkerMakesHop(result, 1, pace, message);
+		}
+	}
+
+	@Test
+	void noRungLeapTwoColumnsOutLandsOneDown() {
+		// The table's -down1 pair for a gap of 2: one block of fall is not the two the
+		// landed rows had, and no round of hang-ladder-2-down1 or hang-vine-2-down1
+		// reached its shelf, sprinted among them.
+		var from = new Point(5, 3, 0);
+		var lower = new Point(2, 2, 0);
+		var grid = hangRung(3, 2).solid(2, 1, 0, 2, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, lower);
+			var message = "a one-down rung leap two columns out at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, from, lower), message);
+		}
+	}
+
+	@Test
+	void noRungLeapThreeColumnsOutIsOffered() {
+		// The table's gap-3 rows, level to two blocks down, either pace: every one of
+		// them fell in, and the search never offers the leap at all — MAX_PARKOUR_GAP
+		// stops the column short of the landing, as the measured carry does.
+		var from = new Point(5, 3, 0);
+		var lower = new Point(1, 1, 0);
+		var grid = hangRung(3, 3);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, lower);
+			var message = "a rung leap three columns out at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, from, lower), message);
+			assertFalse(result.reached(), message);
+		}
+	}
+
+	@Test
+	void aLeapOffAFloorStillCarriesTheFlatsReach() {
+		// The control for the rows above: the same gap with no column to hang in, so
+		// the
+		// body has a floor to spring from, keeps this pace's reach entire — two columns
+		// out is leapt at the sprinting paces and refused walking, as
+		// ParkourReach.REACH
+		// and WALK_REACH have always judged it.
+		var from = new Point(5, 1, 0);
+		var lower = new Point(2, 1, 0);
+		var grid = new Grid(8, 0).set(Cell.OPEN, 3, 0, 0, 4, 0, 0);
+		assertTrue(hops(grid, PathRule.ANY, Pace.SPRINT, from, lower), "a floor leap two columns out was refused");
+		assertFalse(hops(grid, PathRule.ANY, Pace.WALK, from, lower), "a walking body leapt two columns out");
 	}
 
 	/**
