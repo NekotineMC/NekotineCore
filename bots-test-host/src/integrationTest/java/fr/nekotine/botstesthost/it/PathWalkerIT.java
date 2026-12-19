@@ -3233,6 +3233,40 @@ class PathWalkerIT {
 	}
 
 	/**
+	 * B3's neo with a run-up: the take-off is the end of a one-block lane over the
+	 * void, the pillar on its row, the side column and the landing beyond, and
+	 * nothing past the take-off on that file - so a swing counted as taken without
+	 * the feet leaving the block is a stride off the lane's end into the void
+	 * (Story 7.16's review W2).
+	 */
+	private static void runUpNeo(Structure structure) {
+		structure.fill(0, FLOOR_Y, -4, 0, FLOOR_Y, 0);
+		var stone = Bukkit.createBlockData("minecraft:stone");
+		place(structure, 1, FLOOR_Y, 0, stone);
+		place(structure, 1, FEET_Y, 0, stone);
+		place(structure, 1, FEET_Y + 1, 0, stone);
+		structure.fill(1, FLOOR_Y, 1, 2, FLOOR_Y, 1);
+	}
+
+	@Test
+	void theBotRunsUpTheTakeOffsFileIntoANeoAndSwingsItAtFastestPace() throws Exception {
+		// Review W2: every neo and diagonal row so far spawned the bot on its take-off,
+		// so none of them ran up to a seam at a sprint's step - the step that carries
+		// the centre into the next cell while the feet still hold the block. A hop
+		// counted as taken on the centre's cell is never jumped there: the bot is
+		// handed the landing's heading and walks it off the end of the lane.
+		var landing = new Point(2, FEET_Y, 1);
+		var run = parkourWalk(PathWalkerIT::runUpNeo, new Point(0, FEET_Y, -3), landing, Pace.FASTEST, Pace.FASTEST);
+		assertParkourWalk(run, "neo run up the lane at FASTEST", landing, true);
+		int leap = run.jumpHeld().indexOf(true);
+		// Three cells of lane behind it: the bot was driven onto the take-off, not set
+		// down on it, and the leap left the ground - it was not a fall the swing came
+		// out of.
+		assertTrue(leap >= 3, "the bot never ran up to the take-off: " + run);
+		assertTrue(run.grounded().get(leap - 1), "the leap did not leave the ground: " + run);
+	}
+
+	/**
 	 * A stone pillar two high on the take-off's row with the whole walking ring
 	 * beside it dug — the PathFinderIT's neo shape: the flight passes the pillar's
 	 * face and comes down beyond the void (Story 7.4's gap-lane hops prove the body

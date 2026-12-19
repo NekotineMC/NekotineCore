@@ -4893,4 +4893,217 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(walker));
 		assertHopKeys(yawToAim(0.5, 3.5), false, true, movement(body.applied()));
 	}
+
+	// Story 7.16 W2 and W3 (review triage): the take-off predicates. A hop counts
+	// as
+	// taken only where its swing came down - the neo's own side column, with the
+	// body's
+	// box clear of the take-off block - and a grounded body stands on the block it
+	// leaps
+	// from only while its box still meets it, so a run-up that skips the seam's
+	// window
+	// jumps, and a body carried onto its landing walks instead of jumping again.
+
+	/**
+	 * The neo of B3's case 1 walked at a sprinting pace: the (2,1) hop (0,0,2) to
+	 * (2,0,3) round the pillar (1,0,2), whose side column (1,0,3) is open.
+	 */
+	private PathWalker neoHopWalker(Pace pace) {
+		solid.add("1 0 2");
+		return hopWalker(pace, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3), Set.of(3)));
+	}
+
+	/**
+	 * Walks {@code walker} up to the take-off of the (0,0,2) to (2,0,3) hop, the
+	 * cursor on its landing.
+	 */
+	private void runUpNeoHop(PathWalker walker) {
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped off the take-off's centre");
+	}
+
+	@Test
+	void aSprintStepPastTheTakeOffsEdgeStillJumpsTheHop() {
+		// Review W2: a sprint's step is 0.28 block a tick, so the centre can leave the
+		// take-off's cell - here 0.54 block along the leap's line, a whole cell over on
+		// the
+		// run axis - while the body's box still rests on the take-off's edge. It has
+		// taken
+		// no hop: the cell past a plain diagonal hop's take-off is the void it leaps,
+		// and
+		// the seam it stands on jumps it.
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3), Set.of(3)));
+		body.at(0.5, 0, 1.5);
+		step(walker);
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the seam");
+		// 0.05 block into the next cell on the run axis, 0.1 on the hop's: the box
+		// spans
+		// x 0.75 to 1.35, still on the take-off block.
+		body.at(1.05, 0, 2.6);
+		assertEquals(WalkStatus.WALKING, step(walker), "past the take-off's edge refused the hop");
+		assertHopKeys(headingFrom(1.05, 2.6, 2.5, 3.5), true, true, movement(body.applied()));
+	}
+
+	@Test
+	void aBodySetBackIntoTheRunUpCellLinesUpAgainInsteadOfCommitting() {
+		// Review W2: the centre's cell is no measure of a hop taken. A body set back
+		// (or
+		// re-planned) into the cell the run-up came through stands on the take-off's
+		// level in a cell that is neither its side column nor the void: it is lined on
+		// the seam again, not handed the landing's heading to walk off the edge with.
+		var walker = neoHopWalker(Pace.FASTEST);
+		runUpNeoHop(walker);
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var on = seam(0, 2, 2, 3, PathWalker.GAP_TAKEOFF);
+		assertHopKeys(headingFrom(0.5, 1.5, on[0], on[1]), false, true, movement(body.applied()));
+	}
+
+	@Test
+	void aNeoSwingIsCommittedOnlyWhereTheSwingEnds() {
+		// Story 7.16 B3b, the commit W2 narrows: the hop is taken only where its swing
+		// comes down - the side column's own ground with the body's box past the plane
+		// the
+		// pillar stands on. A centre that has crossed into the column while the swing
+		// is
+		// short of that is still on the run-up: the seam it cannot reach is aimed at,
+		// and
+		// the landing's heading is not handed it to walk off the take-off with. Once
+		// the
+		// swing ends there is no seam left: the landing is aimed at and walked, no
+		// jump.
+		var walker = neoHopWalker(Pace.FASTEST);
+		runUpNeoHop(walker);
+		// The centre 0.1 into the side column's cell along the run, 0.2 into it along
+		// the
+		// swing: 0.7 past the take-off's centre where the swing ends at 0.8, its box
+		// from x
+		// 0.8 to 1.4 still against the pillar. The line-up holds it there.
+		body.at(1.1, 0, 3.2);
+		assertEquals(WalkStatus.WALKING, step(walker), "the hop was committed inside the pillar");
+		var on = seam(0, 2, 2, 3, PathWalker.GAP_TAKEOFF);
+		assertHopKeys(headingFrom(1.1, 3.2, on[0], on[1]), false, true, movement(body.applied()));
+		// The swing's end: the column's centre, the box clear of the pillar's plane,
+		// and
+		// the landing ahead is walked.
+		body.at(1.5, 0, 3.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(headingFrom(1.5, 3.5, 2.5, 3.5), false, true, movement(body.applied()));
+	}
+
+	@Test
+	void aNeoRunUpAgainstItsPillarJumpsFromTheFaceAndNotFromClearOfIt() {
+		// Review W2's pin of the neo run-up: a walking seam is unreachable inside the
+		// pillar, so the sprinted neo jumps off the wall's face itself (B3b). Short of
+		// the face the body is still lining up, and the jump stays unpressed.
+		var walker = neoHopWalker(Pace.FASTEST);
+		runUpNeoHop(walker);
+		// A quarter block along the hop's line, from the take-off's centre: the body's
+		// box
+		// reaches x 1.02, past the pillar's west face, so the face it met bounds the
+		// run-up and the sprinted neo is jumped from there.
+		var on = seam(0, 2, 2, 3, 0.25);
+		body.at(on[0], 0, on[1]);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(headingFrom(on[0], on[1], 2.5, 3.5), true, true, movement(body.applied()));
+		// The same line a hair back: the box reaches x 0.9, clear of the face by the
+		// contact it is read with. Nothing has been met, the run-up holds and aims the
+		// seam the walking pace would leap from.
+		var off = seam(0, 2, 2, 3, 0.1118);
+		body.at(off[0], 0, off[1]);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var lines = movement(body.applied());
+		assertFalse(lines.contains("jump true"), "jumped clear of the pillar's face");
+		var seamPoint = seam(0, 2, 2, 3, PathWalker.GAP_TAKEOFF);
+		assertHopKeys(headingFrom(off[0], off[1], seamPoint[0], seamPoint[1]), false, true, lines);
+	}
+
+	@Test
+	void aBodyGroundedOnItsLandingWalksIntoItsBandAndNeverJumpsAgain() {
+		// Review W3: for a straight leap, standing on the take-off's level was the
+		// whole
+		// test, and the flight's own landing passes it - the leap is 2 blocks, the seam
+		// 0.3. A body set down east of the panes (x 3.9 clears their box at 3.4375 to
+		// 3.5625), or short of the band's near edge on the floor of the leap, walks
+		// into
+		// the band instead of sprint-jumping back toward the void column.
+		windowStrip();
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 1, 3, 0, 2), Set.of(2)));
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped short of the seam");
+		body.onGround = true;
+		body.at(3.9, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var east = movement(body.applied());
+		assertFalse(east.contains("jump true"), "the landing pressed the jump again");
+		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(east), 1e-3,
+				"the body east of the panes was not pulled into the band");
+		// West of the band's near edge (x 2.75), on the floor of the leap: still the
+		// landing's own ground, the take-off's box 1.3 behind it.
+		body.at(2.7, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var west = movement(body.applied());
+		assertFalse(west.contains("jump true"), "short of the band jumped off the landing");
+		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(west), 1e-3, "a body short of the band was not aimed into it");
+	}
+
+	@Test
+	void aBodyOnTheBandsFarEdgeIsInsideIt() {
+		// Review W3: the pane's band ends exactly where the body's box meets the pane,
+		// and
+		// a body stood on that edge is in it - the landing is reached, and the strip's
+		// next
+		// point is flown, rather than the body held out of its own landing by rounding.
+		windowStrip();
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 1, 3, 0, 2), Set.of(2)));
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.onGround = true;
+		// The band's far edge, post.minX less half the body's width, and a hair past
+		// it.
+		body.at(3 + 7 / 16.0 - BlockModel.BODY_HALF_WIDTH + 1e-9, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(yawToAim(PANE_BAND, 1.5), yaw(movement(body.applied())), 1e-3,
+				"a body on the band's edge did not reach the landing");
+	}
+
+	@Test
+	void aHungryBodyCarriedOntoALandingItCannotBandWalksIntoItNotStuck() {
+		// Review W3: the refusal of a hop the pace cannot make asked only that the body
+		// be
+		// on the ground, so a hungry body the flight (or a re-plan) set down on the
+		// landing
+		// outside its band ended STUCK standing on the cell it was aimed at. The
+		// take-off
+		// it never reached holds no body: it walks back into the band.
+		floor(0, -1, 4, 3);
+		posts.put("3 0 2", PANE_NS);
+		posts.put("3 1 2", PANE_NS);
+		var hop = new Parkour(path(0, 0, 0, 1, 0, 0, 3, 0, 2), Set.of(2));
+		body.canSprint = false;
+		var walker = hopWalker(Pace.FASTEST, hop);
+		// Airborne over the take-off: the cursor moves onto the hop out of the body's
+		// reach, and the refusal waits for feet on a block.
+		body.onGround = false;
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a hungry body was stuck off the take-off");
+		// Down on the landing, east of the pane (x 3.9 clears its box) and out of the
+		// band: not on the block it leaped from, so walked, not refused.
+		body.onGround = true;
+		body.at(3.9, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "a hungry body was stuck on its landing");
+		assertEquals(yawToAim(PANE_BAND, 2.5), yaw(movement(body.applied())), 1e-3,
+				"the landing was not aimed into its band");
+		// The same body, standing on the take-off's block, is stopped there.
+		var onTakeOff = hopWalker(Pace.FASTEST, hop);
+		body.at(1.5, 0, 0.5);
+		assertEquals(WalkStatus.STUCK, step(onTakeOff), "a hungry body leaped off the take-off");
+		assertEquals(NEUTRAL, body.applied());
+	}
 }
