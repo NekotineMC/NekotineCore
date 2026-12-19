@@ -3311,21 +3311,25 @@ class PathWalkerIT {
 	/**
 	 * A climbable column at dx 2 nailed to a wall stub at dx 3, standing on a
 	 * single floor block, its rungs at that block's level and two higher. The
-	 * landing is a shelf whose top is the upper rung's own level, starting at
-	 * column {@code dx} with a void between it and the column, and the shaft's
-	 * floor below that. Nothing else reaches the shelf: the only floor is 2 below
-	 * its top, out of any stride's rise, and a leap off a rung reaches level or
-	 * lower only, so the path climbs the column and leaves it from the hang.
-	 * {@code dx} is 0 for the gap the body clears and -1 for the wider one it does
-	 * not leap at walking pace.
+	 * landing is a shelf whose top stands {@code drop} below the upper rung's own
+	 * level, starting at column {@code dx} with a void between it and the column,
+	 * and the shaft's floor below that. Nothing walks onto the shelf: the shaft is
+	 * past the longest fall, and the foot's own leap is the hang's law, not the
+	 * floor-bound one - it reaches level or lower only, {@code CLIMB_EXIT_REACH}
+	 * blocks at the sprinting paces and {@code CLIMB_EXIT_WALK_REACH} walked, the
+	 * fall below the rung credited back to {@code CLIMB_EXIT_MAX_DROP} - so the
+	 * path climbs the column and leaves it from the hang. {@code dx} is 0 for the
+	 * 1-block gap, which lands level at every pace, and -1 for the 2-block one,
+	 * which lands level nowhere and, at {@code drop} 2, off the top rung's hang at
+	 * a sprint only.
 	 */
-	private static void climbJumpOff(Structure structure, BlockData climbable, int dx) {
+	private static void climbJumpOff(Structure structure, BlockData climbable, int dx, int drop) {
 		structure.fill(2, FLOOR_Y, 0, 2, FLOOR_Y, 0);
 		structure.fill(3, FEET_Y, 0, 3, FEET_Y + 2, 0);
 		for (int dy = 0; dy <= 2; dy++) {
 			place(structure, 2, FEET_Y + dy, 0, climbable);
 		}
-		structure.fill(-3, FEET_Y + 1, 0, dx, FEET_Y + 1, 0);
+		structure.fill(-3, FEET_Y + 1 - drop, 0, dx, FEET_Y + 1 - drop, 0);
 		structure.fill(-3, SHAFT_Y, 0, 1, SHAFT_Y, 0);
 	}
 
@@ -3338,7 +3342,7 @@ class PathWalkerIT {
 			var foot = new Point(2, FEET_Y, 0);
 			var rung = new Point(2, FEET_Y + 2, 0);
 			var landing = new Point(0, FEET_Y + 2, 0);
-			var run = parkourWalk(s -> climbJumpOff(s, climbable, landing.x()), foot, landing, Pace.FASTEST,
+			var run = parkourWalk(s -> climbJumpOff(s, climbable, landing.x(), 0), foot, landing, Pace.FASTEST,
 					Pace.FASTEST);
 			assertParkourWalk(run, what + " jump at FASTEST", landing, true);
 			// The leap leaves a rung, not a floor: the shelf stands 2 above the only
@@ -3351,14 +3355,31 @@ class PathWalkerIT {
 			int leap = aRungJump(run);
 			assertTrue(leap >= 0, what + ": the walker never jumped from the rungs: " + run);
 			assertFalse(run.grounded().get(leap), what + ": the leap left the ground, not the hang: " + run);
-			// One column wider is a leap the walking pace cannot make: the refusal stops
-			// the bot on the rungs it climbed to, hanging above the column's own foot, and
-			// it never drops into the gap. The keys let go, it slides back down the rungs
-			// it came off, and stays in the column: the gap it had no pace for is one it
-			// never enters.
+			// One column wider is a leap the hang's own law never makes: Story 7.16's CLM
+			// charges the level two-column gap 2.2 blocks against a sprinted
+			// CLIMB_EXIT_REACH of 1.75, so no pace - not even the search's FASTEST - is
+			// offered a PARKOUR onto it. What the walk is handed is the climb alone: it
+			// ends stuck at the top of the rungs and never drops into the gap.
 			var gap = new Point(-1, FEET_Y + 2, 0);
-			var stuck = parkourWalk(s -> climbJumpOff(s, climbable, gap.x()), foot, gap, Pace.FASTEST, Pace.WALK);
+			var level = parkourWalk(s -> climbJumpOff(s, climbable, gap.x(), 0), foot, gap, Pace.FASTEST, Pace.WALK);
+			assertFalse(leapsTo(level, gap), what + ": the search leapt the level 2-gap: " + level);
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), level.phases(),
+					what + ": the level 2-gap was entered: " + level);
+			assertTrue(level.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + level.lowestFeet() + ": " + level);
+			assertEquals(0, level.fails(), what + ": PlayerFailMoveEvent fired: " + level);
+			// The same gap opens two blocks down, and the fall buys back the column the
+			// hang lacks: searched at FASTEST the leap onto that shelf is offered off the
+			// top rung's hang. Walked at WALK it is again a jump the pace cannot make:
+			// the refusal stops the bot on the rungs it climbed to, hanging above the
+			// column's own foot, and it never drops into the gap. The keys let go, it
+			// slides back down the rungs it came off, and stays in the column: the gap it
+			// had no pace for is one it never enters.
+			var low = new Point(-1, FEET_Y, 0);
+			var stuck = parkourWalk(s -> climbJumpOff(s, climbable, low.x(), 2), foot, low, Pace.FASTEST, Pace.WALK);
 			assertTrue(stuck.moves().contains(PathMove.PARKOUR), what + ": no PARKOUR move: " + stuck);
+			assertTrue(leapsTo(stuck, low), what + ": the leap does not land on the low shelf: " + stuck);
+			assertTrue(stuck.points().contains(foot) && stuck.points().contains(rung),
+					what + ": the path does not climb the column before it leaps: " + stuck);
 			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), stuck.phases(),
 					what + ": the walking leap was not refused: " + stuck);
 			assertTrue(stuck.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + stuck.lowestFeet() + ": " + stuck);
@@ -3372,6 +3393,19 @@ class PathWalkerIT {
 			assertEquals(foot.z(), stuck.end().z(), what + ": the bot left the column it hangs in: " + stuck);
 			assertTrue(stuck.end().y() >= FEET_Y, what + ": the bot fell off the column's foot: " + stuck);
 		}
+	}
+
+	/**
+	 * @return whether the path carries a {@link PathMove#PARKOUR} point landing on
+	 *         {@code goal}
+	 */
+	private static boolean leapsTo(Parkour run, Point goal) {
+		for (int i = 0; i < run.moves().size(); i++) {
+			if (run.moves().get(i) == PathMove.PARKOUR && run.points().get(i).equals(goal)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
