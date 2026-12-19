@@ -81,6 +81,42 @@ public final class ParkourReach {
 	 */
 	public static final double TOUCH = 0.5 + EDGE;
 
+	/**
+	 * How thick the plate of an open trapdoor or iron door stands against its
+	 * cell's face, in blocks: 3/16 of the cell ({@code BlockModel}'s
+	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by {@code ParkourReachIT}'s
+	 * W5M collision reads).
+	 */
+	public static final double PLATE = 0.1875;
+
+	/**
+	 * How far a plate standing on the take-off cell's near edge pulls the body's
+	 * leaving point back from where a full block leaves it, in blocks: a full block
+	 * carries the box to {@link #EDGE} past its far face, a near-edge plate only to
+	 * its panel's far side plus that margin, {@code 1 - PLATE} earlier
+	 * ({@code ParkourReachIT}'s W5M runs: near take-off centres 0.38 to 0.49 in the
+	 * cell, full blocks and far plates 1.23 to 1.3, the far plate's tenth inside
+	 * the law's margin and so kept whole). A far or side plate therefore charge
+	 * nothing more and shift the walker's seam no earlier (Story 7.16's review,
+	 * W5).
+	 */
+	public static final double NEAR_TAKE_OFF_BACK = 1 - PLATE;
+
+	/**
+	 * A hop's take-off floor, as {@code AStarSearch} reads the plate of a leaf and
+	 * records it in the hint for {@code PathWalker} (Story 7.16's review, W5).
+	 */
+	public static final int TAKE_OFF_BLOCK = 0;
+
+	/** @see #TAKE_OFF_BLOCK */
+	public static final int TAKE_OFF_FAR_PLATE = 1;
+
+	/** @see #TAKE_OFF_BLOCK */
+	public static final int TAKE_OFF_NEAR_PLATE = 2;
+
+	/** @see #TAKE_OFF_BLOCK */
+	public static final int TAKE_OFF_SIDE_PLATE = 3;
+
 	private static final double EPSILON = 1e-6;
 
 	private ParkourReach() {
@@ -111,6 +147,20 @@ public final class ParkourReach {
 	 */
 	static double bandOffset(double[] band, int d) {
 		return (d > 0 ? band[0] : 1 - band[1]) + EDGE;
+	}
+
+	/**
+	 * @param takeOff
+	 *            the hop's take-off floor, one of {@link #TAKE_OFF_BLOCK},
+	 *            {@link #TAKE_OFF_FAR_PLATE}, {@link #TAKE_OFF_NEAR_PLATE} or
+	 *            {@link #TAKE_OFF_SIDE_PLATE}
+	 * @return how much more the flight must carry, and so how much earlier the
+	 *         walker must leave, because the body stood on a leaf's plate: the near
+	 *         plate's {@link #NEAR_TAKE_OFF_BACK}, nothing for the others (Story
+	 *         7.16's review, W5)
+	 */
+	public static double takeOffBack(int takeOff) {
+		return takeOff == TAKE_OFF_NEAR_PLATE ? NEAR_TAKE_OFF_BACK : 0;
 	}
 
 	/**

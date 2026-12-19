@@ -3347,6 +3347,111 @@ class AStarSearchTest {
 		assertEquals(0, along.hopCharged()[0], 1e-9, "the start recorded a hop");
 	}
 
+	// Story 7.16's review W5: the plate of the leaf a hop leaves from. A panel
+	// nailed to the edge the body comes from loses the floor {@code
+	// ParkourReach.NEAR_TAKE_OFF_BACK} before a full block does, so the flight is
+	// charged as if the gap were that much wider; far and side panels leave it as
+	// the block's. The rows below measure the charge, the refusals it turns, and
+	// the code the hint carries for the walk to seam the hop inside the band.
+
+	/**
+	 * A 1-wide corridor along z: feet at y 2, the take-off cell (0, 1, 6) the floor
+	 * of an open trapdoor's leaf (no leaf, a full block) on an otherwise solid
+	 * bank, {@code gap} water columns at z 5 down, and the landing bank
+	 * {@code raise} levels up from z {@code 5 - gap}. The water sits where the arc
+	 * reads it (Story 7.16's review T17), so 7.4's plain gap is never offered and a
+	 * PARKOUR stride is the only crossing (as {@link #pondSurface}).
+	 */
+	private static Grid leafGap(int gap, int raise, List<BoundingBox> leaf) {
+		var grid = new Grid(0, 9).solid(0, 1, 6, 0, 1, 9).set(Cell.LIQUID, 0, 1, 6 - gap, 0, 1, 5).solid(0, raise, 0, 0,
+				raise, 5 - gap);
+		return leaf == null ? grid : grid.shape(leaf, 0, 1, 6);
+	}
+
+	private static final Point LEAF_FROM = new Point(0, 2, 6);
+
+	@Test
+	void aLeafPlateOnTheNearEdgeRefusesTheRaisedStrideTheOtherThreeCarry() {
+		// A 2-block water gap onto a bank one level up charges the flight 2.2 blocks
+		// of the 2.42 a raised landing leaves the arc: the far and side plates, which
+		// hold the body as long as a full block did, take it, and the panel nailed to
+		// the edge the body comes from loses it 0.8125 early - 3.01 of charge, past
+		// the law ({@code ParkourReachIT}'s W5M runs: near take-off centres 0.38 to
+		// 0.49 in the cell where a block leaves at 1.3). The corridor is 1-wide, so
+		// the refusal is the end of the path.
+		var wide = new Point(0, 3, 3);
+		var goal = new Point(0, 3, 0);
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			var result = search(leafGap(2, 2, leaf), PathRule.ANY, Pace.FASTEST, LEAF_FROM, goal);
+			assertTrue(hops(result, LEAF_FROM, wide),
+					"refused the raised stride from the " + leaf + " plate: " + points(result));
+		}
+		var near = search(leafGap(2, 2, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, LEAF_FROM, goal);
+		assertFalse(hops(near, LEAF_FROM, wide),
+				"took the raised stride off the near plate: " + points(near) + " " + List.of(near.moves()));
+		assertFalse(near.reached(), "the corridor crossed over the near plate's charge: " + points(near));
+		// The block the plate replaces carries the same stride: the refusal is the
+		// plate's, not the raise's.
+		assertTrue(hops(search(leafGap(2, 2, null), PathRule.ANY, Pace.FASTEST, LEAF_FROM, goal), LEAF_FROM, wide),
+				"refused the raised stride off the block: ");
+		// And the near plate still takes a level stride, whose full 3.34 of reach its
+		// charge leaves room in.
+		assertTrue(hops(search(leafGap(2, 1, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, LEAF_FROM, new Point(0, 2, 0)),
+				LEAF_FROM, new Point(0, 2, 3)), "refused the level stride off the near plate: ");
+	}
+
+	@Test
+	void aParkourHopRecordsItsTakeOffPlateWithItsCharge() {
+		// Each side records its code beside the charge, and only the near panel
+		// shifts the number: the walk seams the hop from the code, and asks the
+		// charge of the law as it replays the flight (Story 7.16's review, W1 and
+		// W5).
+		var wide = new Point(0, 2, 3);
+		for (var plate : List.of(Map.entry(LEAF_NORTH, ParkourReach.TAKE_OFF_FAR_PLATE),
+				Map.entry(LEAF_SOUTH, ParkourReach.TAKE_OFF_NEAR_PLATE),
+				Map.entry(LEAF_EAST, ParkourReach.TAKE_OFF_SIDE_PLATE))) {
+			var result = search(leafGap(2, 1, plate.getKey()), PathRule.ANY, Pace.FASTEST, LEAF_FROM,
+					new Point(0, 2, 0));
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+					List.of(result.moves()),
+					"wrong moves off " + plate.getKey() + ": " + List.of(result.moves()) + " via " + points(result));
+			assertEquals(plate.getValue(), result.hopPlate()[1], "wrong plate recorded: " + points(result));
+			var back = ParkourReach.takeOffBack(plate.getValue());
+			assertEquals(ParkourReach.charged(3 + back, false), result.hopCharged()[1], 1e-9,
+					"wrong charge off " + plate.getKey() + ": " + result.hopCharged()[1]);
+			assertEquals(wide, points(result).get(1), "wrong landing off " + plate.getKey() + ": " + points(result));
+		}
+		// The plain block records no plate and the block's own charge, and the
+		// points a hop did not reach keep 0 like W1's records.
+		var block = search(leafGap(2, 1, null), PathRule.ANY, Pace.FASTEST, LEAF_FROM, new Point(0, 2, 0));
+		assertEquals(ParkourReach.TAKE_OFF_BLOCK, block.hopPlate()[1], "the block recorded a plate");
+		assertEquals(ParkourReach.charged(3, false), block.hopCharged()[1], 1e-9, "the block's charge moved");
+		assertEquals(0, block.hopPlate()[0], "the start recorded a plate");
+		assertEquals(0, block.hopPlate()[3], "a walk recorded a plate");
+	}
+
+	@Test
+	void aDiagonalStrideOffANearLeafPlateIsRefusedWhereTheFarOneCarries() {
+		// The (3,2) diagonal flies 2.81 charged of the 3.34 a sprinter carries: the
+		// far plate takes it, and the near plate's 0.8125 pushes past the law. On a
+		// diagonal either of the two near edges is the near plate, and either of the
+		// far two a far one, as {@link #leafLanding} reads the landing.
+		var landing = new Point(4, 1, 3);
+		for (var leaf : List.of(LEAF_SOUTH, LEAF_EAST)) {
+			var grid = diagonalGap(3, 2).shape(leaf, 1, 0, 1);
+			var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+			assertTrue(hops(result, DIAGONAL_FROM, landing),
+					"the (3,2) diagonal refused its " + leaf + " far plate: " + points(result));
+			assertEquals(ParkourReach.TAKE_OFF_FAR_PLATE, result.hopPlate()[1], "wrong plate for " + leaf);
+		}
+		for (var leaf : List.of(LEAF_WEST, LEAF_NORTH)) {
+			var grid = diagonalGap(3, 2).shape(leaf, 1, 0, 1);
+			var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+			assertFalse(hops(result, DIAGONAL_FROM, landing),
+					"the (3,2) diagonal took its " + leaf + " near plate: " + points(result));
+		}
+	}
+
 	@Test
 	void aHeadHitterRisesHalfABlockOntoTheWindowLedge() {
 		// The matrix's Head-hitter rise row, the Secretariat window: a floor half a

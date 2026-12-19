@@ -450,9 +450,10 @@ final class AStarSearch {
 	 * hop, {@link #hopCharged} carries what {@link ParkourReach} charged the flight
 	 * and {@link #hopApex} how high it rose, {@code 0} where the node has no such
 	 * hop: {@code PathWalker} asks the same law at the pace its body walks (Story
-	 * 7.16's review, W1).
+	 * 7.16's review, W1). {@link #hopPlate} says what the hop left from, a full
+	 * block or the side of a leaf's plate it stood on (Story 7.16's review, W5).
 	 */
-	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, double[] hopCharged, double[] hopApex,
+	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, double[] hopCharged, double[] hopApex, int[] hopPlate,
 			boolean reached, int expanded, double cost) {
 
 		int size() {
@@ -571,6 +572,14 @@ final class AStarSearch {
 
 	/** The apex of that same hop, in blocks over the floor it left. */
 	private double[] hopApex = new double[256];
+
+	/**
+	 * The take-off floor of that same hop, one of
+	 * {@link ParkourReach#TAKE_OFF_BLOCK} or its plate codes: a hop off a leaf's
+	 * plate leaves from the plate's band, and the walk seams it there (Story 7.16's
+	 * review, W5).
+	 */
+	private byte[] hopPlate = new byte[256];
 
 	private int[] heapIndex = new int[256];
 
@@ -1550,6 +1559,11 @@ final class AStarSearch {
 		if (rise <= 0) {
 			return;
 		}
+		// The plate of a leaf under the body shifts where the hop can leave (Story
+		// 7.16's review, W5): the near edge's panel pulls the flight back, the far
+		// edge's and a side's leave it whole.
+		int plate = takeOffPlate(x, y, z, dx, dz);
+		double back = ParkourReach.takeOffBack(plate);
 		int px = x;
 		int pz = z;
 		for (int n = 1; n <= MAX_PARKOUR_GAP; n++) {
@@ -1567,8 +1581,51 @@ final class AStarSearch {
 			}
 			int lx = gx + dx;
 			int lz = gz + dz;
-			parkourLanding(current, x, y, z, dx, dz, n, lx, lz, landing(lx, y, lz), floor, rise, exit, entry, climbing);
+			parkourLanding(current, x, y, z, dx, dz, n, lx, lz, landing(lx, y, lz), floor, rise, exit, entry, climbing,
+					plate, back);
 		}
+	}
+
+	/**
+	 * Which side of the take-off cell an open plate's panel stands against, seen
+	 * from the body hopping along ({@code dx}, {@code dz}): its leaf, if the floor
+	 * under the body is one (a {@link Cell#EDGE} no body climbs, the plate
+	 * {@link #holds} it on). The panel behind the body is the near one, which takes
+	 * the hop off {@link ParkourReach#NEAR_TAKE_OFF_BACK} blocks early; the one
+	 * ahead, or across the line, leaves the flight where a full block's is. A plain
+	 * floor, or a rung's own leaf (a climb's foot is its column, never a plate the
+	 * body springs from), is no plate at all.
+	 *
+	 * @param x
+	 *            the take-off's x
+	 * @param y
+	 *            the body's feet level
+	 * @param z
+	 *            the take-off's z
+	 * @param dx
+	 *            the hop's direction along x
+	 * @param dz
+	 *            its direction along z
+	 * @return one of {@link ParkourReach#TAKE_OFF_BLOCK},
+	 *         {@link ParkourReach#TAKE_OFF_FAR_PLATE},
+	 *         {@link ParkourReach#TAKE_OFF_NEAR_PLATE} or
+	 *         {@link ParkourReach#TAKE_OFF_SIDE_PLATE}
+	 */
+	private int takeOffPlate(int x, int y, int z, int dx, int dz) {
+		var floor = grid.cell(x, y - 1, z);
+		if (floor != Cell.EDGE || grid.climbable(x, y - 1, z)) {
+			return ParkourReach.TAKE_OFF_BLOCK;
+		}
+		int faces = grid.faces(x, y - 1, z);
+		int near = dx != 0 && dz != 0 ? BlockModel.face(-dx, 0) | BlockModel.face(0, -dz) : BlockModel.face(-dx, -dz);
+		int far = dx != 0 && dz != 0 ? BlockModel.face(dx, 0) | BlockModel.face(0, dz) : BlockModel.face(dx, dz);
+		if ((faces & near) != 0) {
+			return ParkourReach.TAKE_OFF_NEAR_PLATE;
+		}
+		if ((faces & far) != 0) {
+			return ParkourReach.TAKE_OFF_FAR_PLATE;
+		}
+		return ParkourReach.TAKE_OFF_SIDE_PLATE;
 	}
 
 	/**
@@ -1584,10 +1641,17 @@ final class AStarSearch {
 	 * cell it stops at), and a fall checked the way a drop's is. {@code climbing}
 	 * refuses the landing above the take-off: a leap out of a column is taken from
 	 * a rung, with no standing body to spring it, so it reaches level or lower only
-	 * (Story 7.16's review T4, and the matrix's Climb jump row).
+	 * (Story 7.16's review T4, and the matrix's Climb jump row). {@code plate} and
+	 * {@code back} are the take-off's leaf-plate side and what it takes the flight
+	 * back off, {@link #takeOffPlate} (Story 7.16's review, W5).
+	 *
+	 * @param plate
+	 *            one of {@link ParkourReach#TAKE_OFF_BLOCK} and its codes
+	 * @param back
+	 *            the flight's extra charge, {@link ParkourReach#takeOffBack}
 	 */
 	private void parkourLanding(int current, int x, int y, int z, int dx, int dz, int n, int lx, int lz, int ly,
-			double floor, double rise, int exit, int entry, boolean climbing) {
+			double floor, double rise, int exit, int entry, boolean climbing, int plate, double back) {
 		if (ly == NO_LANDING || ly > y && (n > MAX_GAP_UP || climbing) || !leafLanding(dx, dz, lx, ly, lz)) {
 			// A leaf with no floor under it is a landing by its edge alone (Story 7.16's
 			// Package A5, see leafLanding).
@@ -1641,13 +1705,13 @@ final class AStarSearch {
 		if (apex <= 0) {
 			return;
 		}
-		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band) || !allowed(lx, ly, lz)
+		if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band + back) || !allowed(lx, ly, lz)
 				|| !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 			return;
 		}
 		relax(current, lx, ly, lz, PathMove.PARKOUR,
 				hopCost(ly - y, apex) + (climbing ? CLIMB_RUN_UP_TICKS * TICK : 0));
-		recordHop(current, lx, ly, lz, ParkourReach.charged(n + 1 + band, false), apex);
+		recordHop(current, lx, ly, lz, ParkourReach.charged(n + 1 + band + back, false), apex, plate);
 	}
 
 	/**
@@ -1683,10 +1747,11 @@ final class AStarSearch {
 			// The mask is the direction's: its sixteen columns read once, shared by every
 			// (a, b) rectangle below (see {@link #sweptVoid}).
 			sweptVoids = -1;
+			int plate = takeOffPlate(x, y, z, sx, sz);
 			for (int a = 1; a <= 3; a++) {
 				for (int b = 1; b <= 3; b++) {
 					if (a <= 2 || b <= 2) {
-						diagonalHop(current, x, y, z, sx, sz, a, b, floor, rise);
+						diagonalHop(current, x, y, z, sx, sz, a, b, floor, rise, plate);
 					}
 				}
 			}
@@ -1753,8 +1818,8 @@ final class AStarSearch {
 	 * {@link #gapsAllowed} asks a straight gap's).
 	 */
 	private void diagonalHop(int current, int x, int y, int z, int sx, int sz, int a, int b, double floor,
-			double takeOffRise) {
-		double offset = Math.hypot(a, b);
+			double takeOffRise, int plate) {
+		double offset = Math.hypot(a, b) + ParkourReach.takeOffBack(plate);
 		if (ParkourReach.charged(offset, false) > parkourReach) {
 			return;
 		}
@@ -1887,7 +1952,7 @@ final class AStarSearch {
 		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
 		// A rubbing line keeps none of the touch credit, the raw offset the rule above
 		// charged it with; a clear one is replayed on the travel the reach check read.
-		recordHop(current, lx, y, lz, rubs ? offset : ParkourReach.charged(offset + band, false), apex);
+		recordHop(current, lx, y, lz, rubs ? offset : ParkourReach.charged(offset + band, false), apex, plate);
 	}
 
 	/**
@@ -2034,12 +2099,16 @@ final class AStarSearch {
 	 *            an obstacle's face, which keeps none of the touch credit
 	 * @param apex
 	 *            how far above the floor the arc rose, which a ceiling caps
+	 * @param plate
+	 *            the take-off's leaf-plate side, {@link #takeOffPlate} (Story
+	 *            7.16's review, W5)
 	 */
-	private void recordHop(int current, int x, int y, int z, double charged, double apex) {
+	private void recordHop(int current, int x, int y, int z, double charged, double apex, int plate) {
 		int id = idOf(x, y, z);
 		if (parent[id] == current && move[id] == PathMove.PARKOUR.ordinal()) {
 			hopCharged[id] = charged;
 			hopApex[id] = apex;
+			hopPlate[id] = (byte) plate;
 		}
 	}
 
@@ -2455,6 +2524,7 @@ final class AStarSearch {
 		var moves = new PathMove[length];
 		var charged = new double[length];
 		var apex = new double[length];
+		var plate = new int[length];
 		int i = length;
 		for (int id = last; id >= 0; id = parent[id]) {
 			i--;
@@ -2465,9 +2535,10 @@ final class AStarSearch {
 			if (moves[i] == PathMove.PARKOUR) {
 				charged[i] = hopCharged[id];
 				apex[i] = hopApex[id];
+				plate[i] = hopPlate[id];
 			}
 		}
-		return new Result(px, py, pz, moves, charged, apex, reached, expanded, g[last]);
+		return new Result(px, py, pz, moves, charged, apex, plate, reached, expanded, g[last]);
 	}
 
 	// Nodes
@@ -2492,6 +2563,7 @@ final class AStarSearch {
 		parent[id] = -1;
 		hopCharged[id] = 0;
 		hopApex[id] = 0;
+		hopPlate[id] = 0;
 		heapIndex[id] = -1;
 		return id;
 	}
@@ -2510,6 +2582,7 @@ final class AStarSearch {
 		flags = Arrays.copyOf(flags, size);
 		hopCharged = Arrays.copyOf(hopCharged, size);
 		hopApex = Arrays.copyOf(hopApex, size);
+		hopPlate = Arrays.copyOf(hopPlate, size);
 		heapIndex = Arrays.copyOf(heapIndex, size);
 	}
 

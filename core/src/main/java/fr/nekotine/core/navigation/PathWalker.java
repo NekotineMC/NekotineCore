@@ -744,12 +744,15 @@ public final class PathWalker {
 	 * floor its cell has. For each parkour hop the search recorded,
 	 * {@link #charged} keeps what it charged the flight and {@link #apex} how high
 	 * the arc rose, so the walk asks the same law at its own pace (Story 7.16's
-	 * review, W1).
+	 * review, W1). {@link #seams} says how far past its take-off block's centre the
+	 * body leaps each gap hop: {@link #GAP_TAKEOFF} for a full block, less what a
+	 * leaf's plate takes back when its panel stands on the edge the body comes from
+	 * (Story 7.16's review, W5).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
 			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, boolean[] unflyable,
-			double[] charged, double[] apex, boolean reaches) {
+			double[] charged, double[] apex, double[] seams, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -1512,6 +1515,7 @@ public final class PathWalker {
 		aimLeaves(blocks, world, xs, ys, zs, aimed, leaves, alongX, gapLo, gapHi);
 		aimPosts(blocks, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi, unflyable);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
+		var seams = seamTakeOffs(xs, zs, ax, az, parkour, leaves, alongX, gapLo, gapHi);
 		// The aims are written first: a neo is detected along the line the body
 		// actually flies, which is the landing's aim, not its cell centre (a post or
 		// leaf landing shifts that aim, and a wall the centre line alone meets is no
@@ -1521,7 +1525,7 @@ public final class PathWalker {
 		var neos = neoHops(blocks, xs, ys, zs, parkour, ax, az);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour, neos);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, leaves, alongX,
-				gapLo, gapHi, unflyable, charged, hopApex, path.canReachFinalPoint());
+				gapLo, gapHi, unflyable, charged, hopApex, seams, path.canReachFinalPoint());
 	}
 
 	/**
@@ -2097,6 +2101,53 @@ public final class PathWalker {
 	}
 
 	/**
+	 * Seams every gap hop: how far past its take-off block's centre, along the
+	 * flight's line to the landing's aim, the body leaps. A full block holds the
+	 * box until a centre {@link BlockModel#BODY_HALF_WIDTH} past its far face, and
+	 * {@link #GAP_TAKEOFF} is that point less the stride a moving body covers on
+	 * the tick it jumps. A cell whose only floor is a leaf's plate loses the body
+	 * where its panel ends: nailed to the edge the body comes from, that is
+	 * {@link ParkourReach#PLATE} into the cell plus half the box, a stride short of
+	 * the plain seam ({@code ParkourReachIT}'s W5M runs: near-plate take-off
+	 * centres 0.38 to 0.49 in the cell where a full block leaves at 1.3); nailed
+	 * along the line it runs - a far plate, or a straight hop beside a side one -
+	 * it holds as far as the block did and the seam stays. A side plate narrows the
+	 * band across the line instead, which {@link #aimLeaves} has already written
+	 * into the take-off's aim. Diagonal lines take the plate's axis fraction of the
+	 * measure, since the stride along the line is what must still land on the panel
+	 * (Story 7.16's review, W5).
+	 */
+	private double[] seamTakeOffs(int[] xs, int[] zs, double[] ax, double[] az, boolean[] parkour, boolean[] leaves,
+			boolean[] alongX, double[] gapLo, double[] gapHi) {
+		var seams = new double[xs.length];
+		for (int i = 1; i < xs.length; i++) {
+			seams[i] = GAP_TAKEOFF;
+			int from = i - 1;
+			// {@code leaves} says a plate, {@code alongX} the axis it is thin on: the band
+			// {@link #aimLeaves} read both into (Story 7.16's review, W5).
+			if (!leaves[from] || !isLeap(xs, zs, i, parkour)) {
+				continue;
+			}
+			boolean thinZ = alongX[from];
+			double dx = ax[i] - (xs[from] + 0.5);
+			double dz = az[i] - (zs[from] + 0.5);
+			double length = Math.hypot(dx, dz);
+			double along = thinZ ? dz : dx;
+			if (length < 1e-6 || along == 0) {
+				// The hop runs along the panel: the whole cell is its own floor.
+				continue;
+			}
+			double base = thinZ ? zs[from] : xs[from];
+			double min = gapLo[from] - base + BlockModel.BODY_HALF_WIDTH - BlockModel.FLOOR_OVERLAP;
+			double max = gapHi[from] - base - BlockModel.BODY_HALF_WIDTH + BlockModel.FLOOR_OVERLAP;
+			double near = along > 0 ? max : 1 - min;
+			seams[i] = Math.min(GAP_TAKEOFF,
+					(near + BlockModel.BODY_HALF_WIDTH - 0.5) * length / Math.abs(along) - 0.5);
+		}
+		return seams;
+	}
+
+	/**
 	 * @return whether a body passing the cell between these blocks walks past a
 	 *         post: a floor below, feet and head each open or a post, one of them a
 	 *         post
@@ -2435,8 +2486,9 @@ public final class PathWalker {
 			// A hop off both axes leaves from a seam on its own line, not from wherever
 			// the body came to the take-off block: until it stands on that seam it is
 			// aimed at it, and a straight gap, whose line an axis already carries, is
-			// driven as Story 7.4 wrote it.
-			boolean seam = pastTakeOff(location) >= GAP_TAKEOFF && aligned;
+			// driven as Story 7.4 wrote it. A take-off standing on a leaf's plate seams
+			// and lines up inside that plate's band (Story 7.16's review, W5).
+			boolean seam = pastTakeOff(location) >= track.seams()[cursor] && aligned;
 			// A neo's seam runs straight into the pillar the hop swings round - that is
 			// what makes it a neo - so the point a diagonal gap would leap from is one a
 			// body can never stand on: its box meets the wall short of the seam. The run-
@@ -2451,6 +2503,13 @@ public final class PathWalker {
 			jump = onTakeOff && !committed && (fromRungs || seam || neoRun);
 			if (onTakeOff && !jump && hop && !committed) {
 				yaw = lineUpYaw(location);
+			} else if (onTakeOff && !jump && !hop && !committed && sidePlate(cursor - 1)) {
+				// A straight hop off a plate nailed along the line it runs: the panel
+				// holds the body's band across that line, and the seam it jumps at lies
+				// inside it. Turning for the landing's centre would slide the box off
+				// the panel before the seam is met, so the heading keeps the band,
+				// straight along the move (Story 7.16's review, W5).
+				yaw = bandYaw(location);
 			} else if (hop && !onTakeOff) {
 				// In the air only the heading moves. On a neo, it swings: the body is
 				// aimed at the open side of the pillar it must pass, past the wall's
@@ -2637,21 +2696,56 @@ public final class PathWalker {
 
 	/**
 	 * @return the heading that lines the body up on the hop to its current point:
-	 *         aimed at the point it leaps from, {@link #GAP_TAKEOFF} block past the
-	 *         take-off block's centre along the line to the landing's aim. That
-	 *         point stands inside the take-off block, so a body walking to it never
-	 *         leaves the floor under it, and the heading it takes there is the one
-	 *         the landing is aimed along once it is: the line-up turns the yaw onto
-	 *         the hop's line and changes nothing else.
+	 *         aimed at the point it leaps from, {@link Track#seams()} blocks past
+	 *         the take-off block's centre along the line to the landing's aim -
+	 *         {@link #GAP_TAKEOFF} off a full block, nearer its edge off a leaf's
+	 *         plate (Story 7.16's review, W5). That point stands inside the
+	 *         take-off block's plate, so a body walking to it never leaves the
+	 *         floor under it, and the heading it takes there is the one the landing
+	 *         is aimed along once it is: the line-up turns the yaw onto the hop's
+	 *         line and changes nothing else.
 	 */
 	private float lineUpYaw(Location location) {
 		int from = cursor - 1;
 		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
 		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
 		double length = Math.hypot(dx, dz);
-		double x = track.xs()[from] + 0.5 + GAP_TAKEOFF * (dx / length) - location.getX();
-		double z = track.zs()[from] + 0.5 + GAP_TAKEOFF * (dz / length) - location.getZ();
+		double seam = track.seams()[cursor];
+		double x = track.xs()[from] + 0.5 + seam * (dx / length) - location.getX();
+		double z = track.zs()[from] + 0.5 + seam * (dz / length) - location.getZ();
 		return (float) Math.toDegrees(Math.atan2(-x, z)) + 0f;
+	}
+
+	/**
+	 * @return whether the current straight gap leaps from a plate standing on the
+	 *         take-off cell's side: the band {@link #aimLeaves} wrote for the
+	 *         take-off runs across the move, so the box must hold it to the seam
+	 *         (Story 7.16's review, W5). A diagonal's line-up seams its plate
+	 *         itself, and a plate nailed to the edge the body comes from caps the
+	 *         seam along the move rather than across it.
+	 */
+	private boolean sidePlate(int from) {
+		if (!track.leaves()[from]) {
+			return false;
+		}
+		int dx = track.xs()[cursor] - track.xs()[from];
+		int dz = track.zs()[cursor] - track.zs()[from];
+		return (dx == 0) != (dz == 0) && track.alongX()[from] == (dz == 0);
+	}
+
+	/**
+	 * The heading of a body on a side plate: it holds the take-off's band across
+	 * the line and drives straight along it, the point ahead being the body's own
+	 * place on the free axis and the plate band's middle on the other.
+	 */
+	private float bandYaw(Location location) {
+		int from = cursor - 1;
+		boolean bandZ = track.alongX()[from];
+		int sign = (int) Math
+				.signum(bandZ ? track.xs()[cursor] - track.xs()[from] : track.zs()[cursor] - track.zs()[from]);
+		double x = bandZ ? location.getX() + sign : track.ax()[from];
+		double z = bandZ ? track.az()[from] : location.getZ() + sign;
+		return (float) Math.toDegrees(Math.atan2(-(x - location.getX()), z - location.getZ())) + 0f;
 	}
 
 	/**
