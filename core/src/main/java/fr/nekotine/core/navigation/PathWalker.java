@@ -483,6 +483,13 @@ public final class PathWalker {
 	/** How high a floor must stand for its block to be a wall's full cube. */
 	private static final double FULL_TOP = 1.0 - 1e-6;
 
+	/**
+	 * How far outside an aim's band a body still stands in it: a hair, so a body
+	 * set down exactly on the edge, where the band's own half-width already keeps
+	 * the box clear of the post, is not held out of the landing by rounding.
+	 */
+	private static final double BAND_EPSILON = 1e-6;
+
 	/** Reads closed wooden doors in the world; a seam for tests. */
 	@FunctionalInterface
 	interface Doors {
@@ -1145,13 +1152,16 @@ public final class PathWalker {
 			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
 		}
 		if ((track.hopUnflyable(cursor) || track.gapNeedsSprint(cursor) && !canSprintForGaps())
-				&& (onGround || climbTakeOff(location, level, onGround))) {
+				&& onTakeOff(location, level, onGround)) {
 			// Never jump a gap or a parkour hop the body cannot clear: stop on the
 			// take-off. A body hanging in a column is stopped the same way, and the
 			// released keys leave it to slide down the rungs it came off, never to fall
 			// into the columns of a leap it has no pace for. A hop onto a post cell the
 			// walker cannot band on the take-off's side is refused at every pace: an aim
 			// would stand the body inside the post (Story 7.16's Package C, review W4).
+			// The predicate is the one the leap itself asks: a body the flight carried
+			// onto the landing holds no take-off, so a refused hop stops the body on its
+			// block, not wherever it came down (review W3).
 			return finish(WalkStatus.STUCK);
 		}
 		followLine(location, level, onGround);
@@ -2285,7 +2295,9 @@ public final class PathWalker {
 	/**
 	 * Whether the body stands in the point's aim: an aimed point (past a post, or
 	 * on a leaf) wants the body in its block along the axis the move runs, and
-	 * inside its band along the other; any body is in an unaimed point's aim.
+	 * inside its band along the other; any body is in an unaimed point's aim. The
+	 * band's edges count: they already hold the box clear of the post by
+	 * {@link BlockModel#BODY_HALF_WIDTH}, and a body standing on one is in it.
 	 */
 	private boolean inAim(int i, Location location) {
 		if (!track.aimed()[i]) {
@@ -2294,7 +2306,7 @@ public final class PathWalker {
 		double along = track.alongX()[i] ? location.getX() : location.getZ();
 		double lateral = track.alongX()[i] ? location.getZ() : location.getX();
 		return (int) Math.floor(along) == (track.alongX()[i] ? track.xs()[i] : track.zs()[i])
-				&& lateral >= track.gapLo()[i] && lateral <= track.gapHi()[i];
+				&& lateral >= track.gapLo()[i] - BAND_EPSILON && lateral <= track.gapHi()[i] + BAND_EPSILON;
 	}
 
 	private boolean arrived(Location location, int level, boolean onGround) {
@@ -2361,20 +2373,28 @@ public final class PathWalker {
 			// (Story 7.16's climb jump). The refusal of a leap the pace cannot make asks
 			// the same question, and stops the body on the column instead.
 			boolean fromRungs = climbTakeOff(location, level, onGround);
-			// On the take-off: on the ground at the level the leap leaves, or hanging in
-			// the climbable column a climb jump leaves. A sprint run-up can carry the
-			// body's centre over the block's far edge on the very tick it leaps, so this
-			// reads where the feet stand, not which cell the centre falls in.
-			boolean onTakeOff = fromRungs || onGround && level == track.ys()[cursor - 1];
+			// On the take-off: on the ground at the level the leap leaves with the body's
+			// box still on its block, or hanging in the climbable column a climb jump
+			// leaves. A sprint run-up can carry the body's centre over the block's far
+			// edge on the very tick it leaps, so this reads where the feet stand, not
+			// which cell the centre falls in - and a body whose box left the block is on
+			// the ground of its own, which it walks rather than leaps again (W3).
+			boolean onTakeOff = fromRungs || groundedOnTakeOff(location, level, onGround);
 			boolean hop = track.parkour()[cursor] && track.isDiagonal(cursor);
 			Neo neo = track.neos()[cursor];
-			// A hop whose feet are on the ground in a cell past the take-off block has
-			// already been taken: the body swung round the pillar and came down on the
-			// open side column, level with the take-off. There is no more seam to line up
-			// on - it is aimed at the landing and walks the rest (B3b). A straight gap
-			// never reaches this: the cell past its take-off is the void it leaps.
-			boolean committed = hop && onTakeOff && (location.getBlockX() != track.xs()[cursor - 1]
-					|| location.getBlockZ() != track.zs()[cursor - 1]);
+			// A hop the body has already taken: it swung round the pillar and came down
+			// on the open side column, standing on that column's own ground - on the
+			// ground at the take-off's level, its block the side column's, and its box
+			// clear of the take-off block on the axis the swing crosses. There is no more
+			// seam to line up on: it is aimed at the landing and walks the rest (B3b).
+			// Only a neo has a side column to come down in - the cell past a straight
+			// gap, or beside a plain diagonal hop, is the void it leaps - and a sprint's
+			// step carries the centre into a neighbouring cell while the body still
+			// stands on the take-off's edge, where the seam is ahead of it, not behind:
+			// there it lines up and jumps like any other tick of the run-up (W2).
+			boolean committed = neo != null && onGround && level == track.ys()[cursor - 1]
+					&& location.getBlockX() == neo.sideX() && location.getBlockZ() == neo.sideZ()
+					&& swungPast(neo, location);
 			boolean aligned = onHopLine(location, hop);
 			// A hop off both axes leaves from a seam on its own line, not from wherever
 			// the body came to the take-off block: until it stands on that seam it is
@@ -2490,6 +2510,59 @@ public final class PathWalker {
 			return false;
 		}
 		return clearance.climbable(track.world(), x, level, z);
+	}
+
+	/**
+	 * Whether the body's feet are on the take-off of the leap to the cursor:
+	 * hanging on the rungs of a climb jump, or on the ground at the level that leap
+	 * leaves with its box still meeting its block. The one question the leap asks
+	 * itself and the refusal asks before it stops the body: a flight that carried
+	 * the body onto the landing left the block behind, so it neither presses jump
+	 * again there nor is refused on it (Story 7.16's review W3).
+	 */
+	private boolean onTakeOff(Location location, int level, boolean onGround) {
+		return climbTakeOff(location, level, onGround) || groundedOnTakeOff(location, level, onGround);
+	}
+
+	/**
+	 * Whether a grounded body stands on the take-off block of the leap to the
+	 * cursor: at the level that leap leaves, with its box meeting the block on the
+	 * axis the leap runs along - the one a straight gap moves on, the further of
+	 * the two for a hop off both. Which cell the centre falls in measures nothing:
+	 * a sprint's step carries the centre over the block's far edge while the body
+	 * still stands on it, and a body past its box is on ground of its own, the
+	 * landing it has not reached, where the seam lies behind it.
+	 */
+	private boolean groundedOnTakeOff(Location location, int level, boolean onGround) {
+		int from = cursor - 1;
+		if (from < 0 || !onGround || !track.isGap(cursor) || level != track.ys()[from]) {
+			return false;
+		}
+		return Math.abs(track.xs()[cursor] - track.xs()[from]) >= Math.abs(track.zs()[cursor] - track.zs()[from])
+				? holds(track.xs()[from], location.getX())
+				: holds(track.zs()[from], location.getZ());
+	}
+
+	/**
+	 * Whether the body's box still meets the block that spans {@code block} to
+	 * {@code block + 1} on the measured axis: it stands on that block while any
+	 * part of the box lies in it.
+	 */
+	private static boolean holds(int block, double c) {
+		return Math.floor(c - BODY_HALF_WIDTH) <= block && block <= Math.floor(c + BODY_HALF_WIDTH);
+	}
+
+	/**
+	 * Whether a body standing in a neo's side column has left the take-off block's
+	 * own row or file: its box is clear of that block on the axis the swing
+	 * crosses, past its face by as much as the body is wide, so the ground under it
+	 * is the side column's and not the take-off's edge the swing came over (Story
+	 * 7.16's review W2).
+	 */
+	private boolean swungPast(Neo neo, Location location) {
+		double c = neo.acrossZ() ? location.getZ() : location.getX();
+		double takeOff = neo.acrossZ() ? track.zs()[cursor - 1] : track.xs()[cursor - 1];
+		return Math.abs(c - (takeOff + 0.5)) >= 0.5 + BODY_HALF_WIDTH;
 	}
 
 	/**
