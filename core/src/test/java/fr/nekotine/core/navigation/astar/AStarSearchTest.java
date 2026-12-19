@@ -1121,9 +1121,12 @@ class AStarSearchTest {
 			assertEquals(List.of(3), gapJumps(fast));
 			// The long way round the trench's ends costs a bridge walk over many
 			// blocks; the straight flight and its four walks win on the measured
-			// times at both sprint paces (Story 7.16's P2).
-			assertEquals(4 * walk(pace) + parkourCost(pace, 3), fast.cost(), 1e-9,
-					"the jumped trench's cost at " + pace);
+			// times at both sprint paces (Story 7.16's P2). Story 7.16's PF-2 prices
+			// only the walk off the landing (0, 1, 6), which still has five blocks of
+			// clear line ahead, at the chain; the two walks to the trench (its void cuts
+			// the runway) and the last to the goal are sprinted.
+			double jumped = pace == Pace.FASTEST ? chainWalk() + 3 * walk(pace) : 4 * walk(pace);
+			assertEquals(jumped + parkourCost(pace, 3), fast.cost(), 1e-9, "the jumped trench's cost at " + pace);
 		}
 		// A bridge right on the way is walked over, even at the fastest pace.
 		var bridged = search(trench(0), PathRule.ANY, Pace.FASTEST, from, to);
@@ -1132,19 +1135,34 @@ class AStarSearchTest {
 
 	@Test
 	void aGapJumpCostsItsFlightWhateverThePace() {
-		// x 0 and 1: a 2-block hole at (0, 4..5). From (0, 1, 3) to (0, 1, 7) the
-		// hole is crossed on one 11-tick flight, 2.374, and a walk out of the
-		// landing, 2.973 all told at the chained pace. The cheapest way round is
-		// two diagonal steps and two walks past the x 1 floor, 2.894: the walk wins
-		// for free, and an extra 0.3 on the x 1 column every way round must pass
-		// sends the body over the hole (Story 7.16's P2 replaced the per-block gap
-		// cost with the measured flight, so the hop no longer costs the stride).
+		// x 0 and 1: a 2-block hole at (0, 4..5). From (0, 1, 3) to (0, 1, 7) the hole
+		// is
+		// crossed on one 11-tick flight, 2.374, and a chained walk out of the landing.
+		// Story 7.16's PF-2 prices the two diagonals and two walks that go round the x
+		// 1
+		// floor at the sprint, so the hop-shaped route is the cheap one and is taken
+		// for
+		// free; the extra 0.3 on that column below only confirms a route that had to
+		// walk
+		// would still be tipped over the hole by a little more weight (Story 7.16's P2
+		// replaced the per-block gap cost with the measured flight, so the hop never
+		// costs the stride).
 		var grid = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 5);
 		var from = new Point(0, 1, 3);
 		var landing = new Point(0, 1, 6);
 		var to = new Point(0, 1, 7);
 		var round = search(grid, PathRule.ANY, Pace.FASTEST, from, to);
-		assertFalse(hops(round, from, landing), "the flight is priced too low: " + points(round));
+		// Story 7.16's PF-2: a FASTEST body now hops the hole outright. The way round
+		// the x 1 floor is two diagonals and two walks at the sprint (3.713), dearer
+		// than
+		// the 11-tick flight and the chained walk off its landing (2.973): the
+		// hop-shaped
+		// route P2's chain-everywhere model had priced away is restored, and the flight
+		// is
+		// still costed as its ticks, never the stride it covers.
+		assertTrue(hops(round, from, landing), "the flight is not taken at the restored pace: " + points(round));
+		assertEquals(parkourCost(Pace.FASTEST, 2) + chainWalk(), round.cost(), 1e-9,
+				"the flight is not priced as a flight");
 		var over = search(grid, costAt(new Point(1, 1, 4), 0.3), Pace.FASTEST, from, to);
 		assertTrue(hops(over, from, landing), "the jump is priced too high: " + points(over));
 		// At walking pace a 1-block hole at (0, 4) is crossed on one hop and a
@@ -1244,7 +1262,11 @@ class AStarSearchTest {
 			var fast = search(line, PathRule.ANY, pace, from, to);
 			assertTrue(fast.reached());
 			assertEquals(11, fast.size());
-			assertEquals(10 * walk(pace), fast.cost(), 1e-9, "at " + pace);
+			// Story 7.16's PF-2: at FASTEST only the seven blocks that still see five of
+			// clear line ahead chain-jump; the last three run out of runway against the
+			// wall at x 10 and are sprinted. SPRINT pays its own pace for every block.
+			double stride = pace == Pace.FASTEST ? 7 * chainWalk() + 3 * walk(pace) : 10 * walk(pace);
+			assertEquals(stride, fast.cost(), 1e-9, "at " + pace);
 		}
 	}
 
@@ -2209,13 +2231,26 @@ class AStarSearchTest {
 	}
 
 	/**
-	 * A pace's measured ground speed: walking, sprinting, or the chained
-	 * sprint-jump of {@link Pace#FASTEST} (Story 7.16's P2).
+	 * A pace's measured ground speed: walking, sprinting, or — Story 7.16's PF-2 —
+	 * plain sprinting at {@link Pace#FASTEST} too, since a walked block costs the
+	 * chain only where the route actually chain-jumps it (see
+	 * {@link #chainWalk()}), and the search prices every other block of a FASTEST
+	 * run at its sprint.
 	 */
 	private static double ground(Pace pace) {
 		return pace == Pace.WALK
 				? AStarSearch.WALK_SPEED
-				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.CHAIN_SPEED;
+				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.SPRINT_SPEED;
+	}
+
+	/**
+	 * The cost of one block walked on a chain-jumped straight stretch: the stride
+	 * {@link Pace#FASTEST} runs a long, flat, clear line at ({@code
+	 * AStarSearch}'s {@code CHAIN_SPEED}), measured by {@code ParkourReachIT}'s
+	 * {@code run-fastest} row (Story 7.16's PF-2).
+	 */
+	private static double chainWalk() {
+		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / AStarSearch.CHAIN_SPEED;
 	}
 
 	/**
@@ -2725,7 +2760,7 @@ class AStarSearchTest {
 		var down = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(0, 5, 0), new Point(3, 1, 0));
 		assertEquals(List.of(new Point(0, 5, 0), new Point(0, 4, 0), new Point(1, 1, 0), new Point(2, 1, 0),
 				new Point(3, 1, 0)), points(down), "the pace changed the way down");
-		assertEquals(AStarSearch.CLIMB_DOWN_COST + AStarSearch.DROP_TICKS[2] * AStarSearch.TICK + 2 * scale,
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + AStarSearch.DROP_TICKS[2] * AStarSearch.TICK + chainWalk() + scale,
 				down.cost(), 1e-9, "down is not one block slid, a fall and two walks at the pace");
 	}
 
@@ -4559,24 +4594,49 @@ class AStarSearchTest {
 
 	@Test
 	void theHeuristicNeverOverestimatesTheWay() {
-		// T3's rule, now that costs are times: the heuristic is the straight-line
-		// distance at the cheapest cost per block any of the pace's moves reaches.
-		// It is at most the true cost of the way, at the start and again at every
-		// point the path passes — each of which is its own start.
+		// T3's rule, now that costs are times: the heuristic is the octile distance at
+		// the cheapest cost per block any of the pace's moves reaches. It is at most
+		// the
+		// true cost of the way, at the start and again at every point the path passes —
+		// each of which is its own start.
 		assertAdmissible(new Grid(10, 0), PathRule.ANY, new Point(0, 1, 0), new Point(10, 1, 0));
 		assertAdmissible(trench(4), PathRule.ANY, new Point(0, 1, 1), new Point(0, 1, 8));
 		assertAdmissible(ladderWall(5), PathRule.ANY, new Point(0, 1, 0), new Point(4, 6, 0));
 		assertAdmissible(scaffoldColumn(), PathRule.ANY, new Point(3, 1, 0), new Point(0, 5, 0));
 		assertAdmissible(course(), PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 11));
+		// Story 7.16's PF-1: the octile shape is checked off-axis, where the old
+		// Euclidean bound was loose (an oblique goal is the whole reason it
+		// over-expanded)
+		// and on a long diagonal that a walking body walks and a sprinting one jumps.
+		assertAdmissible(new Grid(40, 40), PathRule.ANY, new Point(0, 1, 0), new Point(40, 1, 20));
+		assertAdmissible(new Grid(20, 30), PathRule.ANY, new Point(0, 1, 0), new Point(20, 1, 11));
+		assertAdmissible(new Grid(30, 30), PathRule.ANY, new Point(0, 1, 0), new Point(30, 1, 30));
+		// A ceiling-capped arc: a single capped flight prices under the octile floor,
+		// but
+		// the whole way past it is still dearer than the heuristic says, and the search
+		// re-opens the node so the route it returns is the cheapest (Story 7.16's
+		// PF-4a).
+		// A walking body falls in the head-hitter, so only the sprinting paces are
+		// asked.
+		assertAdmissible(headHitter(1, 2, null), PathRule.ANY, GAP_FROM, GAP_GOAL, List.of(Pace.SPRINT, Pace.FASTEST));
+	}
+
+	/**
+	 * {@link #assertAdmissible(CellGrid, PathRule, Point, Point, List)} at every
+	 * pace.
+	 */
+	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to) {
+		assertAdmissible(grid, rule, from, to, List.of(Pace.values()));
 	}
 
 	/**
 	 * Asserts the pace's heuristic of every point of a searched path, each point
-	 * asked as its own start against its own subsearch (Story 7.16's P2: the
-	 * Euclidean heuristic at the pace's cheapest block must stay admissible).
+	 * asked as its own start against its own subsearch (Story 7.16's PF-1: the
+	 * octile heuristic at the pace's cheapest block must stay a lower bound on the
+	 * way).
 	 */
-	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to) {
-		for (var pace : Pace.values()) {
+	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to, List<Pace> paces) {
+		for (var pace : paces) {
 			var result = search(grid, rule, pace, from, to);
 			assertTrue(result.reached(), pace + ": nothing reached: " + points(result));
 			var direct = heuristic(from, to, pace);
@@ -4594,12 +4654,19 @@ class AStarSearchTest {
 	}
 
 	/**
-	 * Story 7.16's P2 heuristic: straight-line distance at the pace's cheapest
-	 * block.
+	 * Story 7.16's P2 heuristic: the octile distance at the pace's cheapest
+	 * octile-block, its chained sprint-jump or its farthest flight, whichever runs
+	 * faster. Mirrors {@link AStarSearch}'s own bound so the admissibility checks
+	 * test the search against what it actually uses.
 	 */
 	private static double heuristic(Point from, Point to, Pace pace) {
-		var reach = pace == Pace.WALK ? AStarSearch.WALK_PARKOUR_REACH : AStarSearch.PARKOUR_REACH;
-		return Math.hypot(to.x - from.x, to.z - from.z) * AStarSearch.TICK
-				/ Math.max(ground(pace), reach / AStarSearch.HOP_TICKS);
+		double speed = pace == Pace.WALK
+				? AStarSearch.WALK_SPEED
+				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.CHAIN_SPEED;
+		double flight = (pace == Pace.WALK ? 2 : AStarSearch.MAX_GAP + 1) / AStarSearch.HOP_TICKS;
+		double cheapest = AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / Math.max(speed, flight);
+		double dx = Math.abs(to.x - from.x);
+		double dz = Math.abs(to.z - from.z);
+		return (Math.max(dx, dz) + (AStarSearch.DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;
 	}
 }

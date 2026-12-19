@@ -279,6 +279,16 @@ final class AStarSearch {
 	 */
 	static final double CHAIN_SPEED = 0.36;
 
+	/**
+	 * How far a chain-jumped stretch must run, in blocks, for a walked block to be
+	 * costed at {@link #CHAIN_SPEED}: the headroom a sprint-jump needs to chain,
+	 * which is {@link fr.nekotine.core.navigation.PathWalker}'s own reach of the
+	 * same name. The search mirrors the walker's drive condition — a straight, flat
+	 * run with headroom this far — rather than a body's path history (Story 7.16's
+	 * PF-2).
+	 */
+	static final double CHAIN_REACH = 5.0;
+
 	/** A player's sneaking speed, as a fraction of its walking speed. */
 	static final double SNEAK_SPEED = 0.3;
 
@@ -470,7 +480,9 @@ final class AStarSearch {
 
 	/**
 	 * The pace's speed along the ground, in blocks per tick: what a walked move
-	 * covers the body's planar distance at.
+	 * covers the body's planar distance at. For {@link Pace#FASTEST} this is the
+	 * plain sprint: only a block the body chain-jumps (see {@link #chainScale})
+	 * runs faster, and those are priced separately.
 	 */
 	private final double ground;
 
@@ -478,8 +490,23 @@ final class AStarSearch {
 	private final double scale;
 
 	/**
-	 * This pace's speed in a hop's flight, in blocks per tick: its
-	 * {@link #parkourReach} covered over one {@link #HOP_TICKS}-tick jump.
+	 * Whether this pace chain-jumps a straight stretch at {@link #CHAIN_SPEED}:
+	 * {@code true} only for {@link Pace#FASTEST}. A walked block costs
+	 * {@link #chainScale} where the stretch runs and {@link #scale} elsewhere.
+	 */
+	private final boolean chains;
+
+	/**
+	 * The cost of a block walked on a chain-jumped stretch: walking speed over
+	 * {@link #CHAIN_SPEED}. Equal to {@link #scale} at the paces that never chain.
+	 */
+	private final double chainScale;
+
+	/**
+	 * This pace's cheapest flight speed in octile-blocks per tick: its widest gap
+	 * jump, {@link #maxGap} columns plus the landing, over one
+	 * {@link #HOP_TICKS}-tick flight. The farthest move the pace offers, and the
+	 * floor of the heuristic.
 	 */
 	private final double hop;
 
@@ -499,9 +526,12 @@ final class AStarSearch {
 	private final boolean jumpsUnderACeiling;
 
 	/**
-	 * The cost of a block of straight-line travel at the fastest speed any of this
-	 * pace's moves reaches: the factor of the heuristic, which is therefore never
-	 * more than the time the way to the goal takes.
+	 * The cost of a block of octile travel at the fastest per-block speed any of
+	 * this pace's moves reaches — its chained sprint-jump or its farthest flight,
+	 * whichever runs faster: the factor of the octile heuristic, which is therefore
+	 * never more than the time the way to the goal takes on an uncapped route. A
+	 * ceiling-capped flight is cheaper still and does break the bound there; the
+	 * search re-opens such nodes to keep the path optimal (Story 7.16's PF-4a).
 	 */
 	private final double cheapest;
 
@@ -556,21 +586,31 @@ final class AStarSearch {
 		this.step = stepHeight;
 		if (pace == Pace.WALK) {
 			ground = WALK_SPEED;
+			chains = false;
 			maxGap = 1;
 			parkourReach = WALK_PARKOUR_REACH;
 			jumpsUnderACeiling = false;
 		} else {
-			// Story 7.16's P2: FASTEST chains its sprint-jumps once it is on a line,
-			// which carries it further per tick than plain sprinting. The run-up a hop
-			// needs is the same 7 ticks at every pace, measured in ParkourReachIT.
-			ground = pace == Pace.SPRINT ? SPRINT_SPEED : CHAIN_SPEED;
+			// Story 7.16's PF-2: FASTEST runs a walked block at the chained
+			// sprint-jump speed only where {@link fr.nekotine.core.navigation.PathWalker}
+			// would chain a jump across it — a straight, flat stretch with headroom
+			// (see {@link #chained}). Off such a stretch it costs plain sprinting, and
+			// SPRINT never chains, so this pace's ground speed is the sprint for both.
+			// The run-up a hop needs is the same 7 ticks at every pace, ParkourReachIT.
+			ground = SPRINT_SPEED;
+			chains = pace == Pace.FASTEST;
 			maxGap = MAX_GAP;
 			parkourReach = PARKOUR_REACH;
 			jumpsUnderACeiling = true;
 		}
 		scale = WALK_COST * WALK_SPEED / ground;
-		hop = parkourReach / HOP_TICKS;
-		cheapest = WALK_COST * WALK_SPEED / Math.max(ground, hop);
+		chainScale = WALK_COST * WALK_SPEED / CHAIN_SPEED;
+		// The farthest full flight is the widest gap jump: {@code maxGap} columns of
+		// void crossed onto the block past them, so {@code maxGap + 1} blocks of
+		// octile ground over {@link #HOP_TICKS} ticks — the pace's cheapest per-block
+		// move, which is faster still than any walked block.
+		hop = (maxGap + 1) / HOP_TICKS;
+		cheapest = WALK_COST * WALK_SPEED / Math.max(chains ? CHAIN_SPEED : ground, hop);
 	}
 
 	/**
@@ -866,7 +906,11 @@ final class AStarSearch {
 						: how == JUMPED && grid.cell(x, y + 2, z).passable() && grid.cell(nx, y + 2, nz).passable()
 								&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
 					boolean door = grid.cell(nx, y, nz) == Cell.DOOR;
-					double cost = door ? DOOR_COST * scale : how == JUMPED ? STEP_UP_COST : WALK_COST * scale;
+					double cost = door
+							? DOOR_COST * scale
+							: how == JUMPED
+									? STEP_UP_COST
+									: WALK_COST * (chained(x, y, z, nx - x, nz - z) ? chainScale : scale);
 					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost);
 				}
 			} else if (sneakable(nx, y, nz)) {
@@ -967,7 +1011,8 @@ final class AStarSearch {
 				if (clear(nx, y, nz) && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z) && allowed(x, y, nz)) {
 					int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
 					if (how == WALKED) {
-						relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST * scale);
+						relax(current, nx, y, nz, PathMove.WALK,
+								DIAGONAL_COST * (chained(x, y, z, nx - x, nz - z) ? chainScale : scale));
 					} else if (how == JUMPED && grid.cell(x, y + 2, z) == Cell.OPEN
 							&& grid.cell(nx, y + 2, nz) == Cell.OPEN && sidesOpen(x, z, nx, nz, y + 2, y + 2)) {
 						relax(current, nx, y, nz, PathMove.WALK, STEP_UP_COST);
@@ -2260,11 +2305,19 @@ final class AStarSearch {
 
 	private void relax(int current, int x, int y, int z, PathMove how, double cost) {
 		int id = idOf(x, y, z);
-		if ((flags[id] & CLOSED) != 0 || !allowed(id)) {
+		if (!allowed(id)) {
 			return;
 		}
 		double candidate = g[current] + cost + extra[id];
 		if (candidate < g[id]) {
+			// Story 7.16's PF-4a: a cheaper way has reached a node the search had
+			// already expanded. A ceiling-capped flight prices itself under the
+			// heuristic's floor, so the first path found to a node can be dearer than
+			// a later one; re-opening the node lets that better way propagate and its
+			// successors be relaxed again, rather than leaving the dearer one closed.
+			// With an admissible heuristic this branch never fires, so the reopen costs
+			// nothing where the search was already optimal.
+			flags[id] &= ~CLOSED;
 			g[id] = candidate;
 			f[id] = candidate + h[id];
 			parent[id] = current;
@@ -2285,15 +2338,58 @@ final class AStarSearch {
 	}
 
 	/**
-	 * The straight-line distance on the horizontal plane, at {@link #cheapest}: the
-	 * fastest cost per block any move of this pace reaches, so no way to the goal
-	 * can cost less time than this. The search never reopens a closed node, which
-	 * is only safe while the heuristic stays admissible.
+	 * The horizontal distance on the octile metric — a straight block is one, a
+	 * diagonal {@link #DIAGONAL_COST} — at {@link #cheapest}, the fastest cost per
+	 * block any move of this pace reaches. No uncapped way to the goal costs less
+	 * time than this: a walk of the ground it needs costs at least its octile
+	 * distance at {@link #scale} or {@link #chainScale}, a full flight less but
+	 * never cheaper per octile-block than {@link #cheapest} (Story 7.16's PF-1).
+	 * The search re-opens a node a cheaper way reaches, which covers the one edge
+	 * that does break the bound, a flight a ceiling caps (Story 7.16's PF-4a).
 	 */
 	private double heuristic(int x, int z) {
-		double dx = x - gx;
-		double dz = z - gz;
-		return Math.hypot(dx, dz) * cheapest;
+		double dx = Math.abs(x - gx);
+		double dz = Math.abs(z - gz);
+		return (Math.max(dx, dz) + (DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;
+	}
+
+	/**
+	 * Whether a walked block from (x, y, z) along (dx, dz) is run at the chained
+	 * sprint-jump speed: only {@link Pace#FASTEST} chains, and only along a
+	 * straight stretch the body would sprint-jump its whole length of — same floor
+	 * level, {@link #CHAIN_REACH} blocks clear ahead with room over the head for
+	 * the jump (feet, head and feet+2 open), no column or door to break the stride.
+	 * It is read from the ground the move sees, not the route taken to reach it:
+	 * the same test {@link fr.nekotine.core.navigation.PathWalker} drives its
+	 * sprint-jump by, given as a property of the move (Story 7.16's PF-2). A
+	 * diagonal needs both the cells its box sweeps beside it clear as well.
+	 */
+	private boolean chained(int x, int y, int z, int dx, int dz) {
+		if (!chains) {
+			return false;
+		}
+		int steps = (int) Math.ceil(CHAIN_REACH);
+		for (int s = 0; s < steps; s++) {
+			int nx = x + dx * s;
+			int nz = z + dz * s;
+			if (!chainedCell(nx, y, nz)) {
+				return false;
+			}
+			if (dx != 0 && dz != 0 && (!chainedCell(nx + dx, y, nz) || !chainedCell(nx, y, nz + dz))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether (x, y, z) is a block of a chain-jumpable stretch: an open
+	 *         floor the body stands on with its head and the room a jump needs
+	 *         above it all clear air, so nothing breaks its stride along the way
+	 */
+	private boolean chainedCell(int x, int y, int z) {
+		return grid.cell(x, y, z) == Cell.OPEN && grid.cell(x, y + 1, z) == Cell.OPEN
+				&& grid.cell(x, y + 2, z) == Cell.OPEN && holds(x, y - 1, z);
 	}
 
 	private Result path(int last, boolean reached, int expanded) {
