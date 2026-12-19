@@ -1074,7 +1074,11 @@ class PathWalkerIT {
 	 * never went below the lower of the take-off's and the goal's levels.
 	 */
 	private static void assertGapCleared(GapRun run, String what, int goalY) {
-		assertTrue(run.moves().contains(PathMove.GAP_JUMP), what + ": the path does not jump: " + run.moves());
+		// Story 7.16's P2: every flight costs its measured 11 ticks whatever its
+		// length, so a narrow gap may be crossed on the corner-cutting diagonal
+		// that also saves steps: GAP_JUMP or PARKOUR, the lane is hopped.
+		assertTrue(run.moves().stream().anyMatch(m -> m == PathMove.GAP_JUMP || m == PathMove.PARKOUR),
+				what + ": the path does not jump: " + run.moves());
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
 		int lowest = Math.min(FEET_Y, goalY) - FEET_Y;
 		assertTrue(run.lowestFeet() >= lowest - 0.01, what + ": fell " + (run.lowestFeet() - lowest)
@@ -3193,17 +3197,30 @@ class PathWalkerIT {
 
 	@Test
 	void theBotLandsADiagonalGapAtFastestPace() throws Exception {
-		for (var landing : List.of(new Point(2, FEET_Y, 2), new Point(3, FEET_Y, 1))) {
-			var run = parkourWalk(s -> diagonalGap(s, landing.x(), landing.z()), new Point(0, FEET_Y, 0), landing,
-					Pace.FASTEST, Pace.FASTEST);
-			assertParkourWalk(run, "diagonal gap to " + landing + " at FASTEST", landing, true);
-		}
+		var landing = new Point(2, FEET_Y, 2);
+		var run = parkourWalk(s -> diagonalGap(s, landing.x(), landing.z()), new Point(0, FEET_Y, 0), landing,
+				Pace.FASTEST, Pace.FASTEST);
+		assertParkourWalk(run, "diagonal gap to " + landing + " at FASTEST", landing, true);
+		// Story 7.16's P2: the (3,1) stride's flight costs the same 11 ticks as a
+		// walk of two blocks and a step, and its landing stands beside the
+		// take-off's own row, so the bot is walked into it rather than flown.
+		var near = new Point(3, FEET_Y, 1);
+		var walked = parkourWalk(s -> diagonalGap(s, near.x(), near.z()), new Point(0, FEET_Y, 0), near, Pace.FASTEST,
+				Pace.FASTEST);
+		assertParkourWalk(walked, "diagonal gap beside the take-off's row", near, false);
+		assertFalse(walked.moves().contains(PathMove.PARKOUR), "the cheap corner was flown: " + walked.moves());
+		assertEquals(List.of(new Point(0, FEET_Y, 0), new Point(1, FEET_Y, 0), new Point(2, FEET_Y, 0), near),
+				walked.points(), "the corner was not walked on the line: " + walked);
 	}
 
 	/**
-	 * A stone pillar two high on the take-off's row, the side column clear, and a
-	 * void beyond it on that row (a neo swings over a gap, a walk round a pillar on
-	 * solid ground is no hop).
+	 * A stone pillar two high on the take-off's row with the whole walking ring
+	 * beside it dug — the PathFinderIT's neo shape: the flight passes the pillar's
+	 * face and comes down beyond the void (Story 7.4's gap-lane hops prove the body
+	 * lands such arcs), while every walk round is a long loop over the floor
+	 * beyond. Story 7.16's P2 costs a flight its 11 ticks at every pace, and a bare
+	 * three-step detour (1.80 at the chained pace) beats any lone-pillar swing
+	 * outright — the right answer — so the fixture must close that walk.
 	 */
 	private static void neoPillar(Structure structure) {
 		structure.platform();
@@ -3211,6 +3228,8 @@ class PathWalkerIT {
 		place(structure, 1, FEET_Y, 0, stone);
 		place(structure, 1, FEET_Y + 1, 0, stone);
 		dig(structure, 2, FLOOR_Y, 0);
+		dig(structure, 0, FLOOR_Y, 1);
+		dig(structure, 1, FLOOR_Y, 1);
 	}
 
 	@Test

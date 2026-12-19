@@ -221,22 +221,20 @@ import java.util.Arrays;
  *
  * <p>
  * Costs are travel times at the search's {@link Pace}, in walk units (walking
- * one block costs 1, as {@link PathRule#cost} assumes): every move costs its
- * walking cost scaled by walking speed over the pace's speed
- * ({@link #WALK_SPEED} over {@link #SPRINT_SPEED} at {@link Pace#SPRINT} and
- * {@link Pace#FASTEST}), a gap or parkour jump its horizontal distance at
- * sprint-jump speed ({@link #WALK_SPEED} over {@link #SPRINT_JUMP_SPEED} per
- * block; at {@link Pace#WALK}, 1 per block), a move into or out of a sneak cell
- * its walking cost at sneaking speed, at every pace ({@link #WALK_COST} over
- * {@link #SNEAK_SPEED}), and a climb its own speed at every pace: one block up
- * costs as much as {@link #WALK_SPEED} over {@link #CLIMB_UP_SPEED} blocks of
- * walking and one down as much as {@link #WALK_SPEED} over
- * {@link #CLIMB_DOWN_SPEED}, while entering a column beside the body costs a
- * walk, entering it from below or across a corner one jumped walk, and leaving
- * it at the top one climb (onto a floor one level higher, one climb and a
- * walk). A scaffolding column costs the same per level up or down, and its
- * walks in and out cost what a floor's do. The heuristic is the octile distance
- * times the cheapest per-block cost, so it never overestimates.
+ * one block costs 1, as {@link PathRule#cost} assumes): every move costs the
+ * ticks it takes, multiplied by {@link #TICK}. A walked move covers its planar
+ * distance at the pace's ground speed ({@link #WALK_SPEED},
+ * {@link #SPRINT_SPEED} or {@link #CHAIN_SPEED}); a jump costs its flight,
+ * measured by {@code
+ * ParkourReachIT} at {@link #HOP_TICKS} ticks level, {@link #RISE_TICKS} one
+ * block up, {@link #CAPPED_TICKS} under a ceiling that caps the apex, and
+ * longer the further it drops, whatever the pace — the arc, not the run, is
+ * what a jump spends. A leap out of a climbable column pays the
+ * {@link #CLIMB_RUN_UP_TICKS} its clamp costs it. Sneaking and climbing run at
+ * their own speed, the same at every pace: a body in a column is clamped,
+ * whatever keys it holds. The heuristic is the straight-line distance to the
+ * goal at the cheapest cost per block any of these moves reaches, so it never
+ * overestimates.
  *
  * <h2>Determinism</h2>
  *
@@ -261,12 +259,90 @@ final class AStarSearch {
 
 	static final double DIAGONAL_COST = Math.sqrt(2);
 
-	static final double STEP_UP_COST = 2;
-
 	static final double DOOR_COST = 2;
 
-	/** A drop costs a walk plus this much per block of fall. */
-	static final double DROP_COST_PER_BLOCK = 0.5;
+	/** A player's walking speed on flat ground, in blocks per tick. */
+	static final double WALK_SPEED = 0.2158;
+
+	/** A player's sprinting speed on flat ground, in blocks per tick. */
+	static final double SPRINT_SPEED = 0.2806;
+
+	/**
+	 * A player's speed on flat ground with headroom once its sprint-jumps chain, in
+	 * blocks per tick: what {@link fr.nekotine.core.navigation.Pace#FASTEST} runs
+	 * at, measured over an 18-block lane by {@code ParkourReachIT}'s
+	 * {@code run-fastest} row. The chain needs 15 ticks to build up, where
+	 * sprinting alone needs 7.
+	 */
+	static final double CHAIN_SPEED = 0.36;
+
+	/** A player's sneaking speed, as a fraction of its walking speed. */
+	static final double SNEAK_SPEED = 0.3;
+
+	/**
+	 * A player's speed climbing up a ladder, vine or scaffolding, in blocks per
+	 * tick.
+	 */
+	static final double CLIMB_UP_SPEED = 0.1176;
+
+	/** A player's speed sliding down a ladder or vine, in blocks per tick. */
+	static final double CLIMB_DOWN_SPEED = 0.15;
+
+	/**
+	 * The cost of one tick of travel, in walk units: what a body walks in a tick at
+	 * {@link #WALK_SPEED}. Every move is costed as the ticks it takes, so its cost
+	 * is its time multiplied by this.
+	 */
+	static final double TICK = WALK_COST * WALK_SPEED;
+
+	/**
+	 * Ticks a jump's flight lasts when it comes down where it left the ground: the
+	 * gap, flat, water, diagonal and neo rows of {@code ParkourReachIT} are all 11,
+	 * walking or sprinting, however far the arc carries the body.
+	 */
+	static final double HOP_TICKS = 11;
+
+	/**
+	 * Ticks a flight lasts that comes down one block above the floor it left: the
+	 * {@code step-up}, {@code rise-1-1}, {@code rise-1-2} and room-3 window rows,
+	 * at both paces.
+	 */
+	static final double RISE_TICKS = 8;
+
+	/**
+	 * The cost of a step up one level: a jump's whole flight is {@link #RISE_TICKS}
+	 * ticks, and the block it crossed is inside that flight, measured at both paces
+	 * by {@code ParkourReachIT}'s {@code step-up} and {@code rise-1-*} rows.
+	 */
+	static final double STEP_UP_COST = RISE_TICKS * TICK;
+
+	/**
+	 * Ticks the flight of a hop landing 1, 2 or 3 blocks below its take-off lasts:
+	 * {@code ParkourReachIT}'s {@code drop-1} to {@code drop-3} rows.
+	 */
+	static final double[] FALL_TICKS = {13, 14, 16};
+
+	/**
+	 * Ticks a body spends stepping off an edge and falling 1, 2 or 3 blocks without
+	 * a jump: {@code ParkourReachIT}'s walked-drop rows, timed from its last ground
+	 * tick to its landing tick, at both paces.
+	 */
+	static final double[] DROP_TICKS = {13, 15, 17};
+
+	/**
+	 * Ticks a hop whose apex a ceiling caps lasts: the head meets the ceiling on
+	 * the way up and the body comes down straight off it ({@code ParkourReachIT}'s
+	 * {@code ceil-2-1}, {@code secretariat} and {@code win-25} rows, all 3).
+	 */
+	static final double CAPPED_TICKS = 3;
+
+	/**
+	 * How far past its flight's ticks the leap out of a climbable column costs, in
+	 * ticks: the clamp on a body inside the block leaves the jump with no run, and
+	 * {@code ParkourReachIT}'s {@code climb-1} to {@code climb-3-fast} rows flew 13
+	 * where the same leap off the ground flies 11.
+	 */
+	static final double CLIMB_RUN_UP_TICKS = 2;
 
 	/** The widest gap a path may jump on the same level or lower, in blocks. */
 	static final int MAX_GAP = 3;
@@ -323,41 +399,19 @@ final class AStarSearch {
 	 */
 	static final double PARKOUR_EDGE = BlockModel.BODY_HALF_WIDTH;
 
-	/** A player's walking speed on flat ground, in blocks per tick. */
-	static final double WALK_SPEED = 0.2158;
-
-	/** A player's sprinting speed on flat ground, in blocks per tick. */
-	static final double SPRINT_SPEED = 0.2806;
+	/**
+	 * One block climbed up is a flight of {@code 1 / CLIMB_UP_SPEED} ticks at this
+	 * speed, at every pace: a body in a column is clamped, whatever keys it holds.
+	 */
+	static final double CLIMB_UP_COST = TICK / CLIMB_UP_SPEED;
 
 	/**
-	 * A player's mean horizontal speed over a sprint-jump, in blocks per tick
-	 * (about 3.85 blocks per 12-tick jump).
+	 * One block slid or climbed down, in walk units, at {@link #CLIMB_DOWN_SPEED}
+	 * blocks per tick.
 	 */
-	static final double SPRINT_JUMP_SPEED = 0.32;
-
-	/** A player's sneaking speed, as a fraction of its walking speed. */
-	static final double SNEAK_SPEED = 0.3;
-
-	/**
-	 * A player's speed climbing up a ladder, vine or scaffolding, in blocks per
-	 * tick.
-	 */
-	static final double CLIMB_UP_SPEED = 0.1176;
-
-	/** A player's speed sliding down a ladder or vine, in blocks per tick. */
-	static final double CLIMB_DOWN_SPEED = 0.15;
-
-	/** One block climbed up costs as much as walking this many blocks. */
-	static final double CLIMB_UP_COST = WALK_COST * WALK_SPEED / CLIMB_UP_SPEED;
-
-	/**
-	 * One block slid or climbed down costs as much as walking this many blocks.
-	 */
-	static final double CLIMB_DOWN_COST = WALK_COST * WALK_SPEED / CLIMB_DOWN_SPEED;
+	static final double CLIMB_DOWN_COST = TICK / CLIMB_DOWN_SPEED;
 
 	private static final int NO_LANDING = Integer.MIN_VALUE;
-
-	private static final double OCTILE = Math.sqrt(2) - 1;
 
 	/** Straight neighbours first, then diagonals: the fixed visiting order. */
 	private static final int[] DX = {0, 1, 0, -1, 1, 1, -1, -1};
@@ -410,11 +464,20 @@ final class AStarSearch {
 
 	private final PathRule rule;
 
-	/** Walking speed over the pace's speed: the factor of every walking cost. */
+	/**
+	 * The pace's speed along the ground, in blocks per tick: what a walked move
+	 * covers the body's planar distance at.
+	 */
+	private final double ground;
+
+	/** Walking speed over {@link #ground}: the cost of a block of ground travel. */
 	private final double scale;
 
-	/** The cost of each block a gap jump covers. */
-	private final double gapCostPerBlock;
+	/**
+	 * This pace's speed in a hop's flight, in blocks per tick: its
+	 * {@link #parkourReach} covered over one {@link #HOP_TICKS}-tick jump.
+	 */
+	private final double hop;
 
 	/** The widest gap this search jumps. */
 	private final int maxGap;
@@ -431,7 +494,11 @@ final class AStarSearch {
 	 */
 	private final boolean jumpsUnderACeiling;
 
-	/** The cheapest cost of a block of horizontal travel, for the heuristic. */
+	/**
+	 * The cost of a block of straight-line travel at the fastest speed any of this
+	 * pace's moves reaches: the factor of the heuristic, which is therefore never
+	 * more than the time the way to the goal takes.
+	 */
 	private final double cheapest;
 
 	private final IdTable table = new IdTable();
@@ -476,19 +543,22 @@ final class AStarSearch {
 		this.rule = rule;
 		this.step = stepHeight;
 		if (pace == Pace.WALK) {
-			scale = 1;
-			gapCostPerBlock = 1;
+			ground = WALK_SPEED;
 			maxGap = 1;
 			parkourReach = WALK_PARKOUR_REACH;
 			jumpsUnderACeiling = false;
 		} else {
-			scale = WALK_SPEED / SPRINT_SPEED;
-			gapCostPerBlock = WALK_SPEED / SPRINT_JUMP_SPEED;
+			// Story 7.16's P2: FASTEST chains its sprint-jumps once it is on a line,
+			// which carries it further per tick than plain sprinting. The run-up a hop
+			// needs is the same 7 ticks at every pace, measured in ParkourReachIT.
+			ground = pace == Pace.SPRINT ? SPRINT_SPEED : CHAIN_SPEED;
 			maxGap = MAX_GAP;
 			parkourReach = PARKOUR_REACH;
 			jumpsUnderACeiling = true;
 		}
-		cheapest = Math.min(scale, gapCostPerBlock);
+		scale = WALK_COST * WALK_SPEED / ground;
+		hop = parkourReach / HOP_TICKS;
+		cheapest = WALK_COST * WALK_SPEED / Math.max(ground, hop);
 	}
 
 	/**
@@ -784,8 +854,8 @@ final class AStarSearch {
 						: how == JUMPED && grid.cell(x, y + 2, z).passable() && grid.cell(nx, y + 2, nz).passable()
 								&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
 					boolean door = grid.cell(nx, y, nz) == Cell.DOOR;
-					double cost = (door ? DOOR_COST : WALK_COST) + (how == JUMPED ? STEP_UP_COST - WALK_COST : 0);
-					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost * scale);
+					double cost = door ? DOOR_COST * scale : how == JUMPED ? STEP_UP_COST : WALK_COST * scale;
+					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost);
 				}
 			} else if (sneakable(nx, y, nz)) {
 				sneakMove(current, x, y, z, i, top);
@@ -807,7 +877,7 @@ final class AStarSearch {
 					if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
 							&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
 						relax(current, nx, y + 1, nz, PathMove.STEP_UP,
-								(how == WALKED ? WALK_COST : STEP_UP_COST) * scale);
+								how == WALKED ? WALK_COST * scale : STEP_UP_COST);
 					}
 				}
 			} else if (climbing && standable(nx, y + 2, nz) && grid.high(nx, y + 1, nz) <= step + EPSILON
@@ -829,8 +899,7 @@ final class AStarSearch {
 					}
 					if (holds(nx, y - drop - 1, nz)) {
 						if (fallAllowed(nx, y, nz, drop)) {
-							relax(current, nx, y - drop, nz, PathMove.DROP,
-									(WALK_COST + drop * DROP_COST_PER_BLOCK) * scale);
+							relax(current, nx, y - drop, nz, PathMove.DROP, DROP_TICKS[drop - 1] * TICK);
 						}
 						break;
 					}
@@ -875,7 +944,7 @@ final class AStarSearch {
 				// into the rungs, and the only diagonal a column ever takes. The leaf the
 				// foot stands on (Story 7.16's open trapdoor) is a floor to it and no place
 				// to walk from, so the leap stays the way in.
-				relax(current, nx, y, nz, PathMove.CLIMB, DIAGONAL_COST + (STEP_UP_COST - WALK_COST));
+				relax(current, nx, y, nz, PathMove.CLIMB, STEP_UP_COST);
 				continue;
 			}
 			if (climbCell(nx, y, nz) || climbCell(nx, y + 1, nz)) {
@@ -889,7 +958,7 @@ final class AStarSearch {
 						relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST * scale);
 					} else if (how == JUMPED && grid.cell(x, y + 2, z) == Cell.OPEN
 							&& grid.cell(nx, y + 2, nz) == Cell.OPEN && sidesOpen(x, z, nx, nz, y + 2, y + 2)) {
-						relax(current, nx, y, nz, PathMove.WALK, (DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
+						relax(current, nx, y, nz, PathMove.WALK, STEP_UP_COST);
 					}
 				}
 			} else if (standable(nx, y + 1, nz)) {
@@ -1287,8 +1356,7 @@ final class AStarSearch {
 				|| !sidesOpen(x, z, nx, nz, y, y + 2) || !sidesAllowed(x, z, nx, nz, y, y + 1)) {
 			return;
 		}
-		relax(current, nx, y + 1, nz, PathMove.STEP_UP,
-				(how == WALKED ? DIAGONAL_COST : DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
+		relax(current, nx, y + 1, nz, PathMove.STEP_UP, how == WALKED ? DIAGONAL_COST * scale : STEP_UP_COST);
 	}
 
 	/**
@@ -1321,11 +1389,32 @@ final class AStarSearch {
 				if (sidesOpen(x, z, nx, nz, y - drop, y + 1) && sidesAllowed(x, z, nx, nz, y - drop, y)
 						&& fallAllowed(nx, y, nz, drop)) {
 					relax(current, nx, y - drop, nz, PathMove.DROP,
-							(DIAGONAL_COST + drop * DROP_COST_PER_BLOCK) * scale);
+							DROP_TICKS[drop - 1] * TICK + (DIAGONAL_COST - 1) * scale);
 				}
 				return;
 			}
 		}
+	}
+
+	/**
+	 * The cost of a hop's flight, in walk units: its ticks from {@code
+	 * ParkourReachIT}, whatever the pace — sprinting does not make a jump fly
+	 * longer, only land further. The ticks a standing body spends reaching speed
+	 * before its first move belong to that acceleration, walked or jumped, and the
+	 * walked ones are already folded into {@link #scale} (Story 7.16's P2).
+	 *
+	 * @param dy
+	 *            how far above the take-off the landing's feet stand, negative
+	 *            below
+	 * @param apex
+	 *            how high the flight rises there, capped by any ceiling over the
+	 *            arc
+	 */
+	private double hopCost(int dy, double apex) {
+		double ticks = dy < 0
+				? FALL_TICKS[Math.min(-dy, FALL_TICKS.length) - 1]
+				: apex < PARKOUR_APEX - EPSILON ? CAPPED_TICKS : dy == 0 ? HOP_TICKS : RISE_TICKS;
+		return ticks * TICK;
 	}
 
 	/**
@@ -1358,7 +1447,7 @@ final class AStarSearch {
 			if (!gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 				continue;
 			}
-			relax(current, lx, ly, lz, PathMove.GAP_JUMP, (n + 1) * gapCostPerBlock);
+			relax(current, lx, ly, lz, PathMove.GAP_JUMP, hopCost(ly - y, PARKOUR_APEX));
 		}
 	}
 
@@ -1482,7 +1571,8 @@ final class AStarSearch {
 				|| !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 			return;
 		}
-		relax(current, lx, ly, lz, PathMove.PARKOUR, (n + 1) * gapCostPerBlock);
+		relax(current, lx, ly, lz, PathMove.PARKOUR,
+				hopCost(ly - y, apex) + (climbing ? CLIMB_RUN_UP_TICKS * TICK : 0));
 	}
 
 	/**
@@ -1631,7 +1721,7 @@ final class AStarSearch {
 		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset + band)) {
 			return;
 		}
-		relax(current, lx, y, lz, PathMove.PARKOUR, offset * gapCostPerBlock);
+		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
 	}
 
 	/**
@@ -2082,13 +2172,15 @@ final class AStarSearch {
 	}
 
 	/**
-	 * Octile distance on the horizontal plane, at the cheapest cost per block: no
-	 * move costs less.
+	 * The straight-line distance on the horizontal plane, at {@link #cheapest}: the
+	 * fastest cost per block any move of this pace reaches, so no way to the goal
+	 * can cost less time than this. The search never reopens a closed node, which
+	 * is only safe while the heuristic stays admissible.
 	 */
 	private double heuristic(int x, int z) {
-		int dx = Math.abs(x - gx);
-		int dz = Math.abs(z - gz);
-		return (Math.max(dx, dz) + OCTILE * Math.min(dx, dz)) * cheapest;
+		double dx = x - gx;
+		double dz = z - gz;
+		return Math.hypot(dx, dz) * cheapest;
 	}
 
 	private Result path(int last, boolean reached, int expanded) {
