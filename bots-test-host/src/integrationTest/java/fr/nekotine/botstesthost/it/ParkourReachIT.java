@@ -24,12 +24,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.MultipleFacing;
+import org.bukkit.block.data.type.Ladder;
 import org.bukkit.block.data.type.Slab;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.event.EventHandler;
@@ -81,6 +85,16 @@ import org.junit.jupiter.api.Test;
  * re-measured rather than silently kept. The walking neos (T7) are measured,
  * not asserted: whether the search keeps offering them is P2's decision, and
  * their outcome belongs to the spec's Implementation Notes.
+ * </p>
+ *
+ * <p>
+ * The third suite (CLM, the W12 follow-up) re-measures the climb jump the way
+ * the walker takes it: a body <em>hanging</em> on the rung it leaves, off the
+ * ground, jump pressed the way {@code PathWalker.climbTakeOff} presses it. The
+ * {@code climb-*} rows above start their flight once the body is a block clear
+ * of the column, so they credit a block of run the walker never gets; the
+ * {@code hang-*} rows carry is measured from the column's centre and face over
+ * the whole leap, and go to {@code build/reports/parkour-reach-hang.md}.
  * </p>
  */
 class ParkourReachIT {
@@ -153,17 +167,32 @@ class ParkourReachIT {
 	/** The feet level of a climb jump's take-off: the rungs the body leaves. */
 	private static final int CLIMB_EXIT = FEET_Y + 1;
 
+	/**
+	 * The feet level of a hang jump's take-off: the top rung of the three-rung
+	 * column, where {@code PathWalkerIT.climbJumpOff} has the walker's body hang
+	 * before it leaps (Story 7.16's review W12 follow-up).
+	 */
+	private static final int HANG_EXIT = FEET_Y + 2;
+
+	/** The look that presses the climber into the wall the rungs stand on. */
+	private static final float WALL_YAW = 180f;
+
+	/** The walker's {@code level()} epsilon: the feet's block, not its past. */
+	private static final double FEET_EPS = 1e-3;
+
 	/** The body's height: the gap between its feet and its head. */
 	private static final double BODY = 1.8;
 
 	/** What a run is measured against. */
 	private record Case(String name, Shape shape, int dx, int dz, int rise, Integer headroom, boolean water,
-			boolean slab, boolean blocked, boolean sprint, boolean jump, double press, boolean bunny, double stopAt) {
+			boolean slab, boolean blocked, boolean sprint, boolean jump, double press, boolean bunny, double stopAt,
+			boolean vine) {
 
 		/** A jumping case: the key goes down at the walker's seam, on both paces. */
 		Case(String name, Shape shape, int dx, int dz, int rise, Integer headroom, boolean water, boolean slab,
 				boolean blocked, boolean sprint) {
-			this(name, shape, dx, dz, rise, headroom, water, slab, blocked, sprint, true, TAKE_OFF, false, Double.NaN);
+			this(name, shape, dx, dz, rise, headroom, water, slab, blocked, sprint, true, TAKE_OFF, false, Double.NaN,
+					false);
 		}
 
 		/**
@@ -219,6 +248,12 @@ class ParkourReachIT {
 		/** Out of a ladder column: the landing {@code dz} cells from the column. */
 		CLIMB,
 		/**
+		 * Out of a rung of a ladder or vine column, from the hang: the body leaves from
+		 * the top rung, off the ground, as {@code PathWalker.climbTakeOff} presses it,
+		 * and the landing is {@code dz} cells from the column.
+		 */
+		HANG,
+		/**
 		 * The Secretariat window: a raised floor across a void corner, under a low
 		 * ceiling, taken straight on or off both axes.
 		 */
@@ -255,7 +290,24 @@ class ParkourReachIT {
 	 * the press ({@code -1}/{@code NaN} when it never touched).
 	 */
 	private record Result(Case run, int round, String outcome, Flight flight, int ticks, Speed speed, int headTick,
-			double headBlocks, List<String> trace) {
+			double headBlocks, List<String> trace, HangRow hang) {
+	}
+
+	/**
+	 * One hang jump's carry: the press's z off the column centre (negative: the
+	 * climber stands proud of the wall, inside the centre line), the level-crossing
+	 * carry from the column's centre and from its face, the apex above the press's
+	 * feet, the press-to-crossing ticks, and the first touchdown's ticks past the
+	 * press and carry from the centre ({@code NaN} when the run ended before any).
+	 */
+	private record HangRow(double press, double carryCentre, double carryFace, double apex, double air, double touch,
+			double touchCarry) {
+
+		@Override
+		public String toString() {
+			return "press %s carry %s/%s apex %s air %s touch %s/%s".formatted(fmt(press), fmt(carryCentre),
+					fmt(carryFace), fmt(apex), fmt(air), fmt(touch), fmt(touchCarry));
+		}
 	}
 
 	@Test
@@ -477,6 +529,273 @@ class ParkourReachIT {
 		var nearStandSprint = leafRow(rows, LeafSide.NEAR, false, "SPRINT", false);
 		assertTrue(nearStandSprint.reach() >= 3.0 && nearStandSprint.reach() < 4.0,
 				"near sprint should make a 2-block gap only: " + nearStandSprint);
+	}
+
+	/**
+	 * CLM (Story 7.16's W12 follow-up): the climb jump taken the way the walker
+	 * takes it — from a body <em>hanging</em> on the rung it leaves. The
+	 * {@code climb-*} rows measure the flight once the body is a block clear of the
+	 * column, which credits a block of run the walker never gets; these rows climb
+	 * the column the way the walker climbs — PathWalkerIT's rung-jump traces show
+	 * both materials rising with forward pressed into the wall and the jump key not
+	 * held, the vine's bot started at the flush rest those climbs end at and seated
+	 * back whenever the sim wedges it in the wall behind the non-solid plate — and
+	 * press the leap the tick the body hangs at the top rung off the ground,
+	 * holding forward (and the sprint key as the pace asks) with the yaw aimed at
+	 * the landing, the jump held exactly while the body is still inside the
+	 * column's cell and cut the tick its feet leave it —
+	 * {@code PathWalker.climbTakeOff}'s press. The fixture is
+	 * {@code PathWalkerIT.climbJumpOff} in the +z convention: a three-rung ladder
+	 * or vine column on a single pedestal against a wall stub, and a shelf over a
+	 * void whose top is the top rung's own level, one below it or two below it. The
+	 * flight is read from the press: the apex above the press's feet, the ticks to
+	 * the arc's return to that level, and the carry from the column's centre and
+	 * its face; the outcome records whether the gap of 1, 2 or 3 columns is made,
+	 * on a settled footing — a tick of ground with the feet still above the shelf's
+	 * top is the leap grazing its edge, as the walker's own leap does before it
+	 * springs onto the shelf.
+	 */
+	@Test
+	void measureHungRungTakeoffs() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var results = new ArrayList<Result>();
+		try {
+			for (int round = 1; round <= REPEATS; round++) {
+				for (var aCase : hangCases()) {
+					results.add(run(roster, structure, aCase, round));
+				}
+			}
+		} finally {
+			cleanUp(roster);
+			clear(structure);
+			hangReport(results);
+		}
+		var rows = group(results);
+		// The fixture hangs and leaps, every round, on the rows the search rests on.
+		for (var key : List.of("hang-ladder-1", "hang-ladder-1-fast", "hang-vine-1", "hang-vine-1-fast")) {
+			assertHung(rows, key);
+		}
+		// CLM's finding, pinned: the hang leap's flight carries ~1.4 blocks from the
+		// column's centre walked and ~1.6-1.7 with the sprint key, both materials,
+		// at the drops that clear the shelf's edge — 0.8 and 0.5 of the free jump's
+		// 1.85 and 3.34. The vine's bot hangs 0.2 proud of the centre, flush at the
+		// wall, so its centre-read carries run 0.03-0.09 past the ladder's.
+		assertCarry(rows, "hang-ladder-1-down1", 1.43, 0.05);
+		assertCarry(rows, "hang-ladder-1-down1-fast", 1.59, 0.05);
+		assertCarry(rows, "hang-vine-1-down1", 1.46, 0.05);
+		assertCarry(rows, "hang-vine-1-down1-fast", 1.68, 0.05);
+		// The correction this suite exists for: a level landing one cell out is MADE,
+		// both paces and materials, not refused as the first rig's readings said. The
+		// leap grazes the shelf's edge a hair above its top and the body walks onto
+		// it, exactly the sequence PathWalkerIT's rung-jump trace lands by; an early
+		// classifier stopped the run at the graze and scored the lean as a fall.
+		for (var key : List.of("hang-ladder-1", "hang-ladder-1-fast", "hang-vine-1", "hang-vine-1-fast")) {
+			assertOutcomes(rows, key, "landed");
+		}
+		// A level landing two cells out is never made, and no gap-3 landing is, at
+		// any drop the rows measured; gap 2 is made only at a two-block drop with
+		// the sprint key (both rows of it land, pinned below with the gap-1 drops).
+		for (var key : List.of("hang-ladder-2", "hang-ladder-2-fast", "hang-ladder-2-down1", "hang-ladder-2-down1-fast",
+				"hang-ladder-2-down2", "hang-ladder-3", "hang-ladder-3-fast", "hang-ladder-3-down1",
+				"hang-ladder-3-down1-fast", "hang-ladder-3-down2", "hang-ladder-3-down2-fast", "hang-vine-2",
+				"hang-vine-2-fast", "hang-vine-2-down1", "hang-vine-2-down1-fast", "hang-vine-2-down2", "hang-vine-3",
+				"hang-vine-3-fast", "hang-vine-3-down1", "hang-vine-3-down1-fast", "hang-vine-3-down2",
+				"hang-vine-3-down2-fast")) {
+			assertNeverLanded(rows, key);
+		}
+		// The leaps that do land: every gap-1 row, one or two down, either pace,
+		// either material, and both gap-2 rows of sprint and two down.
+		for (var key : List.of("hang-ladder-1-down1", "hang-ladder-1-down1-fast", "hang-ladder-1-down2",
+				"hang-ladder-1-down2-fast", "hang-vine-1-down1", "hang-vine-1-down1-fast", "hang-vine-1-down2",
+				"hang-vine-1-down2-fast", "hang-ladder-2-down2-fast", "hang-vine-2-down2-fast")) {
+			assertHung(rows, key);
+			assertOutcomes(rows, key, "landed");
+		}
+	}
+
+	/** Pins that a row's bot left a hang on the rung, every round. */
+	private static void assertHung(Map<String, List<Result>> rows, String key) {
+		var runs = rows.get(key);
+		assertNotNull(runs, "row " + key + " was never run: " + rows.keySet());
+		for (var r : runs) {
+			assertNotNull(r.hang(), "row " + key + " round " + r.round() + " never leapt from a rung");
+			assertTrue(r.hang().apex() > 0.4, "row " + key + " round " + r.round() + " rose only " + r.hang().apex());
+		}
+	}
+
+	/**
+	 * Pins the hang jump's carry from the column's centre, every round, within a
+	 * tolerance.
+	 */
+	private static void assertCarry(Map<String, List<Result>> rows, String key, double want, double tolerance) {
+		for (var r : rows.get(key)) {
+			assertNotNull(r.hang(), "row " + key + " round " + r.round() + " never leapt from a rung");
+			assertTrue(Math.abs(r.hang().carryCentre() - want) <= tolerance, "row " + key + " round " + r.round()
+					+ ": carry " + r.hang().carryCentre() + " not within " + tolerance + " of " + want);
+		}
+	}
+
+	/** Pins every round of a row to one exact outcome. */
+	private static void assertOutcomes(Map<String, List<Result>> rows, String key, String want) {
+		for (var r : rows.get(key)) {
+			assertTrue(want.equals(r.outcome()),
+					"row " + key + " round " + r.round() + " ended " + r.outcome() + ", not " + want);
+		}
+	}
+
+	/** Pins that no round of a row landed on its shelf. */
+	private static void assertNeverLanded(Map<String, List<Result>> rows, String key) {
+		for (var r : rows.get(key)) {
+			assertTrue(!"landed".equals(r.outcome()), "row " + key + " round " + r.round() + " unexpectedly landed");
+		}
+	}
+
+	/**
+	 * @return the hang jumps: ladder and vine, gaps of 1 to 3 columns, landings
+	 *         level, one lower and two lower, walked and with the sprint key
+	 */
+	private static List<Case> hangCases() {
+		var cases = new ArrayList<Case>();
+		for (var vine : new boolean[]{false, true}) {
+			var family = vine ? "vine" : "ladder";
+			for (int gap = 1; gap <= 3; gap++) {
+				for (int rise : new int[]{0, -1, -2}) {
+					cases.add(hang(family, gap, rise, false, vine));
+					cases.add(hang(family, gap, rise, true, vine));
+				}
+			}
+		}
+		return cases;
+	}
+
+	/**
+	 * A hang jump over {@code gap} columns: the landing cell stands {@code gap + 1}
+	 * out.
+	 */
+	private static Case hang(String family, int gap, int rise, boolean sprint, boolean vine) {
+		var name = "hang-" + family + "-" + gap + (rise == 0 ? "" : "-down" + -rise) + (sprint ? "-fast" : "");
+		return new Case(name, Shape.HANG, 0, gap + 1, rise, null, false, false, false, sprint, true, TAKE_OFF, false,
+				Double.NaN, vine);
+	}
+
+	/**
+	 * @return the press-to-crossing carry of a hang run, or null when it never hung
+	 */
+	private static HangRow hangRow(Drive drive) {
+		if (drive.hangPress < 0) {
+			return null;
+		}
+		var y0 = drive.hangY;
+		var centreZ = drive.structure.cz + 0.5;
+		var faceZ = drive.structure.cz + 1.0;
+		var samples = drive.samples;
+		var pressZ = Double.NaN;
+		var peak = y0;
+		var crossZ = Double.NaN;
+		var crossTick = Double.NaN;
+		var rose = false;
+		for (int i = 1; i < samples.size(); i++) {
+			var c = samples.get(i);
+			var p = samples.get(i - 1);
+			if (c[0] == drive.hangPress) {
+				pressZ = c[3];
+			}
+			if (c[0] < drive.hangPress) {
+				continue;
+			}
+			peak = Math.max(peak, c[2]);
+			if (c[2] >= y0 + 0.15) {
+				rose = true;
+			}
+			if (rose && Double.isNaN(crossTick) && p[0] >= drive.hangPress && p[2] >= y0 - 0.02 && c[2] < y0 - 0.02) {
+				// The descent crosses the press's feet level between these two ticks.
+				var t = (p[2] - (y0 - 0.02)) / (p[2] - c[2]);
+				crossZ = p[3] + (c[3] - p[3]) * t;
+				crossTick = p[0] + t;
+			}
+		}
+		if (Double.isNaN(crossTick) && !Double.isNaN(drive.touchCarryZ)) {
+			// The body came down at its own level (a landing even with the press): the
+			// crossing is the touchdown.
+			crossZ = drive.touchCarryZ;
+			crossTick = drive.touchTick;
+		}
+		var touch = drive.touchTick < 0 ? Double.NaN : drive.touchTick - drive.hangPress;
+		var touchCarry = Double.isNaN(drive.touchCarryZ) ? Double.NaN : drive.touchCarryZ - centreZ;
+		return new HangRow(pressZ - centreZ, crossZ - centreZ, crossZ - faceZ, peak - y0, crossTick - drive.hangPress,
+				touch, touchCarry);
+	}
+
+	/**
+	 * Writes the hang table beside the reach reports, and prints it for the log.
+	 */
+	private static void hangReport(List<Result> results) throws IOException {
+		var rows = group(results);
+		var table = new StringBuilder("""
+				# Parkour hang-rung jumps (measured by ParkourReachIT, Story 7.16's CLM)
+
+				One bot per case and round on the `PathWalkerIT.climbJumpOff` fixture in the
+				+z convention: a three-rung ladder or vine column on a single pedestal
+				against a wall stub, the landing shelf `dz` cells from the column's centre
+				(gap = dz − 1 columns of void), its top at the top rung's level (`-down`
+				rows: one or two lower). The bot climbs the way the walker's rung-jump
+				traces show it climb — both materials with forward pressed into the wall,
+				no jump key, the vine started flush at the wall where its good climbs
+				rest and seated back if a round wedges past the plate — and leaps the
+				tick its body hangs at the top rung off the
+				ground: forward held, sprint as the pace asks, yaw aimed at the landing,
+				jump pressed fresh and held while the body's feet are inside the column's
+				cell, cut the tick they leave it (`PathWalker.climbTakeOff`). The run ends
+				on a settled footing past the column: the leap can graze the shelf's edge,
+				grounded a tick with its feet above the shelf's top, and spring onto it.
+
+				`press` is the leap's z off the column's centre (negative: the climber
+				stands proud of the wall, inside the centre line). `carry` is the z where
+				the descent crosses the press's feet level, from the column's **centre**
+				and from its **face** (+0.5 apart): the reach a climb take-off really
+				gives, unlike the `climb-*` rows, which start a block past the column.
+				`apex` is above the press's feet, `air` the press-to-crossing ticks,
+				`touch` the press-to-ground ticks and its carry (the flight that ended
+				by falling onto the shelf, the pit, or nothing in the watch window).
+				Each case ran 3 rounds; min / median / max, ticks never wall clock.
+				Outcomes as in `parkour-reach.md`: `landed` on the case's shelf, `fell`
+				into the pit, `short` when the body never left the column, `none` when it
+				never leapt from a hang.
+
+				| case | pace | outcomes | press | carry centre | carry face | apex | air | touch | touch carry |
+				|---|---|---|---|---|---|---|---|---|---|
+				""");
+		for (var entry : rows.entrySet()) {
+			var runs = entry.getValue();
+			var hung = runs.stream().map(Result::hang).filter(Objects::nonNull).toList();
+			table.append("| ").append(runs.getFirst().run()).append(" | ").append(runs.getFirst().run().pace())
+					.append(" | ").append(runs.stream().map(Result::outcome).collect(Collectors.joining("/")))
+					.append(" | ").append(triple(hung.stream().map(HangRow::press).toList())).append(" | ")
+					.append(triple(hung.stream().map(HangRow::carryCentre).toList())).append(" | ")
+					.append(triple(hung.stream().map(HangRow::carryFace).toList())).append(" | ")
+					.append(triple(hung.stream().map(HangRow::apex).toList())).append(" | ")
+					.append(triple(hung.stream().map(HangRow::air).toList())).append(" | ")
+					.append(triple(hung.stream().map(HangRow::touch).toList())).append(" | ")
+					.append(triple(hung.stream().map(HangRow::touchCarry).toList())).append(" |\n");
+		}
+		// Runs that never leapt from a hang: their climb, if it went anywhere, is in
+		// the trace (capped), so a stall can be read off the report itself.
+		for (var r : results) {
+			if (r.hang() == null) {
+				table.append("\n`").append(r.run().name()).append("` round ").append(r.round())
+						.append(" never pressed the leap; first 48 ticks:\n\n```\n");
+				for (var line : r.trace().subList(0, Math.min(48, r.trace().size()))) {
+					table.append(line).append('\n');
+				}
+				table.append("```\n");
+			}
+		}
+		var reports = Path.of("build/reports");
+		Files.createDirectories(reports);
+		Files.writeString(reports.resolve("parkour-reach-hang.md"), table);
+		System.out.println("HANG " + table);
+		System.out.println("HANG wrote " + reports.resolve("parkour-reach-hang.md").toAbsolutePath());
 	}
 
 	/** One leaf measurement's outcome, for the table and the assertions. */
@@ -965,7 +1284,7 @@ class ParkourReachIT {
 	 */
 	private static Case step(String name, boolean sprint) {
 		return new Case(name, Shape.STRAIGHT, 0, 1, 1, null, false, false, false, sprint, true, STEP_PRESS, false,
-				Double.NaN);
+				Double.NaN, false);
 	}
 
 	/**
@@ -989,12 +1308,13 @@ class ParkourReachIT {
 	/** A one- to three-block step down, walked or run off without jumping. */
 	private static Case fall(String name, int drop, boolean sprint) {
 		return new Case(name, Shape.STRAIGHT, 0, 1, -drop, null, false, false, false, sprint, false, TAKE_OFF, false,
-				Double.NaN);
+				Double.NaN, false);
 	}
 
 	/** A flat lane, held at one pace: {@code bunny} jumps every grounded tick. */
 	private static Case ground(String name, boolean sprint, boolean bunny) {
-		return new Case(name, Shape.RUN, 0, 1, 0, null, false, false, false, sprint, false, TAKE_OFF, bunny, LANE);
+		return new Case(name, Shape.RUN, 0, 1, 0, null, false, false, false, sprint, false, TAKE_OFF, bunny, LANE,
+				false);
 	}
 
 	private static Result run(BotRoster roster, Structure structure, Case aCase, int round) throws Exception {
@@ -1040,7 +1360,7 @@ class ParkourReachIT {
 					+ (speed == null ? "" : ", " + fmt(speed.steady()) + " b/t after " + speed.rampTicks() + " ticks")
 					+ ", " + drive.ticks + " ticks");
 			return new Result(aCase, round, outcome, flight, drive.ticks, speed, headTick, headBlocks,
-					List.copyOf(drive.trace));
+					List.copyOf(drive.trace), aCase.shape() == Shape.HANG ? hangRow(drive) : null);
 		} finally {
 			var runner = bot;
 			var listener = watched;
@@ -1114,6 +1434,13 @@ class ParkourReachIT {
 		int offTick;
 		/** Whether the body has been off the ground since the key went down. */
 		boolean airborne;
+		/** The tick a hang run pressed jump at the rung, -1 while it still climbs. */
+		int hangPress = -1;
+		/** The feet the hang's leap started from. */
+		double hangY = Double.NaN;
+		/** The first tick past the press with the body on a floor again, and its z. */
+		int touchTick = -1;
+		double touchCarryZ = Double.NaN;
 		/** The jump the run measured: the first flight past the take-off cell. */
 		Flight flight;
 		int releaseAt = -1;
@@ -1179,9 +1506,13 @@ class ParkourReachIT {
 			if (releaseAt < 0) {
 				drive(here, onGround, along);
 			}
-			if (flight == null && airborne && off != null && onGround && !above(structure, here, PIT)) {
+			if (flight == null && airborne && off != null && onGround && !above(structure, here, PIT)
+					&& (aCase.shape() != Shape.HANG || hangSettled(here))) {
 				// The body has touched down on a deck again: the jump is over, and so is
-				// the run. Touching the pit first is a miss, not a landing.
+				// the run. Touching the pit first is a miss, not a landing. A hang run
+				// waits for a settled footing: its leap grazes the shelf's edge, grounded
+				// for a tick with its feet still above the shelf's top (PathWalkerIT's
+				// trace), and the flight is not over there.
 				landed(here);
 				releaseAt = ticks + SETTLE_TICKS;
 				bot.setForward(false);
@@ -1215,6 +1546,10 @@ class ParkourReachIT {
 					bot.setSprint(false);
 					bot.setJump(false);
 				}
+				return;
+			}
+			if (aCase.shape() == Shape.HANG) {
+				driveHang(here, onGround);
 				return;
 			}
 			if (aCase.shape() == Shape.CLIMB) {
@@ -1265,6 +1600,87 @@ class ParkourReachIT {
 		}
 
 		/**
+		 * The hang run, one bot per tick, on the main thread: while the body stands on
+		 * the pedestal it climbs the way the walker's traces show it climb — forward
+		 * pressed into the wall, the jump key not held, for a ladder and a vine alike.
+		 * A vine starts at the flush rest its good climbs end at, and a round that
+		 * wedges in the wall behind the plate is seated back. The leap is pressed the
+		 * tick the feet reach the top rung's level and the body hangs there, off the
+		 * ground (or has climbed past it): forward held, the sprint key as the pace
+		 * asks, the yaw aimed straight at the landing, and the jump key — fresh that
+		 * tick — held exactly while the body is inside the column's cell and cut the
+		 * tick its feet leave it: {@code PathWalker}'s rung press. Then nothing changes
+		 * until the feet find a settled footing at or below the landing's top: a leap
+		 * that grazes the shelf's edge and springs off it is still flying.
+		 */
+		private void driveHang(Location here, boolean onGround) {
+			var dz = here.getBlockZ() - structure.cz;
+			if (off == null) {
+				bot.setLook(WALL_YAW, 0f);
+				bot.setHeading(WALL_YAW);
+				bot.setSneak(false);
+				// PathWalkerIT's rung-jump traces show both materials climbing with forward
+				// into the wall and no jump key: a vine rests against the wall proud of the
+				// column's centre, and the leap is measured from where it actually hangs.
+				// The one liberty is repair: on a rare round the sim slides the flush box
+				// past the plate into the solid cell behind, where it wedges grounded and
+				// no key frees it, so that round's bot is seated back on the flush rest
+				// to climb again. Nothing about the press or the flight changes.
+				bot.setForward(true);
+				bot.setSprint(false);
+				bot.setJump(false);
+				if (aCase.vine() && dz < 0) {
+					bot.player()
+							.teleport(new Location(structure.world, structure.cx + 0.5, FEET_Y, structure.cz + 0.3));
+				}
+				if (here.getY() >= HANG_EXIT - FEET_EPS && !onGround || here.getY() >= HANG_EXIT + 0.2) {
+					// The hang: feet at the top rung, the body off the ground in its cell.
+					off = here.clone();
+					offTick = ticks;
+					pressed = along(here);
+					hangPress = ticks;
+					hangY = here.getY();
+					airborne = true;
+					bot.setJump(true);
+					bot.setSprint(aCase.sprint());
+					bot.setLook(yaw, 0f);
+					bot.setHeading(yaw);
+				}
+				return;
+			}
+			bot.setForward(true);
+			bot.setSprint(aCase.sprint());
+			bot.setJump(dz == 0);
+			bot.setLook(yaw, 0f);
+			bot.setHeading(yaw);
+			if (dz >= 1 && onGround && hangSettled(here) && touchTick < 0) {
+				// The first settled footing past the column's face: the leap's end,
+				// wherever it landed (the shelf for a made gap, the pit floor for a
+				// missed one). A tick of ground with the feet still above the landing's
+				// level is the leap grazing the shelf's edge, not a landing.
+				touchTick = ticks;
+				touchCarryZ = here.getZ();
+				ended = here.clone();
+			}
+		}
+
+		/**
+		 * @return whether this grounded tick ends a hang leap: the feet stand on or
+		 *         below the landing's top face. The leap can graze the shelf's edge —
+		 *         grounded a tick with its feet still above it, as PathWalkerIT's own
+		 *         trace shows, with the body leaning on the corner — and that is not
+		 *         the end of the flight: it walks, or falls, from there.
+		 */
+		private boolean hangSettled(Location here) {
+			return here.getY() <= landingFeet(aCase);
+		}
+
+		/** The run's distance along the leap line, from the spawn. */
+		private double along(Location here) {
+			return (here.getX() - from.getX()) * ux + (here.getZ() - from.getZ()) * uz;
+		}
+
+		/**
 		 * Ends the measurement with the flight that just finished, if it left the
 		 * take-off cell.
 		 */
@@ -1290,7 +1706,7 @@ class ParkourReachIT {
 		 */
 		private boolean past(int dx, int dz) {
 			return switch (aCase.shape()) {
-				case STRAIGHT, CLIMB -> dz >= 1;
+				case STRAIGHT, CLIMB, HANG -> dz >= 1;
 				case DIAGONAL, NEO, WINDOW -> dx >= 1 || dz >= 1;
 				case SHALLOW -> dx >= 1;
 				case RUN -> false;
@@ -1350,7 +1766,7 @@ class ParkourReachIT {
 	/** @return whether the bot ended past the landing's near faces */
 	private static boolean onLanding(Case aCase, int dx, int dz) {
 		return switch (aCase.shape()) {
-			case STRAIGHT, CLIMB -> dz >= aCase.dz();
+			case STRAIGHT, CLIMB, HANG -> dz >= aCase.dz();
 			case DIAGONAL, NEO, WINDOW -> dx >= aCase.dx() && dz >= aCase.dz();
 			case SHALLOW -> dx >= aCase.dx();
 			case RUN -> true;
@@ -1359,17 +1775,26 @@ class ParkourReachIT {
 
 	/** @return the feet level of the landing cell */
 	private static int landingFeet(Case aCase) {
-		return (aCase.shape() == Shape.CLIMB ? CLIMB_EXIT : FEET_Y) + aCase.rise();
+		var base = switch (aCase.shape()) {
+			case CLIMB -> CLIMB_EXIT;
+			case HANG -> HANG_EXIT;
+			default -> FEET_Y;
+		};
+		return base + aCase.rise();
 	}
 
 	/** @return the feet level the jump starts from */
 	private static double takeOffFeet(Case aCase) {
-		return aCase.shape() == Shape.CLIMB ? CLIMB_EXIT : FEET_Y + (aCase.slab() ? 0.5 : 0);
+		return switch (aCase.shape()) {
+			case CLIMB -> CLIMB_EXIT;
+			case HANG -> HANG_EXIT;
+			default -> FEET_Y + (aCase.slab() ? 0.5 : 0);
+		};
 	}
 
 	/**
 	 * @return where the bot starts: at the far end of the runway facing the
-	 *         landing, or in the ladder column's foot
+	 *         landing, or on the ladder column's foot
 	 */
 	private static Location start(Structure structure, Case aCase) {
 		var from = switch (aCase.shape()) {
@@ -1377,6 +1802,17 @@ class ParkourReachIT {
 			case DIAGONAL -> new double[]{-(RUNWAY + 1), -(RUNWAY + 1)};
 			case SHALLOW -> new double[]{-(RUNWAY + 2), -2};
 			case CLIMB -> new double[]{0, 0};
+			case HANG -> aCase.vine()
+					// A vine's block carries no collision: from the column's centre the
+					// walk to the wall's plate is a knife's edge the fake client's sim
+					// crosses badly on some rounds, sliding the box into the solid cell
+					// behind the plate, where it wedges grounded and no key frees it.
+					// The bot starts at the flush rest the good climbs end at instead,
+					// and the drive below seats it back if a round wedges anyway. A
+					// ladder's plate does stop the body: it starts in the column's
+					// centre, as the walker does.
+					? new double[]{0, -0.2}
+					: new double[]{0, 0};
 			case WINDOW -> {
 				// The run comes in on the window's line, nine cells back from its corner.
 				var n = Math.hypot(aCase.dx(), aCase.dz());
@@ -1408,6 +1844,7 @@ class ParkourReachIT {
 			case SHALLOW -> faces(structure, aCase);
 			case NEO -> neo(structure, aCase);
 			case CLIMB -> climb(structure, aCase);
+			case HANG -> hangRung(structure, aCase);
 			case WINDOW -> window(structure, aCase);
 			case RUN -> lane(structure);
 		}
@@ -1514,6 +1951,43 @@ class ParkourReachIT {
 	}
 
 	/**
+	 * The hang jump's column, as {@code PathWalkerIT.climbJumpOff} stands it: a
+	 * three-rung ladder (or a vine fastened to the wall) on a single pedestal
+	 * against a wall stub, the body's leap line boxed in by walls at the sides, and
+	 * the landing shelf over the void from cell {@code dz} — its top at the top
+	 * rung's level for a level landing, one or two below for the lower ones.
+	 * Nothing but the leap reaches the shelf: the column's foot stands alone over
+	 * the pit, so the bot climbs to the hang and leaves from it.
+	 */
+	private static void hangRung(Structure structure, Case aCase) {
+		// The wall behind the rungs and the column's sides: the body leaves forward.
+		box(structure, -2, FLOOR_Y - 2, -2, 2, HANG_EXIT + 3, -1, DECK);
+		box(structure, -2, FLOOR_Y, 0, -2, HANG_EXIT + 3, 10, DECK);
+		box(structure, 2, FLOOR_Y, 0, 2, HANG_EXIT + 3, 10, DECK);
+		// The column's foot, and the rungs up to the hang.
+		box(structure, 0, FLOOR_Y, 0, 0, FLOOR_Y, 0, DECK);
+		var rung = aCase.vine()
+				? Material.VINE.createBlockData(data -> ((MultipleFacing) data).setFace(BlockFace.NORTH, true))
+				: rungFacing();
+		for (int y = FEET_Y; y <= HANG_EXIT; y++) {
+			placeData(structure, 0, y, 0, rung);
+		}
+		var level = landingFeet(aCase) - 1;
+		box(structure, -1, level, aCase.dz(), 1, level, 10, DECK);
+	}
+
+	/**
+	 * @return a ladder facing away from the wall behind it, as the walk's climb
+	 *         needs it: that wall is the rungs' support, and its face is where the
+	 *         climber's box meets the plate
+	 */
+	private static BlockData rungFacing() {
+		var data = (Ladder) Material.LADDER.createBlockData();
+		data.setFacing(BlockFace.SOUTH);
+		return data;
+	}
+
+	/**
 	 * Fills a box of one material, bounds inclusive, relative to the centre column.
 	 */
 	private static void box(Structure structure, int dx1, int y1, int dz1, int dx2, int y2, int dz2,
@@ -1533,6 +2007,14 @@ class ParkourReachIT {
 	private static Block block(Structure structure, int dx, int y, int dz, Material material) {
 		var block = structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz);
 		block.setType(material, false);
+		structure.placed.add(block);
+		return block;
+	}
+
+	/** Places one block state, relative to the centre column, tracked likewise. */
+	private static Block placeData(Structure structure, int dx, int y, int dz, BlockData data) {
+		var block = structure.world.getBlockAt(structure.cx + dx, y, structure.cz + dz);
+		block.setBlockData(data, false);
 		structure.placed.add(block);
 		return block;
 	}
