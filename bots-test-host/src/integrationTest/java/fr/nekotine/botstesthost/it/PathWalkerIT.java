@@ -1318,9 +1318,15 @@ class PathWalkerIT {
 	}
 
 	@Test
-	void aHoleBesideTheLineAndAPillarOnItAreWalkedRound() throws Exception {
-		// The straight line runs through block (0, 0) and passes 0.7 block from (-3,
-		// -1).
+	void theBotHopsTheHoleBesideTheLineAndWalksRoundAPillarOnIt() throws Exception {
+		// The straight line runs through (0, 0) and passes 0.7 block from the hole at
+		// (-3, -1); the 3-high pillar on the line forces the way round. Story 7.16's P2
+		// prices every move by its measured travel time and lets the faster win: the
+		// (2,1) diagonal that flies the lone hole costs its 11-tick flight plus a cut
+		// corner — 1.236 cells of demand, inside the 1.85 a walking jump reaches — and
+		// beats the walked L (14.03 against 14.07). The server made that hop: the body
+		// crosses only the pit's corner, so its feet never drop below the deck. The
+		// hole is hopped, not walked round; what must never happen is falling into it.
 		var run = roomWalk(s -> {
 			s.world.getBlockAt(s.cx - 3, FLOOR_Y, s.cz - 1).setType(Material.AIR, false);
 			s.fill(0, FEET_Y, 0, 0, FEET_Y + 2, 0);
@@ -1328,10 +1334,14 @@ class PathWalkerIT {
 		});
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
 		assertTrue(run.toGoal() <= 0.5, "arrived away from the goal: " + run.end());
+		// Hopping across is allowed; a tick whose feet block sits in the hole below the
+		// deck is the bot falling in. roomWalk has already failed on any
+		// PlayerFailMoveEvent.
 		var structure = structure();
 		try {
-			var hole = run.feet().stream().filter(p -> p.x() == structure.cx - 3 && p.z() == structure.cz - 1).toList();
-			assertEquals(List.of(), hole, "stood over the hole: " + run.feet());
+			var fellIn = run.feet().stream()
+					.filter(p -> p.x() == structure.cx - 3 && p.z() == structure.cz - 1 && p.y() < FEET_Y).toList();
+			assertEquals(List.of(), fellIn, "fell into the hole it should hop: " + run.feet());
 		} finally {
 			clear(structure);
 		}
