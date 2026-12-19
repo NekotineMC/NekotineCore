@@ -28,6 +28,7 @@ import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
+import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,6 +45,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Scaffolding;
+import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.EventHandler;
@@ -3100,15 +3102,17 @@ class PathWalkerIT {
 	// walking pace cannot make leaves the bot on its take-off, never fallen.
 
 	/**
-	 * A parkour walk: the walker's phases, the moves of the searched path, its
+	 * A parkour walk: the walker's phases, the moves of the searched path with the
+	 * take-off code its hint records beside each hop
+	 * ({@link HintedPathResult#parkourTakeOff}, Story 7.16's review, W5), its
 	 * points and the bot's health before and after, relative to the centre column
 	 * ({@code x} and {@code z}), with the lowest feet level reached, the number of
 	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven,
 	 * the jump key it held, whether the server had it on the ground, and what the
 	 * walker answered on that same tick, and the tick-by-tick trace of the walk.
 	 */
-	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Point> points, double lowestFeet,
-			Point end, double healthBefore, double healthAfter, int fails, List<Location> locations,
+	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Integer> takeOffs, List<Point> points,
+			double lowestFeet, Point end, double healthBefore, double healthAfter, int fails, List<Location> locations,
 			List<Boolean> jumpHeld, List<Boolean> grounded, List<WalkStatus> statuses, String trace) {
 	}
 
@@ -3136,8 +3140,10 @@ class PathWalkerIT {
 			var path = find(from, to, searchPace);
 			var hinted = assertInstanceOf(HintedPathResult.class, path);
 			var moves = new ArrayList<PathMove>();
+			var takeOffs = new ArrayList<Integer>();
 			for (int i = 0; i < path.getPoints().size(); i++) {
 				moves.add(hinted.getMove(i));
+				takeOffs.add(hinted.parkourTakeOff(i));
 			}
 			register(events);
 			var health = new double[1];
@@ -3166,7 +3172,7 @@ class PathWalkerIT {
 									i, w.statuses.get(i), l.getX(), l.getY(), l.getZ(), l.getYaw(), w.sprinting.get(i),
 									w.jumpHeld.get(i), w.grounded.get(i)));
 				}
-				return new Parkour(w.phases(), moves, points, Math.min(lowest, end.getY()),
+				return new Parkour(w.phases(), moves, takeOffs, points, Math.min(lowest, end.getY()),
 						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
 						health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
 						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), List.copyOf(w.statuses), trace.toString());
@@ -3748,5 +3754,112 @@ class PathWalkerIT {
 		var run = parkourWalk(s -> leafPlate(s, 0, 2), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 2), Pace.WALK,
 				Pace.WALK);
 		assertNoHopOffered(run, "leaf plate across a 2-block gap at WALK");
+	}
+
+	// Story 7.16's review W5 (IT): the leaf a hop takes off from. The search
+	// charges
+	// a take-off standing on an open trapdoor's plate by the side the panel is
+	// nailed
+	// to - the edge the body comes from loses the floor
+	// ParkourReach.NEAR_TAKE_OFF_BACK
+	// blocks early, a far or side one leaves the flight where a full block's is -
+	// and
+	// records that side in the hint beside the hop (0 block, 1 far, 2 near, 3 side)
+	// for the walker to seam the hop inside the plate's band. These rows put the
+	// plate
+	// at the take-off of a water crossing, where the stride is a PARKOUR one rather
+	// than B6b's plain gap jump, and read the code off the path that was walked.
+	// Paper
+	// nails an open trapdoor's panel to the edge opposite its facing (the readings
+	// BlockModelTest's shapes and ParkourReachIT's W5M collision strips fix), so
+	// for
+	// the hop running +z from the lane: facing south is the near, entry edge,
+	// facing
+	// north the far one, and facing west a side.
+
+	/**
+	 * A lane three wide along dz -10 to -2 ending at a take-off row of stone at dx
+	 * ±1 with an open oak trapdoor leaf (bottom half, the given facing) at dx 0, a
+	 * 2-cell water crossing at dz 0 to 1 in a basin sealed with stone below and
+	 * beside, and a landing bank of stone from dz 2: searched at FASTEST from (0,
+	 * {@code FEET_Y}, -5) to (0, {@code FEET_Y}, 2), the leaf is the only take-off
+	 * and the hop over the water the only crossing - the water cells keep a plain
+	 * gap jump from being offered, so the stride carries the hint's take-off code.
+	 */
+	private static void leafTakeOff(Structure structure, BlockFace facing) {
+		var leaf = (TrapDoor) Bukkit.createBlockData("minecraft:oak_trapdoor");
+		leaf.setFacing(facing);
+		leaf.setOpen(true);
+		var water = Bukkit.createBlockData("minecraft:water");
+		structure.fill(-1, FLOOR_Y, -10, 1, FLOOR_Y, -2);
+		structure.fill(-1, FLOOR_Y, -1, 1, FLOOR_Y, 1);
+		structure.fill(-1, FLOOR_Y - 1, -1, 1, FLOOR_Y - 1, 1);
+		structure.fill(-1, FLOOR_Y, 2, 1, FLOOR_Y, 10);
+		place(structure, 0, FLOOR_Y, 0, water);
+		place(structure, 0, FLOOR_Y, 1, water);
+		place(structure, 0, FLOOR_Y, -1, leaf);
+	}
+
+	/**
+	 * The take-off the search recorded beside the run's one PARKOUR stride: the
+	 * hint's {@link HintedPathResult#parkourTakeOff} at the hop's index, one of
+	 * {@link ParkourReach#TAKE_OFF_BLOCK} and its plate codes.
+	 */
+	private static void assertRecordedTakeOff(Parkour run, int code, String what) {
+		int hop = -1;
+		for (int i = 1; i < run.moves().size(); i++) {
+			if (run.moves().get(i) == PathMove.PARKOUR) {
+				assertEquals(-1, hop, what + ": two PARKOUR strides: " + run);
+				hop = i;
+			}
+		}
+		assertTrue(hop >= 0, what + ": no PARKOUR stride: " + run);
+		assertEquals(code, run.takeOffs().get(hop), what + ": the hop recorded another take-off: " + run);
+	}
+
+	@Test
+	void theBotHopsOffANearLeafPlateAcrossTheWaterAtFastestPace() throws Exception {
+		// The panel nailed to the edge the body steps onto the leaf from: the search
+		// charges the stride the plate's back-off and records the near code, and the
+		// walker seams the hop inside the band - the key goes down on a tick the
+		// server still had the bot on the ground, not after the fall had begun. That
+		// early leaving carries the arc a stride: over a plain bank with no leaf band
+		// to brake in, the bot comes down arrived a cell past the goal block, the
+		// crossing made and nothing under it missed.
+		var run = parkourWalk(s -> leafTakeOff(s, BlockFace.SOUTH), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 2),
+				Pace.FASTEST, Pace.FASTEST);
+		assertRecordedTakeOff(run, ParkourReach.TAKE_OFF_NEAR_PLATE, "near leaf take-off across water at FASTEST");
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(),
+				"near leaf take-off across water at FASTEST: not arrived: " + run);
+		assertEquals(0, run.end().x(), "the landing left the bank's column: " + run);
+		assertTrue(run.end().z() >= 2, "never crossed the water: " + run);
+		assertTrue(run.lowestFeet() >= FEET_Y - 0.01, "fell to " + run.lowestFeet() + ": " + run);
+		assertEquals(run.healthBefore(), run.healthAfter(), 1e-3, "health changed: " + run);
+		assertEquals(0, run.fails(), "PlayerFailMoveEvent fired: " + run);
+		int leap = run.jumpHeld().indexOf(true);
+		assertTrue(leap > 0, "no jump was pressed for the hop: " + run);
+		assertTrue(run.grounded().get(leap - 1), "the jump did not leave the ground: " + run);
+	}
+
+	@Test
+	void theBotHopsOffAFarLeafPlateAcrossTheWaterAtFastestPace() throws Exception {
+		// The panel across the edge the body leaps over: it charges nothing a full
+		// block does not, records the far code, and leaves the walker's seam at the
+		// plain GAP_TAKEOFF - a clean hop onto the bank.
+		var run = parkourWalk(s -> leafTakeOff(s, BlockFace.NORTH), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 2),
+				Pace.FASTEST, Pace.FASTEST);
+		assertParkourWalk(run, "far leaf take-off across water at FASTEST", new Point(0, FEET_Y, 2), true);
+		assertRecordedTakeOff(run, ParkourReach.TAKE_OFF_FAR_PLATE, "far leaf take-off across water at FASTEST");
+	}
+
+	@Test
+	void theBotHopsOffASideLeafPlateAcrossTheWaterAtFastestPace() throws Exception {
+		// The panel along the lane's side (nailed east, facing west): neither edge of
+		// the hop's line, the side code, and the straight flight holds the plate's
+		// band to the plain seam and lands on the bank.
+		var run = parkourWalk(s -> leafTakeOff(s, BlockFace.WEST), new Point(0, FEET_Y, -5), new Point(0, FEET_Y, 2),
+				Pace.FASTEST, Pace.FASTEST);
+		assertParkourWalk(run, "side leaf take-off across water at FASTEST", new Point(0, FEET_Y, 2), true);
+		assertRecordedTakeOff(run, ParkourReach.TAKE_OFF_SIDE_PLATE, "side leaf take-off across water at FASTEST");
 	}
 }
