@@ -215,6 +215,25 @@ public final class SwimReach {
 	 */
 	public static final int AIR_GAIN_PER_TICK = 4;
 
+	/**
+	 * How far below a bank's top the walker dips its feet before it rides the wall
+	 * kick up (Story 7.17's Package W0b): deep enough that the kick's gate
+	 * ({@link #STEP_KICK}'s probe at bank top minus 0.6) opens with room under it,
+	 * short enough that a dip still breathes. <em>Provisional</em>: this is the
+	 * package's first guess at the depth, not an M1b measurement — package M1c
+	 * re-measures it against the bank rows with W0b in the walker.
+	 */
+	public static final double EXIT_DIP = 1.6;
+
+	/**
+	 * How many dip-and-rise attempts the walker makes at one bank before it gives
+	 * up STUCK (Story 7.17's Package W0b): three rounds of kick, which is what the
+	 * M1b bank rows watched before a never-climbed round was clearly bobbed out.
+	 * <em>Provisional</em>: M1b counted outcomes per round, not per attempts —
+	 * package M1c measures how many tries a climbable bank really needs.
+	 */
+	public static final int EXIT_TRIES = 3;
+
 	private SwimReach() {
 	}
 }
