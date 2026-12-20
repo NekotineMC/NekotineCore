@@ -4994,12 +4994,17 @@ class AStarSearchTest {
 		assertNoDiagonalHop(diagonalGap(2, 2).set(Cell.LIQUID, 2, 3, 2, 2, 3, 2), "water over a swept column's head");
 	}
 
-	// Story 7.17's package S2a: the water's surface. A feet cell of liquid with
-	// plain air over its head, standing on more water or on a floor, is a surface
-	// cell: swum (deep) or waded (a block over its own floor) on same-level
-	// moves, entered and left straight, crossed diagonally, at the speeds
-	// SwimReach measured. A floating body steps up from no water and drops into
-	// none, and no move starts below the surface or lands in it.
+	// Story 7.17's packages S2a and S2b: the water's surface. A feet cell of
+	// liquid with plain air over its head, standing on more water or on a floor,
+	// is a surface cell: swum (deep) or waded (a block over its own floor) on
+	// same-level moves, entered and left straight, crossed diagonally, at the
+	// speeds SwimReach measured. Package S2b joins a pool's two ends to that
+	// model: a body walking off a bank drops straight down onto a surface cell
+	// one to MAX_DROP levels under it, costed the dry fall, and climbs up out of
+	// the surface onto a bank whose floor stands up to SwimReach.BANK_RISE_MAX
+	// above the water, costed the walker's dip-and-rise. A floating body still
+	// takes no jump off the water or into it, and neither new move crosses the
+	// surface diagonally.
 
 	/** The pace's swum block: {@link SwimReach}'s deep-surface speed, costed. */
 	private static double swim(Pace pace) {
@@ -5237,25 +5242,249 @@ class AStarSearchTest {
 		assertFalse(refused.reached(), "the diagonal swam past its side column: " + points(refused));
 	}
 
+	/**
+	 * The sunk pool: banks a level above their water, a trench of wade-deep surface
+	 * cells wall to wall and wider than the widest gap jump, from (1, 2, 0) at one
+	 * bank's top to (1, 2, 7) at the other (Story 7.17's package S2b).
+	 */
+	private static Grid sunkPool() {
+		return new Grid(2, 7).solid(0, 1, 0, 2, 1, 1).solid(0, 1, 6, 2, 1, 7).set(Cell.LIQUID, 0, 1, 2, 2, 1, 5);
+	}
+
+	/**
+	 * What the walker's dip-and-rise costs the search: the slowest stand
+	 * {@link SwimReach} measured, at every pace (package S2b).
+	 */
+	private static double exitCost() {
+		return SwimReach.EXIT_STAND_TICKS * AStarSearch.TICK;
+	}
+
 	@Test
-	void aSurfaceOneLevelUnderTheBanksIsNotReached() {
-		// Banks one level above their pool: the surface cells exist (water at the
-		// trench's floor, air for their heads) but sit a block under the bank a
-		// body walks, and the swim's moves are same-level only — a step down into
-		// water is a drop, and a drop is Story 7.17's package S2b. The trench
-		// spans the grid wall to wall and is wider than the widest gap jump, so
-		// there is no other way, and none is taken at any pace.
-		var sunk = new Grid(2, 7).solid(0, 1, 0, 2, 1, 1).solid(0, 1, 6, 2, 1, 7).set(Cell.LIQUID, 0, 1, 2, 2, 1, 5);
+	void aSurfaceOneLevelUnderTheBanksIsReachedByADropAndAClimb() {
+		// Banks one level above their pool (package S2b): the body walks off the
+		// bank straight down onto a surface cell, swims the trench, and climbs the
+		// bank out — the trench spans the grid wall to wall and is wider than the
+		// widest gap jump, so no other road exists at any pace, and this is the
+		// price of this one.
+		var sunk = sunkPool();
 		var from = new Point(1, 2, 0);
 		var to = new Point(1, 2, 7);
 		for (var pace : Pace.values()) {
-			var result = search(sunk, PathRule.ANY, pace, from, to);
+			var result = search(sunk, PathRule.ANY, pace, from, to, 1.0);
 			var message = "the sunk pool at " + pace + ": " + points(result) + " " + List.of(result.moves());
-			assertFalse(result.reached(), message);
-			assertFalse(List.of(result.moves()).contains(PathMove.SWIM), message);
-			assertFalse(points(result).stream().anyMatch(p -> p.z() >= 2 && p.z() <= 5 && p.y() == 1),
-					"the body stood in the sunken pool: " + points(result));
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(from, new Point(1, 2, 1), new Point(1, 1, 2), new Point(1, 1, 3), new Point(1, 1, 4),
+					new Point(1, 1, 5), new Point(1, 2, 6), to), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.DROP, PathMove.SWIM, PathMove.SWIM,
+					PathMove.SWIM, PathMove.STEP_UP, PathMove.WALK), List.of(result.moves()), message);
+			assertEquals(2 * walk(pace) + dropCost(1, false, pace) + 3 * wade(pace) + exitCost(), result.cost(), 1e-9,
+					"the sunk pool's cost at " + pace);
 		}
+	}
+
+	/**
+	 * A bank of {@code bank} courses at z 0..1 (x 0..2) beside a two-cell pool
+	 * whose surface sits at y 1 over its own floor: a body stands on the bank's top
+	 * at y {@code bank + 1}, and the pool's only way in is off that bank (Story
+	 * 7.17's package S2b).
+	 */
+	private static Grid dropPool(int bank) {
+		return new Grid(0, 0, 0, 2, 4).solid(0, 1, 0, 2, bank, 1).set(Cell.LIQUID, 0, 1, 2, 2, 1, 3);
+	}
+
+	@Test
+	void aStraightDropOffABankEndsOnTheWaterUnderIt() {
+		// The drop loop ends on a surface cell at 1, 2 and 3 blocks under the
+		// bank's top, exactly as it ends on a floor, and costs the dry fall of the
+		// same height, whatever the water. Nothing else reaches the pool here: the
+		// trench spans the grid and no jump takes the body over it.
+		for (int drop = 1; drop <= AStarSearch.MAX_DROP; drop++) {
+			var result = search(dropPool(drop), PathRule.ANY, Pace.WALK, new Point(1, drop + 1, 1), new Point(1, 1, 2),
+					1.0);
+			var message = "the drop into water " + drop + " below: " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(new Point(1, drop + 1, 1), new Point(1, 1, 2)), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()), message);
+			assertEquals(dropCost(drop, false, Pace.WALK), result.cost(), 1e-9, message);
+		}
+	}
+
+	@Test
+	void aPoolDeeperThanTheDropEndsNoFall() {
+		// Water four levels under the bank's top: the drop loop runs out above it
+		// and the pool catches nothing — what falls into a deeper pool is Story
+		// 7.19's. The trench spans the grid, so the goal stays unreached.
+		var result = search(dropPool(4), PathRule.ANY, Pace.WALK, new Point(1, 5, 1), new Point(1, 1, 2), 1.0);
+		assertFalse(result.reached(), "the body fell four blocks into the pool: " + points(result));
+	}
+
+	@Test
+	void aBankOneLevelAboveTheWaterIsClimbedOutOf() {
+		// The lane's pool cell beside a one-block wall: the bank's floor stands
+		// +1.0 over the bottom of the top water block, within SwimReach.BANK_RISE_MAX,
+		// and the body rises onto it — the walker's dip-and-rise, hinted STEP_UP
+		// and costed SwimReach.EXIT_STAND_TICKS at every pace, the ticks of the
+		// manoeuvre not being the pace's own.
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).solid(0, 1, 1, 0, 1, 4);
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 2, 1);
+		for (var pace : Pace.values()) {
+			var result = search(lane, PathRule.ANY, pace, from, to, 1.0);
+			var message = "the +1.0 bank at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(from, to), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.STEP_UP), List.of(result.moves()), message);
+			assertEquals(exitCost(), result.cost(), 1e-9, message);
+		}
+	}
+
+	@Test
+	void aBankHalfABlockAboveTheWaterIsClimbedOutOf() {
+		// The same bank with a bottom slab laid over its course: the floor's top
+		// stands at +1.5, exactly SwimReach.BANK_RISE_MAX, and the body's feet at
+		// +2 on it. A slab's cell holds no faces to cross, so the rise through its
+		// level asks nothing more than the block's own.
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).solid(0, 1, 1, 0, 1, 4)
+				.shape(BlockModelTest.BOTTOM_SLAB, 0, 2, 1);
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 3, 1);
+		var result = search(lane, PathRule.ANY, Pace.FASTEST, from, to, 1.0);
+		var message = "the +1.5 bank: " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertEquals(List.of(from, to), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.STEP_UP), List.of(result.moves()), message);
+		assertEquals(exitCost(), result.cost(), 1e-9, message);
+	}
+
+	@Test
+	void aBankTwoLevelsAboveTheWaterIsNotClimbedOutOf() {
+		// Two courses of bank: the floor's top at +2.0 stands over what the
+		// dip-and-rise ever reached — {@code SwimReachIT}'s rows never stood the
+		// body on 2.0 — and a floating body has no other move: the pool is its
+		// world and the wall above its bank nothing to climb.
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).solid(0, 1, 1, 0, 2, 4);
+		var result = search(lane, PathRule.ANY, Pace.FASTEST, new Point(0, 1, 0), new Point(0, 3, 1), 1.0);
+		assertFalse(result.reached(), "the body climbed a +2.0 bank: " + points(result));
+	}
+
+	@Test
+	void aBankOverWhoseFloorNothingStandsIsNotClimbedOutOf() {
+		// The bank's course is a top slab at exactly the +1.0 the rule asks, but
+		// the cell it would stand the body in is solid and so is the one above it:
+		// the rise wants a standable target, head room and all, like every move.
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).shape(BlockModelTest.TOP_SLAB, 0, 1, 1).solid(0, 2,
+				1, 0, 3, 4);
+		var result = search(lane, PathRule.ANY, Pace.FASTEST, new Point(0, 1, 0), new Point(0, 2, 1), 1.0);
+		assertFalse(result.reached(), "the body climbed where it could not stand: " + points(result));
+	}
+
+	@Test
+	void aBankWhoseFloorIsAnOpenTrapdoorLeafIsNotClimbedOutOf() {
+		// A non-climbable plate is a floor to holds and its top stands at the
+		// climb's own +1.0 — but PathWalker's isBank reads the block under the
+		// point as a plain Kind.FLOOR and refuses a point standing on a plate,
+		// which is where a body was aimed: it never arms the dip-and-rise there,
+		// so no exit is offered. The water under the leaf's cell keeps the body
+		// from standing up into a jump of its own: the goal is unreached (the
+		// bank is a solid floor only, package S2b's review).
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1)
+				.shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 0, 1, 1);
+		var result = search(lane, PathRule.ANY, Pace.FASTEST, new Point(0, 1, 0), new Point(0, 2, 1), 1.0);
+		assertFalse(result.reached(), "the body rose out of the water onto a leaf: " + points(result));
+	}
+
+	@Test
+	void aBankWhoseFloorIsScaffoldingIsNotClimbedOutOf() {
+		// The same course reads as scaffolding, which holds counts as a floor at
+		// the climb's own +1.0 too — but a scaffold reads Kind.SCAFFOLD, a body
+		// hangs in it rather than standing a bank, and PathWalker's isBank never
+		// arms the dip-and-rise under it. As in the leaf's row, the water under
+		// the course leaves the body no cell to stand and jump from, and the
+		// scaffold's top stays unreached.
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1).scaffold(0, 1,
+				1, 1);
+		var result = search(lane, PathRule.ANY, Pace.FASTEST, new Point(0, 1, 0), new Point(0, 2, 1), 1.0);
+		assertFalse(result.reached(), "the body rose out of the water onto a scaffold: " + points(result));
+	}
+
+	@Test
+	void aRuleThatForbidsTheBankLeavesNoExitOutOfTheWater() {
+		// The climb is relaxed like any move, so the rule is asked of its target:
+		// a rule that forbids the bank's cells leaves the body floating, over the
+		// same pool and bank that were climbed a test ago.
+		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).solid(0, 1, 1, 0, 1, 4);
+		var rule = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return y < 2;
+			}
+		};
+		var result = search(lane, rule, Pace.FASTEST, new Point(0, 1, 0), new Point(0, 2, 1));
+		assertFalse(result.reached(), "the climb ignored its rule: " + points(result));
+	}
+
+	@Test
+	void aDiagonalDropNeverEndsOnTheWater() {
+		// The bank's corner over the pool's diagonal cell: only the straight drop
+		// ends on a surface, as a diagonal fall wants its whole column open. The
+		// goal is reached — stepped down beside the pool and swum into — but never
+		// by falling the corner.
+		var pool = new Grid(1, 4).set(Cell.LIQUID, 1, 1, 2, 1, 1, 2).solid(0, 1, 0, 0, 1, 1);
+		assertDetour(pool, PathRule.ANY, new Point(0, 2, 1), new Point(1, 1, 2),
+				"the body fell diagonally off the bank into the water");
+	}
+
+	@Test
+	void theJardinPondDropsInIsSwumUnderItsLeavesAndClimbedOut() {
+		// The Jardin's geometry at the whole of package S2b: water one block deep
+		// over its own floor, an open trapdoor's leaf over every cell (package S3's
+		// EDGE heads), and banks a level above the water at both ends (S2b's two
+		// moves): the body walks down off the bank onto a surface cell under a
+		// leaf, swims under the leaves, and climbs the far bank out. A course over
+		// the leaves' own tops, a bridge no body crosses, keeps the walk on the
+		// plates out of the way: the water is then the only road.
+		var pond = new Grid(2, 5).solid(0, 1, 0, 2, 1, 1).solid(0, 1, 4, 2, 1, 5).set(Cell.LIQUID, 0, 1, 2, 2, 1, 3)
+				.solid(0, 4, 2, 2, 4, 3);
+		for (int x = 0; x <= 2; x++) {
+			for (int z = 2; z <= 3; z++) {
+				pond.shape(BlockModelTest.OPEN_TRAPDOOR_WEST, x, 2, z);
+			}
+		}
+		var from = new Point(1, 2, 1);
+		var to = new Point(1, 2, 4);
+		var result = search(pond, PathRule.ANY, Pace.FASTEST, from, to, 1.0);
+		var message = "the leafy pond: " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertEquals(List.of(from, new Point(1, 1, 2), new Point(1, 1, 3), to), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.SWIM, PathMove.STEP_UP), List.of(result.moves()),
+				message);
+		assertEquals(dropCost(1, false, Pace.FASTEST) + wade(Pace.FASTEST) + exitCost(), result.cost(), 1e-9, message);
+	}
+
+	@Test
+	void theWayRoundIsTakenBeforeTheDropAndClimb() {
+		// The sunk pool again, the grid open past its west end: the drop, the
+		// wade and the climb price the crossing at 13 ticks and more against a
+		// walked block's one — the way round is cheaper, and the search walks it.
+		var grid = new Grid(6, 7).solid(0, 1, 0, 6, 1, 1).solid(0, 1, 6, 6, 1, 7).set(Cell.LIQUID, 0, 1, 2, 2, 1, 5);
+		var from = new Point(1, 2, 0);
+		var to = new Point(1, 2, 7);
+		var result = search(grid, PathRule.ANY, Pace.WALK, from, to, 1.0);
+		var message = "the way round the sunk pool: " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertFalse(List.of(result.moves()).contains(PathMove.SWIM), message);
+		assertFalse(points(result).stream().anyMatch(p -> p.x() <= 2 && p.y() == 1 && p.z() >= 2 && p.z() <= 5),
+				"the body crossed the water the way round: " + points(result));
+	}
+
+	@Test
+	void dropAndClimbPathsStayAdmissible() {
+		// The two package S2b moves price above the pace's cheapest block, so the
+		// octile bound stays a lower bound across them: the sunk pool the body now
+		// crosses, and the bank it drops, checked the way Story 7.16's PF-1 asks —
+		// every point of the way as its own start against its own subsearch.
+		assertAdmissible(sunkPool(), PathRule.ANY, new Point(1, 2, 0), new Point(1, 2, 7));
+		assertAdmissible(dropPool(2), PathRule.ANY, new Point(1, 3, 1), new Point(1, 1, 2));
 	}
 
 	@Test
@@ -5414,16 +5643,22 @@ class AStarSearchTest {
 		// refused.
 		// A 1-wide water lane (walls to north and south), the start under an open
 		// trapdoor
-		// whose plate stands on the west face, and the goal one block west across that
-		// face: no path reaches it. The same lane with the plate gone is swum, so it is
-		// the face, not the water, that blocks the move (Story 7.17's package S3).
+		// whose plate stands on the west face, and the goal one block west across
+		// that
+		// face. Since package S2b the west cell can be reached the long way, round
+		// the
+		// wall's top and down into the water, so the refusal reads on the moves: the
+		// path never steps from one cell to the other across the plate, while the
+		// same lane with the plate gone is swum straight — the face, not the water,
+		// blocks the move (Story 7.17's packages S3 and S2b).
 		var lane = new Grid(0, 0, 0, 3, 2).set(Cell.LIQUID, 0, 1, 1, 1, 1, 1).solid(0, 1, 0, 3, 1, 0).solid(0, 1, 2, 3,
 				1, 2);
 		lane.shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 1, 2, 1);
 		var from = new Point(1, 1, 1);
 		var to = new Point(0, 1, 1);
 		var plate = search(lane, PathRule.ANY, Pace.FASTEST, from, to);
-		assertFalse(plate.reached(), "the swim crossed the plate's face: " + points(plate));
+		assertTrue(plate.reached(), "the lane round the plate was not walked: " + points(plate));
+		assertFalse(hops(plate, from, to), "the swim crossed the plate's face: " + points(plate));
 		var clearLane = new Grid(0, 0, 0, 3, 2).set(Cell.LIQUID, 0, 1, 1, 1, 1, 1).solid(0, 1, 0, 3, 1, 0).solid(0, 1,
 				2, 3, 1, 2);
 		var swum = search(clearLane, PathRule.ANY, Pace.FASTEST, from, to, 1.0);
