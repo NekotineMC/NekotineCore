@@ -37,7 +37,10 @@ import org.junit.jupiter.api.Test;
  * leaves a column level or lower, a hop flies water only below its own body, a
  * band lands on a solid floor, and a pillar is a full wall; and its "R" refit:
  * a landing raised over the floor takes that rise off the reach, and the only
- * pillar a neo swings is the take-off's row, never its file.
+ * pillar a neo swings is the take-off's row, never its file. Story 7.17's
+ * package S2a: the water's surface is swum and waded on same-level moves at the
+ * speeds {@code SwimReach} measured, entered and left straight, crossed
+ * diagonally past side columns of their own.
  */
 class AStarSearchTest {
 
@@ -4984,6 +4987,286 @@ class AStarSearchTest {
 		assertNoDiagonalHop(diagonalGap(2, 2).set(Cell.LIQUID, 2, 3, 2, 2, 3, 2), "water over a swept column's head");
 	}
 
+	// Story 7.17's package S2a: the water's surface. A feet cell of liquid with
+	// plain air over its head, standing on more water or on a floor, is a surface
+	// cell: swum (deep) or waded (a block over its own floor) on same-level
+	// moves, entered and left straight, crossed diagonally, at the speeds
+	// SwimReach measured. A floating body steps up from no water and drops into
+	// none, and no move starts below the surface or lands in it.
+
+	/** The pace's swum block: {@link SwimReach}'s deep-surface speed, costed. */
+	private static double swim(Pace pace) {
+		double speed = pace == Pace.WALK ? SwimReach.SURFACE_SPEED : SwimReach.SWIM_SPEED;
+		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / speed;
+	}
+
+	/** The pace's waded block: the knee-deep speed, costed. */
+	private static double wade(Pace pace) {
+		double speed = pace == Pace.WALK ? SwimReach.WADE_SPEED : SwimReach.WADE_FAST_SPEED;
+		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / speed;
+	}
+
+	private static final Point POOL_FROM = new Point(1, 1, 0);
+
+	private static final Point POOL_GOAL = new Point(1, 1, 6);
+
+	/** The 3-lane pool along z: water two blocks deep at z 2..4, banks at y 1. */
+	private static Grid swimPool() {
+		return new Grid(2, 8).set(Cell.LIQUID, 0, 0, 2, 2, 1, 4);
+	}
+
+	/** The same three cells with water one block deep over its own floor. */
+	private static Grid wadeLane() {
+		return new Grid(2, 8).set(Cell.LIQUID, 0, 1, 2, 2, 1, 4);
+	}
+
+	/** Deep at z 2, knee-deep over its floor at z 3..4: a swim into a wade. */
+	private static Grid mixedLane() {
+		return new Grid(2, 8).set(Cell.LIQUID, 0, 0, 2, 2, 1, 2).set(Cell.LIQUID, 0, 1, 3, 2, 1, 4);
+	}
+
+	/**
+	 * The bank-walk into the pool, the four crossed cells, and the bank-walk out.
+	 */
+	private static final List<Point> POOL_LANE = List.of(new Point(1, 1, 0), new Point(1, 1, 1), new Point(1, 1, 2),
+			new Point(1, 1, 3), new Point(1, 1, 4), new Point(1, 1, 5), new Point(1, 1, 6));
+
+	private static final List<PathMove> POOL_MOVES = List.of(PathMove.START, PathMove.WALK, PathMove.SWIM,
+			PathMove.SWIM, PathMove.SWIM, PathMove.WALK, PathMove.WALK);
+
+	@Test
+	void aTwoDeepPoolIsEnteredSwumAndWalkedOutOfAtEveryPace() {
+		// The whole crossing on one level, hinted SWIM over the water and WALK on
+		// the banks, and it costs the water's blocks at the pace's measured speed:
+		// the entry, the two crossings, and the step out each swim one block. The
+		// read is at weight 1, the exact optimum, and the cost is the sum of the
+		// per-block prices (Story 7.17's package S2a).
+		for (var pace : List.of(Pace.WALK, Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(swimPool(), PathRule.ANY, pace, POOL_FROM, POOL_GOAL, 1.0);
+			var message = "the pool at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(POOL_LANE, points(result), message);
+			assertEquals(POOL_MOVES, List.of(result.moves()), message);
+			assertEquals(2 * walk(pace) + 4 * swim(pace), result.cost(), 1e-9, "the pool's cost at " + pace);
+			// The water really is the dearer road a block at this pace, or the detour
+			// rows below would have nothing to prefer.
+			assertTrue(swim(pace) > walk(pace), "swimming beat walking at " + pace);
+		}
+	}
+
+	@Test
+	void aLaneOneBlockDeepIsWadedAtTheWadingSpeed() {
+		// The same lane with its floor at the water's under-face: a standing body,
+		// head dry, at the pace's wade speed — the Sprint pace too.
+		for (var pace : Pace.values()) {
+			var result = search(wadeLane(), PathRule.ANY, pace, POOL_FROM, POOL_GOAL, 1.0);
+			var message = "the wade at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(POOL_LANE, points(result), message);
+			assertEquals(POOL_MOVES, List.of(result.moves()), message);
+			assertEquals(2 * walk(pace) + 4 * wade(pace), result.cost(), 1e-9, "the wade's cost at " + pace);
+			assertTrue(wade(pace) > walk(pace), "wading beat walking at " + pace);
+		}
+	}
+
+	@Test
+	void aSwimIntoAWadeCostsTheSlowerOfTheTwoCells() {
+		// Deep z 2, knee-deep z 3..4: the entry pays the swim, the move from the
+		// deep cell into a wade pays the deeper water's price (the swim's at every
+		// pace, which {@link SwimReach} measured slower), the wade's own crossing
+		// and the step out pay the wade.
+		for (var pace : Pace.values()) {
+			var result = search(mixedLane(), PathRule.ANY, pace, POOL_FROM, POOL_GOAL, 1.0);
+			var message = "the mixed lane at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(POOL_LANE, points(result), message);
+			assertEquals(POOL_MOVES, List.of(result.moves()), message);
+			assertTrue(swim(pace) > wade(pace), "deep water ran faster than the wade at " + pace);
+			assertEquals(2 * walk(pace) + 2 * swim(pace) + 2 * wade(pace), result.cost(), 1e-9,
+					"the mixed lane's cost at " + pace);
+		}
+	}
+
+	@Test
+	void aCheapDryDetourGoesRoundThePoolInsteadOfSwimmingIt() {
+		// A lake two rows deep from shore to shore, with open ground past its west
+		// end: at a walking pace the dry road round it costs 7 and no way through
+		// it costs less than 8.5, so even the weighted search's price (1.2 times
+		// the optimum) cannot buy the water back. The same lake at a sprinting
+		// pace swims the short crossing, so the row only asks Pace.WALK.
+		var lake = new Grid(-2, 0, 0, 4, 7).set(Cell.LIQUID, 0, 0, 3, 4, 1, 4);
+		var from = new Point(0, 1, 2);
+		var to = new Point(2, 1, 5);
+		var result = search(lake, PathRule.ANY, Pace.WALK, from, to);
+		var message = "the lake at WALK: " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertFalse(List.of(result.moves()).contains(PathMove.SWIM), message);
+		assertEquals(7 * walk(Pace.WALK), result.cost(), 1e-9, message);
+		assertFalse(points(result).stream().anyMatch(p -> p.z() >= 3 && p.z() <= 4 && p.x() >= 0),
+				"the path stood in the lake: " + points(result));
+	}
+
+	@Test
+	void aLavaPoolIsNeitherEnteredNorCrossed() {
+		// What the grid reads BLOCKED, not LIQUID - lava, a bubble column, the
+		// hazards - is no water at all: no surface cell, so no swim move enters it,
+		// and no gap column to fly, which a plain and a parkour gap both read
+		// open-or-water. The corridor is one lane wide, so the lane stays cut.
+		var lava = new Grid(0, 8).set(Cell.BLOCKED, 0, 0, 2, 0, 1, 4);
+		var from = new Point(0, 1, 1);
+		var to = new Point(0, 1, 5);
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var result = search(lava, PathRule.ANY, pace, from, to);
+			var message = "the lava lane at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertFalse(result.reached(), message);
+			assertFalse(points(result).stream().anyMatch(p -> p.z() >= 2 && p.z() <= 4), message);
+		}
+	}
+
+	@Test
+	void aRuleThatForbidsTheSurfaceIsNotEntered() {
+		// The rule is asked of every cell the swim enters: relax refuses the
+		// target, the entry included, so a body the Jardin keeps out of its pond
+		// paths around the grid instead of through it. The whole surface here is
+		// forbidden, and the goal past the pool is not reached.
+		var pool = swimPool();
+		var rule = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return !(y == 1 && z >= 2 && z <= 4);
+			}
+		};
+		var result = search(pool, rule, Pace.FASTEST, POOL_FROM, POOL_GOAL);
+		var message = "the forbidden surface: " + points(result) + " " + List.of(result.moves());
+		assertFalse(result.reached(), message);
+		assertFalse(points(result).stream().anyMatch(p -> p.y() == 1 && p.z() >= 2 && p.z() <= 4), message);
+	}
+
+	@Test
+	void aRuleThatForbidsOneSurfaceCellDrivesTheSwimRoundIt() {
+		// One cell of the pool's middle the rule refuses, and the search leaves its
+		// lane: the diagonal that would cut past it is refused too, because a
+		// diagonal asks its rule of every cell it crosses, and the path takes the
+		// lane beside, stepping over it to the goal's side.
+		var pool = swimPool();
+		var rule = new PathRule() {
+			@Override
+			public boolean allows(BlockView view, int x, int y, int z) {
+				return !(x == 1 && y == 1 && z == 3);
+			}
+		};
+		var result = search(pool, rule, Pace.WALK, POOL_FROM, POOL_GOAL);
+		var message = "the half-forbidden pool: " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertFalse(points(result).contains(new Point(1, 1, 3)), message);
+		assertFalse(points(result).contains(new Point(0, 2, 3)), "the body ducked under the ban: " + points(result));
+	}
+
+	@Test
+	void aSurfaceCellNeedsAirOverItsHead() {
+		// The lid is the whole story of a surface cell: a block over the water (a
+		// bridge plank) leaves no dry head, and neither does a door in the head
+		// cell, passable though a door is — the head must be plain air to float
+		// dry. The cells are not entered, and the one-wide pool that is only such
+		// cells stays uncrossed while the same pool open to the sky is swum
+		// (Story 7.17's package S2a).
+		var lidded = new Grid(0, 8).set(Cell.LIQUID, 0, 0, 2, 0, 1, 4).solid(0, 2, 3, 0, 2, 3).set(Cell.DOOR, 0, 2, 2,
+				0, 2, 2);
+		var from = new Point(0, 1, 1);
+		var to = new Point(0, 1, 5);
+		for (var pace : List.of(Pace.WALK, Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(lidded, PathRule.ANY, pace, from, to);
+			assertFalse(result.reached(), "the lidded pool was crossed at " + pace + ": " + points(result));
+			assertFalse(points(result).contains(new Point(0, 1, 3)),
+					"the body floated under the lid: " + points(result));
+			assertFalse(points(result).contains(new Point(0, 1, 2)),
+					"the body floated in a doorway: " + points(result));
+		}
+		var open = new Grid(0, 8).set(Cell.LIQUID, 0, 0, 2, 0, 1, 4);
+		var swum = search(open, PathRule.ANY, Pace.FASTEST, from, to, 1.0);
+		assertTrue(swum.reached(), "the open pool was not crossed: " + points(swum));
+		assertEquals(List.of(PathMove.START, PathMove.SWIM, PathMove.SWIM, PathMove.SWIM, PathMove.WALK),
+				List.of(swum.moves()), "wrong moves: " + List.of(swum.moves()));
+	}
+
+	@Test
+	void theSwimCutsAPoolCornerAndASideColumnRefusesTheDiagonal() {
+		// The 2×2 corner pool from the near bank to the far: the cheapest crossing
+		// turns through the middle of the water, a SWIM diagonal at the diagonal
+		// cost, and its weight-1 optimum says so exactly. Lid the two cells the
+		// diagonal's side columns pass, and the corner is gone round on foot,
+		// never swum through: this grid's water reaches both walls, so with the
+		// diagonal refused there is no way over at all.
+		var pool = new Grid(1, 5).set(Cell.LIQUID, 0, 0, 2, 1, 1, 3);
+		var from = new Point(0, 1, 1);
+		var to = new Point(1, 1, 4);
+		for (var pace : List.of(Pace.WALK, Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(pool, PathRule.ANY, pace, from, to, 1.0);
+			var message = "the corner pool at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(from, new Point(0, 1, 2), new Point(1, 1, 3), to), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.SWIM, PathMove.SWIM, PathMove.WALK), List.of(result.moves()),
+					message);
+			assertEquals(swim(pace) * (2 + AStarSearch.DIAGONAL_COST), result.cost(), 1e-9,
+					"the corner's cost at " + pace);
+		}
+		var walled = pool.solid(1, 2, 2, 1, 2, 2).solid(0, 2, 3, 0, 2, 3);
+		var refused = search(walled, PathRule.ANY, Pace.WALK, from, to);
+		assertFalse(refused.reached(), "the diagonal swam past its side column: " + points(refused));
+	}
+
+	@Test
+	void aSurfaceOneLevelUnderTheBanksIsNotReached() {
+		// Banks one level above their pool: the surface cells exist (water at the
+		// trench's floor, air for their heads) but sit a block under the bank a
+		// body walks, and the swim's moves are same-level only — a step down into
+		// water is a drop, and a drop is Story 7.17's package S2b. The trench
+		// spans the grid wall to wall and is wider than the widest gap jump, so
+		// there is no other way, and none is taken at any pace.
+		var sunk = new Grid(2, 7).solid(0, 1, 0, 2, 1, 1).solid(0, 1, 6, 2, 1, 7).set(Cell.LIQUID, 0, 1, 2, 2, 1, 5);
+		var from = new Point(1, 2, 0);
+		var to = new Point(1, 2, 7);
+		for (var pace : Pace.values()) {
+			var result = search(sunk, PathRule.ANY, pace, from, to);
+			var message = "the sunk pool at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertFalse(result.reached(), message);
+			assertFalse(List.of(result.moves()).contains(PathMove.SWIM), message);
+			assertFalse(points(result).stream().anyMatch(p -> p.z() >= 2 && p.z() <= 5 && p.y() == 1),
+					"the body stood in the sunken pool: " + points(result));
+		}
+	}
+
+	@Test
+	void swimPathsStayAdmissibleAtEveryPace() {
+		// The claim is structural: every water speed SwimReach measured sits under
+		// the pace's fastest dry move, so the water never sets the pace's cheapest
+		// block and the octile bound stays a lower bound across a swim. Checked the
+		// way PF-1 checks it — mirrored bound against the weight-1 optimum — from
+		// every bank cell of each swim lane to its goal. A start stood in the water
+		// itself settles up into the air above the surface and stands on nothing:
+		// that is S3's start-and-goal question, not the bound's.
+		assertAdmissibleAcross(swimPool(), POOL_GOAL, new Point(1, 1, 0), new Point(1, 1, 1), new Point(1, 1, 5));
+		assertAdmissibleAcross(wadeLane(), POOL_GOAL, new Point(1, 1, 0), new Point(1, 1, 1), new Point(1, 1, 5));
+		assertAdmissibleAcross(mixedLane(), POOL_GOAL, new Point(1, 1, 0), new Point(1, 1, 1), new Point(1, 1, 5));
+	}
+
+	/**
+	 * Asserts the mirrored octile bound never overestimates the weight-1 way from
+	 * any of {@code froms} to {@code to}, at every pace (see
+	 * {@link #assertAdmissible(CellGrid, PathRule, Point, Point, List)}).
+	 */
+	private static void assertAdmissibleAcross(CellGrid grid, Point to, Point... froms) {
+		for (var pace : Pace.values()) {
+			for (var from : froms) {
+				var rest = search(grid, PathRule.ANY, pace, from, to, 1.0);
+				assertTrue(rest.reached(), pace + " from " + from + ": " + points(rest));
+				var h = heuristic(from, to, pace);
+				assertTrue(h <= rest.cost() + 1e-9, pace + ": the heuristic overestimates the swim from " + from + ": "
+						+ h + " against " + rest.cost());
+			}
+		}
+	}
+
 	/**
 	 * {@link #windowPane} with the window's sill strip of an open trapdoor leaf in
 	 * place of its stone: the pane leaves the same band, the leaf's near edge
@@ -5160,16 +5443,19 @@ class AStarSearchTest {
 
 	/**
 	 * Story 7.16's P2 heuristic: the octile distance at the pace's cheapest
-	 * octile-block, its chained sprint-jump or its farthest flight, whichever runs
-	 * faster. Mirrors {@link AStarSearch}'s own bound so the admissibility checks
-	 * test the search against what it actually uses.
+	 * octile-block, its chained sprint-jump, its farthest flight or its surface
+	 * water, whichever runs faster. Mirrors {@link AStarSearch}'s own bound so the
+	 * admissibility checks test the search against what it actually uses.
 	 */
 	private static double heuristic(Point from, Point to, Pace pace) {
 		double speed = pace == Pace.WALK
 				? AStarSearch.WALK_SPEED
 				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.CHAIN_SPEED;
 		double flight = (pace == Pace.WALK ? 2 : AStarSearch.MAX_GAP + 1) / AStarSearch.HOP_TICKS;
-		double cheapest = AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / Math.max(speed, flight);
+		double water = pace == Pace.WALK
+				? Math.max(SwimReach.SURFACE_SPEED, SwimReach.WADE_SPEED)
+				: Math.max(SwimReach.SWIM_SPEED, SwimReach.WADE_FAST_SPEED);
+		double cheapest = AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / Math.max(Math.max(speed, flight), water);
 		double dx = Math.abs(to.x - from.x);
 		double dz = Math.abs(to.z - from.z);
 		return (Math.max(dx, dz) + (AStarSearch.DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;

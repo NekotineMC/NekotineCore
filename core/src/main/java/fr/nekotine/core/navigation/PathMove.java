@@ -64,5 +64,18 @@ public enum PathMove {
 	 * climbable cell and the arc may pass under a low ceiling. A hop needs sprint
 	 * only when the pace's measured reach does not carry the body to its landing.
 	 */
-	PARKOUR
+	PARKOUR,
+
+	/**
+	 * A swim or a wade along the water's surface (Story 7.17's package S2a): a move
+	 * on one level whose feet cell is water and whose head cell is the air above
+	 * it, so the body floats with its feet in the top water block. Straight or
+	 * diagonal between two such cells, or into one from a floor standing at the
+	 * water's own level; a move back out of the water is a {@link #WALK}. Water
+	 * deep under its feet is swum, water one block deep over its own floor is
+	 * waded, and the two run at the speeds {@code SwimReach} measured. Nothing
+	 * drives keys differently on this hint yet: the walker walks an unrecognised
+	 * one, so it is the search's knowledge of the move's cost, not a manoeuvre.
+	 */
+	SWIM
 }
