@@ -6598,4 +6598,206 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(walker), "the landing was given up");
 		assertEquals(1, finder.searches.size(), "a parkour landing past the cursor re-searched");
 	}
+
+	// Story 7.17's Package W3b: the water the path did not plan. A hop that falls
+	// short lands its body in a pond cell the track only crossed above: stood or
+	// floating within PathWalker.OFF_PATH_DISTANCE of its chord, in water no point
+	// of the driven stretch names, it asks W3's one search from where it is -
+	// coasting past its stuck delay with the swim's head held up, then walking the
+	// path that finds it - instead of driving a stall-count down to STUCK in the
+	// wet. Planned water asks nothing: a swim or a wade whose points stand wet, a
+	// drop into its own pond, an armed bank exit through its dip, a body stood dry
+	// while its box grazes the channel, water hung at the head over a dry stand,
+	// and everything still in the air keep the walk they own.
+
+	/**
+	 * The Jardin's pond in miniature: a hop from a grass bank at (0, 1, 2) onto the
+	 * top of an open trapdoor at (0, 2, 0), whose plate stands against its cell's
+	 * north face, over a strip of kelp one cell deep at z 0 and 1 - the stone floor
+	 * leaves the body a hair's stand under the plate. Every cell of the track reads
+	 * dry: the water the fall found is on no point of it.
+	 */
+	private void jardinPond() {
+		solid.add("0 -1 0");
+		solid.add("0 -1 1");
+		solid.add("0 0 2");
+		water.add("0 0 0");
+		water.add("0 0 1");
+		leaf(0, 1, 0, BlockModel.NORTH);
+	}
+
+	@Test
+	void aBodySunkInWaterItsHopMissedSearchesAgainInsideTheDistance() {
+		jardinPond();
+		var walker = walker(10);
+		walker.setPace(Pace.SPRINT);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 2, -6.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(path(0, 1, 2, 0, 2, 0, 0, 2, -1));
+		body.at(0.5, 1, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(1, finder.searches.size(), "the take-off drove its hop into a search");
+		// The flight into the pond is not read: where the body comes down is where it
+		// reads itself, the distance rule's own air gate kept.
+		body.onGround = false;
+		body.at(0.5, 0.5, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "the fall into the pond ended the walk");
+		assertEquals(1, finder.searches.size(), "the air over the pond was read as strayed");
+		// The jump fell short: the body stands in the kelp at the plate's south face,
+		// a block and two under the leaf top the cursor still aims, one and six from
+		// its chord - inside the distance, and on no wet point of the track.
+		body.onGround = true;
+		body.at(0.5, 0.07, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "the water stray gave the walk up");
+		assertEquals(2, finder.searches.size(), "a body sunk in unplanned water did not re-search");
+		assertEquals(0.5, finder.froms.getLast().getX(), 1e-9, "the water stray searched from elsewhere than the body");
+		assertEquals(0.07, finder.froms.getLast().getY(), 1e-9,
+				"the water stray searched from elsewhere than the body");
+		assertEquals(0.5, finder.froms.getLast().getZ(), 1e-9, "the water stray searched from elsewhere than the body");
+		assertEquals(
+				List.of("heading null", "forward false", "backward false", "left false", "right false", "jump true",
+						"sneak false", "sprint false"),
+				movement(body.applied()), "the water stray coasted without the swim's hold");
+		// It coasts past its stuck delay on the neutral keys, and asks its one
+		// search once.
+		for (int i = 1; i <= 25; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the water stray was given up at tick " + i);
+			assertEquals(2, finder.searches.size(), "one water straying searched twice at tick " + i);
+		}
+		// The path that finds it in the pond adopts, and is walked.
+		var out = path(0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 1, 3);
+		finder.searches.getLast().complete(out);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(out, walker.getPath(), "the search that answered the water stray was never adopted");
+		assertEquals(2, finder.searches.size(), "the adopted path strayed again at once");
+	}
+
+	@Test
+	void aPlannedSwimOnWetPointsAsksNoWaterStray() {
+		for (int z = 0; z <= 3; z++) {
+			solid.add("0 -1 " + z);
+			water.add("0 0 " + z);
+			water.add("0 1 " + z);
+		}
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 3.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3));
+		// Stood sunk in the lane its path swims: the cells under both ends of the
+		// driven stretch read wet, and that is the plan.
+		body.at(0.5, 0, 1.5);
+		for (int i = 0; i < 8; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the planned swim died at tick " + i);
+		}
+		assertEquals(1, finder.searches.size(), "a planned swim asked a water stray");
+	}
+
+	@Test
+	void aBodySunkInAPondItsPathDropsIntoAsksNoWaterStray() {
+		solid.add("0 1 0");
+		solid.add("0 -1 1");
+		water.add("0 0 1");
+		water.add("0 1 1");
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 1, 3.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(path(0, 2, 0, 0, 1, 1, 0, 1, 2, 0, 1, 3));
+		// The drop's own landing stands in the pond and the body sits on its floor
+		// under it: the wet point plans the column through it.
+		body.at(0.5, 0, 1.5);
+		for (int i = 0; i < 8; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the planned drop died at tick " + i);
+		}
+		assertEquals(1, finder.searches.size(), "a drop into its own pond asked a water stray");
+	}
+
+	@Test
+	void aWadingBodyOnWetPointsAsksNoWaterStray() {
+		for (int z = 0; z <= 3; z++) {
+			solid.add("0 -1 " + z);
+			water.add("0 0 " + z);
+		}
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 3.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3));
+		// A cell-deep lane: past the hold's cut, so the body wades in water the
+		// path names point by point.
+		body.at(0.5, 0, 1.5);
+		for (int i = 0; i < 8; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the wading walk died at tick " + i);
+		}
+		assertEquals(1, finder.searches.size(), "a wading path asked a water stray");
+	}
+
+	@Test
+	void anArmedBankExitIsNotTakenForAWaterStray() {
+		exitPool();
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 2, 6.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(exitPath());
+		// The dip arms against the bank: unplanned-looking water inside the
+		// distance, but the exit is the plan, and while it drives its ticks the
+		// stray reads are never asked - the rule sits where W3's distance sits.
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, false), movement(body.applied()), "the dip did not arm at the bank");
+		assertEquals(1, finder.searches.size(), "the water at an armed exit asked a stray");
+		body.at(0.5, 0.3, 4.7);
+		for (int i = 0; i < 8; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the armed exit broke at tick " + i);
+			assertEquals(1, finder.searches.size(), "the bank's own water asked a stray at tick " + i);
+		}
+	}
+
+	@Test
+	void aDryStandBesideTheChannelAsksNoWaterStray() {
+		for (int z = 0; z <= 2; z++) {
+			water.add("2 0 " + z);
+			water.add("2 1 " + z);
+		}
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(straight(6));
+		// Beside the channel, stood dry: the box reaches into the water's column,
+		// the feet cell, the swim's read and the float's all read the bank's own
+		// cell - a walk beside water is not in it.
+		body.at(1.85, 0, 1.5);
+		for (int i = 0; i < 8; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the dry walk beside water broke at tick " + i);
+		}
+		assertEquals(1, finder.searches.size(), "a body stood dry beside the water asked a water stray");
+	}
+
+	@Test
+	void waterOverADryStandAsksNoWaterStray() {
+		// The chain the swim's cut would start: a wet layer hangs at the head over
+		// a dry lane, the body stands on the lane's own dry floor, and every
+		// re-asked path starts on such a dry cell too - water above dry feet is
+		// not a body in water, and the walk carries on unsearched.
+		for (int z = 0; z <= 6; z++) {
+			solid.add("0 -1 " + z);
+		}
+		for (int z = 0; z <= 2; z++) {
+			water.add("0 1 " + z);
+		}
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getFirst().complete(straight(6));
+		body.at(0.5, 0, 1.5);
+		// W0's held jump on a driving tick pins that the swim's cut does stand
+		// here: the water reads deep from the feet up, carried by the head's cell
+		// alone - the exact read the rule must not take for a body in water.
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the row does not stand in the swim's water");
+		for (int i = 1; i < 8; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the walk under the head's water broke at tick " + i);
+			assertEquals(1, finder.searches.size(), "water over a dry stand re-searched at tick " + i);
+		}
+		assertEquals(1, finder.searches.size(), "water at the head over a dry stand asked a water stray");
+	}
 }

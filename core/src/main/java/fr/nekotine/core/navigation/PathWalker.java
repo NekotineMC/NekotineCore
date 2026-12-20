@@ -101,7 +101,13 @@ import org.bukkit.inventory.EquipmentSlot;
  * deep enough to swim. A search that fails leaves the walk with a track the
  * body is not on, and ends it {@link WalkStatus#STUCK} like a failed first one;
  * an armed bank exit is no shelter either, and disarms before a body flung past
- * the distance (Story 7.17's Package W3, review W3).
+ * the distance (Story 7.17's Package W3, review W3). And the distance is not
+ * the only leaving it reads: a body that settles - stood or floating - within
+ * it in water no point of the driven stretch planned for, the swimmer a hop
+ * that fell short left in a pond cell the dry path only crossed above, asks the
+ * same one search from where it is, so it is re-routed out of the water rather
+ * than drive a counted stall down to STUCK inside it (Story 7.17's Package W3b,
+ * see {@link #strayedIntoWater}).
  *
  * <h2>Pace</h2>
  *
@@ -1494,7 +1500,8 @@ public final class PathWalker {
 				return status;
 			}
 			if (offPath(location)) {
-				// Past the furthest deviation a walk of this path explains: ask once, from
+				// Past the furthest deviation a walk of this path explains, or sunk in
+				// water it planned nothing for (Story 7.17's Package W3b): ask once, from
 				// where the body stands, for a walk that reaches the goal from there. The
 				// old path is kept until the new one lands. The flag is set after the ask
 				// rather than before it: a finder that throws out of find synchronously
@@ -2624,14 +2631,75 @@ public final class PathWalker {
 	 * re-ask. Never in the air: a body off the ground is flying the leap, drop or
 	 * push it was driven to, and where it comes down is where it reads itself - the
 	 * same gate {@link #searchIfMoved} asks of a gap, with Package W2's float
-	 * standing in place of the ground it never finds. Past that, the measure is
-	 * {@link #distanceToTrack(location)} against {@link #OFF_PATH_DISTANCE}.
+	 * standing in place of the ground it never finds. Past that, the leaving itself
+	 * is two readings of the settled body: the measure of
+	 * {@link #distanceToTrack(location)} against {@link #OFF_PATH_DISTANCE}, and,
+	 * since Story 7.17's Package W3b, the water question of
+	 * {@link #strayedIntoWater(location)}; either asks the one search.
 	 */
 	private boolean offPath(Location location) {
 		if (goal == null || finder == null || searching || pending != null) {
 			return false;
 		}
-		return (body.isOnGround() || afloat(location)) && distanceToTrack(location) > OFF_PATH_DISTANCE;
+		if (!body.isOnGround() && !afloat(location)) {
+			return false;
+		}
+		return distanceToTrack(location) > OFF_PATH_DISTANCE || strayedIntoWater(location);
+	}
+
+	/**
+	 * Whether the body stands or floats in water the track it drives planned
+	 * nothing for: the water's own answer to {@link #OFF_PATH_DISTANCE}, asked of
+	 * the same settled body walking to a goal (Story 7.17's Package W3b). A hop
+	 * that falls short leaves its body in a pond cell the path only crossed above -
+	 * the Jardin's kelp under a missed leaf top: two blocks from its chord, inside
+	 * the distance that would read it strayed, with the cursor aiming a point no
+	 * input reaches from the water, driving a stall down to STUCK in the wet. The
+	 * body's side asks the two reads that put water at the body: {@link #afloat},
+	 * or {@link Clearance#water} at the feet cell. Bare {@link #swimsUp} is not
+	 * among them: its cut is met by a wet layer hung at the head above a dry stand
+	 * - under a waterfall, or beneath a layer the dry path passes - and every
+	 * re-asked path starts on that dry cell, so reading it as water would chain the
+	 * searches past any one straying; where the feet do stand wet, the cell read
+	 * covers it. The track's side asks the driven stretch -
+	 * {@link #distanceToTrack}'s anchor to the cursor, and the planned point one
+	 * stride ahead of it - and a single wet point there plans the water: a planned
+	 * swim, a wade and a drop into water all stand their points in wet cells, a
+	 * column deeper than one reads wet at every level of it, and the body sunk or
+	 * drifted into the next wet point before {@link #reached} takes it was meant to
+	 * be there.
+	 *
+	 * <p>
+	 * An armed bank exit is a plan the points do not name - its bank stands dry,
+	 * the dip is the manoeuvre's own - so the rule is never asked while one drives:
+	 * the real exclusion is the reading's place behind {@link #exitDrive} in
+	 * {@link #tick()}, exactly where W3's distance sits, and an exit hands its tick
+	 * back disarmed; the {@link #exitBank} read at the head is purely defensive,
+	 * kept against a later reordering of that fall-through. What the reads do not
+	 * tell apart is a settled body merely grazing an unplanned wet cell's corner,
+	 * its centre a tick inside a channel a dry path hugs, or water the path plans
+	 * further than one stride past the cursor: each such false stray costs the walk
+	 * one search, the price {@link #OFF_PATH_DISTANCE} pays wide on purpose for the
+	 * same answer.
+	 */
+	private boolean strayedIntoWater(Location location) {
+		if (exitBank >= 0) {
+			// Defensive, see the Javadoc: exitDrive only hands a tick back
+			// disarmed, so nothing reaches this read with the exit still armed.
+			return false;
+		}
+		var world = track.world();
+		if (!afloat(location)
+				&& !clearance.water(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())) {
+			return false;
+		}
+		int ahead = Math.min(cursor + 1, track.size() - 1);
+		for (int i = Math.max(line == null ? cursor - 1 : lineStart, 0); i <= ahead; i++) {
+			if (wetPoint(i)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -3686,11 +3754,20 @@ public final class PathWalker {
 	}
 
 	/**
+	 * Whether the cell of point {@code i} holds water: the point-read of
+	 * {@link #afloatAt}, the wet point W2's float stands a path on, and the plan
+	 * Story 7.17's Package W3b reads the driven stretch for.
+	 */
+	private boolean wetPoint(int i) {
+		return clearance.water(track.world(), track.xs()[i], track.ys()[i], track.zs()[i]);
+	}
+
+	/**
 	 * Whether the body floats in the water of point {@code i}'s cell: the ground
 	 * the point stands on with its own surface (Story 7.17's Package W2).
 	 */
 	private boolean afloatAt(int i, Location location) {
-		return afloat(location) && clearance.water(track.world(), track.xs()[i], track.ys()[i], track.zs()[i]);
+		return afloat(location) && wetPoint(i);
 	}
 
 	/**
