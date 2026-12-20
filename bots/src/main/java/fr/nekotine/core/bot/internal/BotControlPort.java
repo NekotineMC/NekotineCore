@@ -109,6 +109,30 @@ final class BotControlPort implements Body {
 	}
 
 	@Override
+	public boolean isInWater() {
+		BotBody.requireMainThread();
+		return bot.player().isInWater();
+	}
+
+	@Override
+	public boolean isUnderWater() {
+		BotBody.requireMainThread();
+		return bot.player().isUnderWater();
+	}
+
+	@Override
+	public int getRemainingAir() {
+		BotBody.requireMainThread();
+		return bot.player().getRemainingAir();
+	}
+
+	@Override
+	public int getMaximumAir() {
+		BotBody.requireMainThread();
+		return bot.player().getMaximumAir();
+	}
+
+	@Override
 	public BodyControls controls(ControlPriority priority) {
 		return arbiter.writer(priority);
 	}
