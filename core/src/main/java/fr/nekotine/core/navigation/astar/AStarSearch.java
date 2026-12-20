@@ -324,34 +324,14 @@ final class AStarSearch {
 
 	/**
 	 * The most levels a start or a goal standing in water may rise to reach its
-	 * column's surface cell (Story 7.17's package S3, see {@link #settle}). Derived
-	 * from breath: a walked body holds jump and rises
-	 * {@link SwimReach#RISE_WALK_SPEED} blocks a tick, and a head under loses
-	 * {@link SwimReach#AIR_LOSS_PER_TICK} of its {@link SwimReach#AIR_MAX} ticks of
-	 * air a tick, so one breath carries it
-	 * {@code RISE_WALK_SPEED · AIR_MAX / AIR_LOSS_PER_TICK} = 39 blocks. Half of
-	 * that is kept as the margin the walker's exit bound keeps (its
-	 * {@code EXIT_TICKS} is {@code AIR_MAX / AIR_LOSS_PER_TICK / 2} = 150 ticks,
-	 * and 150 of this rise is 19 blocks): a body that spent half its breath
-	 * reaching the surface keeps the other half to swim out. The snapshot the
-	 * search reads, though, reaches only {@link AStarPathFinder#DEFAULT_MARGIN}
-	 * (16) blocks above the higher of the start and goal (see
-	 * {@link AStarPathFinder#find}), and a surface cell's head stands one block
-	 * above its feet, so a rise of more than 15 levels could never see its surface:
-	 * the cap below is that, the tighter of the two. A column deeper than it finds
-	 * no surface within reach and is left to the dry {@link #settle} rules, so no
-	 * path crosses it.
-	 *
-	 * <p>
-	 * The cap is taken at {@link AStarPathFinder#DEFAULT_MARGIN}: it assumes the
-	 * default finder. One built with a smaller {@code margin} reads less of the
-	 * world, so the surface it can reach shrinks to match — a rise that would land
-	 * above that finder's shorter snapshot sees its cells as {@link Cell#BLOCKED}
-	 * (never a surface) and is left unreachable, never routed to a half-read pool.
+	 * column's surface cell (Story 7.17's package S3, see {@link #settle}):
+	 * {@link SwimReach#MAX_RISE}, the tighter of the two bounds derived there —
+	 * half a breath of the rise a walked body swims, and what a finder built with
+	 * {@link AStarPathFinder#DEFAULT_MARGIN} can see of the world. A column deeper
+	 * than it finds no surface within reach and is left to the dry {@link #settle}
+	 * rules, so no path crosses it.
 	 */
-	static final int MAX_RISE = Math.min(
-			(int) (SwimReach.RISE_WALK_SPEED * SwimReach.AIR_MAX / SwimReach.AIR_LOSS_PER_TICK / 2),
-			AStarPathFinder.DEFAULT_MARGIN - 1);
+	static final int MAX_RISE = SwimReach.MAX_RISE;
 
 	static final double WALK_COST = 1;
 
