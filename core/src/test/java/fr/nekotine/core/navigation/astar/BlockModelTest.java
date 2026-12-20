@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import java.lang.reflect.Proxy;
 import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.block.data.BlockData;
@@ -18,7 +19,10 @@ import org.junit.jupiter.api.Test;
  * horizontal footprint of those boxes, and the gap left past a post. Story
  * 7.15: scaffolding read by its block states, which no shape tells. Story 7.16
  * (Posts 2): the shapes copper bars, lightning rods and chains keep on the
- * server, from the same boxes.
+ * server, from the same boxes. Story 7.17 (package S1): water plants read as
+ * water, through the {@link BlockModel#classifyMaterial classify} seam that
+ * closes Story 7.16's review T25 — the material, tag and shape decision, with
+ * no server.
  */
 class BlockModelTest {
 
@@ -33,17 +37,92 @@ class BlockModelTest {
 		assertEquals(0, BlockModel.climbFaces(scaffold(false, false), null), "scaffolding presses into no face");
 	}
 
+	@Test
+	void waterPlantsReadLiquidAndHazardsBlocked() {
+		// Story 7.17 package S1: a body swims through water plants as through water, so
+		// seagrass and kelp now read LIQUID, while lava and a bubble column stay
+		// hazards.
+		// classifyMaterial is the seam (no server), and read reaches the answer through
+		// it before it ever touches a tag or a world.
+		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.WATER, false, false));
+		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.SEAGRASS, false, false));
+		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.TALL_SEAGRASS, false, false));
+		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.KELP, false, false));
+		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.KELP_PLANT, false, false));
+		assertEquals(Reading.BLOCKED, BlockModel.classifyMaterial(Material.LAVA, false, false));
+		assertEquals(Reading.BLOCKED, BlockModel.classifyMaterial(Material.BUBBLE_COLUMN, false, false));
+		assertEquals(Reading.OPEN, BlockModel.classifyMaterial(Material.MOSS_CARPET, false, false));
+		assertEquals(Reading.OPEN, BlockModel.classifyMaterial(Material.PALE_MOSS_CARPET, false, false));
+		assertEquals(Reading.OPEN, BlockModel.classifyMaterial(Material.FIREFLY_BUSH, false, false));
+		assertNull(BlockModel.classifyMaterial(Material.STONE, false, false),
+				"a plain block is left to a tag or its collision shape");
+		// End to end, still with no running server.
+		assertEquals(Reading.LIQUID, BlockModel.read(state(Material.WATER), null));
+		assertEquals(Reading.LIQUID, BlockModel.read(state(Material.SEAGRASS), null));
+		assertEquals(Reading.LIQUID, BlockModel.read(state(Material.TALL_SEAGRASS), null));
+		assertEquals(Reading.LIQUID, BlockModel.read(state(Material.KELP), null));
+		assertEquals(Reading.LIQUID, BlockModel.read(state(Material.KELP_PLANT), null));
+		assertEquals(Reading.BLOCKED, BlockModel.read(state(Material.LAVA), null));
+		assertEquals(Reading.BLOCKED, BlockModel.read(state(Material.BUBBLE_COLUMN), null));
+	}
+
+	@Test
+	void postsAndCarpetReadFromTheirTags() {
+		// The tag branches, through classifyTags (Tag cannot initialise without a
+		// server): a dry post stands, a waterlogged post and a fence gate block, a wool
+		// carpet is open, and none of it consults a collision shape.
+		assertEquals(new Reading(Kind.POST, 1, 1, 0), BlockModel.classifyTags(false, false, true, false),
+				"a fence post");
+		assertEquals(Reading.BLOCKED, BlockModel.classifyTags(true, false, true, false), "a waterlogged post");
+		assertEquals(Reading.BLOCKED, BlockModel.classifyTags(false, true, false, false), "a fence gate");
+		assertEquals(Reading.OPEN, BlockModel.classifyTags(false, false, false, true), "a wool carpet");
+		assertNull(BlockModel.classifyTags(false, false, false, false), "a plain block needs its own shape");
+	}
+
+	@Test
+	void aWaterloggedShapeOnlyBlocksANonFloor() {
+		// The collision-shape branch: a waterlogged floor stays a floor, a waterlogged
+		// non-floor blocks, and a dry shape is the shape's own reading. A north leaf
+		// and
+		// the open trapdoor pin the EDGE cells they are today.
+		assertEquals(new Reading(Kind.FLOOR, 0.5, 0.5, 0),
+				BlockModel.classifyShape(BlockModel.ofShape(BOTTOM_SLAB), true), "a waterlogged slab stays a floor");
+		assertEquals(Reading.BLOCKED, BlockModel.classifyShape(BlockModel.ofShape(OPEN_TRAPDOOR_WEST), true),
+				"a waterlogged open trapdoor blocks");
+		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.NORTH),
+				BlockModel.classifyShape(BlockModel.ofShape(DOOR_NORTH), false), "a north leaf reads an edge");
+		assertEquals(new Reading(Kind.EDGE, 1, 1, BlockModel.WEST),
+				BlockModel.classifyShape(BlockModel.ofShape(OPEN_TRAPDOOR_WEST), false),
+				"an open trapdoor reads an edge");
+	}
+
 	/**
 	 * A scaffolding block state, as the material switch reads it, with no server.
 	 */
 	private static BlockData scaffold(boolean bottom, boolean waterlogged) {
-		return (BlockData) java.lang.reflect.Proxy.newProxyInstance(BlockModelTest.class.getClassLoader(),
+		return (BlockData) Proxy.newProxyInstance(BlockModelTest.class.getClassLoader(),
 				new Class<?>[]{org.bukkit.block.data.type.Scaffolding.class},
 				(proxy, method, args) -> switch (method.getName()) {
 					case "getMaterial" -> Material.SCAFFOLDING;
 					case "isBottom" -> bottom;
 					case "isWaterlogged" -> waterlogged;
 					default -> null;
+				});
+	}
+
+	/**
+	 * A plain block state with no server: it names its material and nothing else,
+	 * so {@link BlockModel#read} answers it from the material switch before it ever
+	 * touches a tag or a world. It refuses every other call: a regression that
+	 * reaches a tag, a {@code clone} or a collision shape fails loudly here.
+	 */
+	private static BlockData state(Material material) {
+		return (BlockData) Proxy.newProxyInstance(BlockModelTest.class.getClassLoader(),
+				new Class<?>[]{BlockData.class}, (proxy, method, args) -> {
+					if ("getMaterial".equals(method.getName())) {
+						return material;
+					}
+					throw new UnsupportedOperationException(method.getName());
 				});
 	}
 
