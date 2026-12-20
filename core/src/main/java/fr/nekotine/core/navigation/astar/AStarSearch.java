@@ -978,7 +978,12 @@ final class AStarSearch {
 				if (climbing) {
 					// The top exit: up and off the column, never a step up. By then the
 					// body stands past its leaf: only the levels above it are crossed.
-					if (grid.cell(x, y + 2, z).passable() && crosses(x, z, nx, nz, exit, entry, y + 1, y + 2)) {
+					// And it steps onto a floor block, never onto a plate's edge: a leaf
+					// is a floor a body walks along, drops onto and leaps into the rungs
+					// above, but a top exit drives the body off its rung into the cell's
+					// centre, where the air the plate stands at the edge of holds nothing.
+					if (grid.cell(nx, y, nz).floor() && grid.cell(x, y + 2, z).passable()
+							&& crosses(x, z, nx, nz, exit, entry, y + 1, y + 2)) {
 						relax(current, nx, y + 1, nz, PathMove.CLIMB, CLIMB_UP_COST);
 					}
 				} else {

@@ -2582,6 +2582,21 @@ class AStarSearchTest {
 	}
 
 	@Test
+	void noTopExitFromAColumnStandsOnALeaf() {
+		// The hangar's shaft (Vi6ClimbIT): the second ladder's foot hangs over an open
+		// trapdoor leaf nailed beside the first ladder's column. The leaf's top edge
+		// holds a body walked along it or leapt onto, but a straight top exit steps off
+		// the last rung into the column's centre, where the plate reaches nothing: the
+		// body falls down the shaft. Only the wall top and the diagonal leap enter it.
+		var grid = new Grid(4, 2).solid(3, 1, 0, 3, 3, 0).ladder(3, 1, 3, 1, BlockModel.EAST)
+				.shape(BlockModelTest.DOOR_EAST, 2, 3, 1).ladder(2, 4, 5, 1, BlockModel.WEST).solid(1, 4, 1, 1, 5, 1);
+		var result = search(grid, PathRule.ANY, new Point(3, 1, 1), new Point(1, 6, 1));
+		assertTrue(result.reached(), "the ladder over the leaf was not reached: " + points(result));
+		assertEquals(List.of(new Point(3, 1, 1), new Point(3, 2, 1), new Point(3, 3, 1), new Point(3, 4, 0),
+				new Point(2, 4, 1), new Point(2, 5, 1), new Point(1, 6, 1)), points(result));
+	}
+
+	@Test
 	void noDiagonalJumpsIntoAFlooredColumn() {
 		// The same ladder with a floor under its foot: the body stands there, so the
 		// column is walked into (Story 7.14 Package A) and no diagonal ever enters it.
