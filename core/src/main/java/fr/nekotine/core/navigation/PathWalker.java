@@ -59,20 +59,23 @@ import org.bukkit.inventory.EquipmentSlot;
  * on a climb's, a sneak point's, the walk into a climb cell's or a leaf hop's
  * braking or gliding flight, each of which keeps its own keys; shallower water,
  * where a held key would only bunny-hop the body over a wet floor, holds
- * nothing. At the face of a bank wall it cannot climb, though - the next point
- * of the path standing above the water's own surface on a floor, the body's box
- * pressed against one face of the wall's column - the dip-and-rise takes over
- * the hold, and with it the walker's stall watchdog: the tick releases jump and
- * keeps forward to sink under the bank's top, then holds jump, forward and the
- * sprint the body can give to ride the wall kick up the face and onto the bank,
- * retrying a rise that gains nothing, ending the walk STUCK after as many
- * failed tries as {@link SwimReach#EXIT_TRIES} counts or once the manoeuvre
- * outlasts {@link #EXIT_TICKS} armed ticks, and handing the drive back the
- * moment the body stands dry or finds a climb (Story 7.17's Package W0b).
- * Beyond that the walker does no more for water: it never closes doors,
- * teleports or sets velocity; on a climbable block standing above the next
- * point of its own path it releases its keys and the body slides down until it
- * first lands: the body's own physics move it.
+ * nothing. A body floating on the water's surface, whose feet sit in a wet cell
+ * and whose bob never lands, stands in place of the ground for the gates that
+ * wait on a landing, and arms the bank exit too (Story 7.17's Package W2, see
+ * {@link #afloat}). At the face of a bank wall it cannot climb, though - the
+ * next point of the path standing above the water's own surface on a floor, the
+ * body's box pressed against one face of the wall's column - the dip-and-rise
+ * takes over the hold, and with it the walker's stall watchdog: the tick
+ * releases jump and keeps forward to sink under the bank's top, then holds
+ * jump, forward and the sprint the body can give to ride the wall kick up the
+ * face and onto the bank, retrying a rise that gains nothing, ending the walk
+ * STUCK after as many failed tries as {@link SwimReach#EXIT_TRIES} counts or
+ * once the manoeuvre outlasts {@link #EXIT_TICKS} armed ticks, and handing the
+ * drive back the moment the body stands dry or finds a climb (Story 7.17's
+ * Package W0b). Beyond that the walker does no more for water: it never closes
+ * doors, teleports or sets velocity; on a climbable block standing above the
+ * next point of its own path it releases its keys and the body slides down
+ * until it first lands: the body's own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -673,8 +676,11 @@ public final class PathWalker {
 			if (data == null) {
 				return false;
 			}
-			// The live block, read whole: BlockModel has no water kind and reads a
-			// plant like seagrass as BLOCKED (Story 7.17's Package W0).
+			// The live block, read whole. BlockModel has had a water kind since
+			// Package S1, but it is the search's passability view: it leaves the
+			// bubble column out of LIQUID and settles a waterlogged block by its
+			// shape, while what the swim rules ask here is what carries the body
+			// (Story 7.17's Package W0), so the materials are named again.
 			var material = data.getMaterial();
 			if (material == Material.WATER || material == Material.BUBBLE_COLUMN || material == Material.SEAGRASS
 					|| material == Material.TALL_SEAGRASS || material == Material.KELP
@@ -1282,8 +1288,9 @@ public final class PathWalker {
 		// there is past the landing, so the landing is never asked for, and the neo
 		// swing or the band aim it flies with it (Story 7.16). The first grounded tick
 		// adopts it. This is the window searchIfMoved refuses to start a search in: a
-		// Story 7.17 W2: a body bobbing on W0's held jump never lands: this gate waits.
-		boolean midFlight = track != null && !onGround && track.isGap(cursor);
+		// body floating at the water's surface (Story 7.17's Package W2) never lands,
+		// and is adopted on its bob rather than waiting out the flight.
+		boolean midFlight = track != null && !onGround && !afloat(location) && track.isGap(cursor);
 		if (pending != null && !midFlight) {
 			var result = pending;
 			pending = null;
@@ -2447,9 +2454,11 @@ public final class PathWalker {
 		if (goal == null || searching || status != WalkStatus.WALKING) {
 			return;
 		}
-		if (track != null && track.isGap(cursor) && !body.isOnGround()) {
-			// A search from mid-air would start in the pit: wait for the landing.
-			// Story 7.17 W2: a body bobbing on W0's held jump never lands: this gate waits.
+		var location = body.getLocation();
+		if (track != null && track.isGap(cursor) && !body.isOnGround() && !afloat(location)) {
+			// A search from mid-air would start in the pit: wait for the landing,
+			// unless the body floats on the water there: its bob is the landing
+			// (Story 7.17's Package W2).
 			return;
 		}
 		if (searchedGoal == null || distance(goal, searchedGoal) >= RESEARCH_DISTANCE) {
@@ -2548,7 +2557,10 @@ public final class PathWalker {
 			return level == track.ys()[i];
 		}
 		if (level == track.ys()[i]) {
-			return onGround || !track.needsGround(i);
+			// Story 7.17's Package W2: the point the water covers is reached by the
+			// body floating at its level - the bob is that drop's landing. One on
+			// dry land still waits for the ground.
+			return onGround || !track.needsGround(i) || afloatAt(i, location);
 		}
 		// Passed over in a sprint-jump.
 		return !onGround && level == track.ys()[i] + 1 && track.isFlat(i);
@@ -2572,11 +2584,13 @@ public final class PathWalker {
 	}
 
 	private boolean arrived(Location location, int level, boolean onGround) {
-		// Story 7.17 W2: a body bobbing on W0's held jump never lands: arrival waits on
-		// it.
+		// Story 7.17's Package W2: a body bobbing at the surface of the water the
+		// goal stands in has arrived there; arrival only waits on a body in the
+		// air over dry ground.
 		int last = track.size() - 1;
+		boolean landed = onGround || !track.needsGround(last) || afloatAt(last, location);
 		return level == track.ys()[last] && inAim(last, location)
-				&& horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS && (onGround || !track.needsGround(last));
+				&& horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS && landed;
 	}
 
 	private void drive(Location location, int level, boolean onGround, Climb climb) {
@@ -3388,6 +3402,46 @@ public final class PathWalker {
 	}
 
 	/**
+	 * How far above a body's feet the water's top must stand for the body to count
+	 * as floating there (see {@link #afloat}). Package M1c measured a body bobbing
+	 * on a source's cell with its feet between 0.228 and 0.368 above the block's
+	 * bottom, at the surface's 8 / 9: its shallowest depth is then 0.521, a margin
+	 * of 0.071 over this cut. A wet floor shallower than the float fails it with a
+	 * like margin: the measured stand on a waterlogged slab leaves 0.389, 0.061
+	 * under the cut, and level-6 flowing water stands 0.222 high at most (Story
+	 * 7.17's Package W2).
+	 */
+	private static final double AFLOAT_DEPTH = 0.45;
+
+	/**
+	 * Whether the body floats in the water: off the ground, its feet in a wet cell,
+	 * and the water's top {@link #AFLOAT_DEPTH} or more above its feet. The read
+	 * holds at any depth from there up, a submerged body with it: it says the water
+	 * carries the body, not that the body rides the surface. A floating body is one
+	 * the gates of {@link #reached}, {@link #arrived} and {@link #searchIfMoved}
+	 * may read as landed, and the one that arms the bank exit beside a surface swim
+	 * does not reach (Story 7.17's Package W2).
+	 */
+	private boolean afloat(Location location) {
+		var world = location.getWorld();
+		if (world == null || body.isOnGround()) {
+			return false;
+		}
+		if (!clearance.water(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())) {
+			return false;
+		}
+		return waterTop(location) - location.getY() >= AFLOAT_DEPTH;
+	}
+
+	/**
+	 * Whether the body floats in the water of point {@code i}'s cell: the ground
+	 * the point stands on with its own surface (Story 7.17's Package W2).
+	 */
+	private boolean afloatAt(int i, Location location) {
+		return afloat(location) && clearance.water(track.world(), track.xs()[i], track.ys()[i], track.zs()[i]);
+	}
+
+	/**
 	 * The height to which water stands around the body: the top of the wettest cell
 	 * from its feet block up to its eye block, the feet block itself if dry (see
 	 * {@link #swimsUp}). NaN when the body has no world to read.
@@ -3452,7 +3506,10 @@ public final class PathWalker {
 			}
 		} else if (cursor > exitBank || climb != Climb.NONE || onGround && !swimsUp(location)) {
 			// The body reached the bank point, found a climb, or stands where no
-			// swim rule would have armed this: the exit hands back the tick.
+			// swim rule would have armed this: the exit hands back the tick. A body
+			// stood on a floor under water swimsUp-deep keeps the exit: the arm of
+			// Story 7.17's Package W2 reads the float too, but this test asks the
+			// swim alone, and the float's own state has no ground to stand on.
 			exitBank = -1;
 			return Exit.NONE;
 		}
@@ -3494,12 +3551,16 @@ public final class PathWalker {
 	/**
 	 * Whether the dip-and-rise starts this tick (Story 7.17's Package W0b): the
 	 * walk drives normally (no climb, no gap flown from the cursor), the body swims
-	 * under the water's surface, and the point it walks to - or the one after - is
-	 * a bank (see {@link #isBank}). The manoeuvre's tick bound counts from here;
-	 * its one reset since is {@link #adopt}.
+	 * under the water's surface or floats on it (Story 7.17's Package W2), and the
+	 * point it walks to - or the one after - is a bank (see {@link #isBank}). The
+	 * manoeuvre's tick bound counts from here; its one reset since is
+	 * {@link #adopt}.
 	 */
 	private boolean armExit(Location location, Climb climb) {
-		if (climb != Climb.NONE || track.isGap(cursor) || !swimsUp(location)) {
+		if (climb != Climb.NONE || track.isGap(cursor) || !(swimsUp(location) || afloat(location))) {
+			// Story 7.17's Package W2: a body riding a shallow bob fails swimsUp at
+			// every phase of it, and at the sprinted pace too: floating is the
+			// state the bank dip starts from as much as swimming under it is.
 			return false;
 		}
 		double surface = waterTop(location);
