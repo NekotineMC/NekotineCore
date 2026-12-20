@@ -5860,6 +5860,198 @@ class PathWalkerTest {
 		assertEquals(walking(0f, false), movement(body.applied()), "the exit still drove a body on the bank");
 	}
 
+	// Story 7.17's Package W2: the surface float. Package M1c left a body bobbing
+	// on
+	// a source's cell with its feet 0.228 to 0.368 above the block's bottom: too
+	// shallow for the swim rule at the top of that band, and it never lands, so the
+	// gates that wait on a landing wait forever. The walker now reads such a float
+	// as the ground there: the adoption and search windows over a gap let it, a
+	// drop
+	// point the water covers is reached and arrived on it, and the bank exit arms
+	// at
+	// every phase of the bob. The held jump stays the swim rule's: a wet floor too
+	// shallow to float a body - a waterlogged slab's stand, thin flowing water -
+	// changes nothing.
+
+	/**
+	 * The W2 pool: one cell of source water over a floor at z 4 - its surface
+	 * stands at 8 / 9, too shallow for the swim rule at the bob's top - and the
+	 * bank wall on z 5 whose standable top cell is y 2, the bank's ground going on
+	 * to z 6.
+	 */
+	private void floatBank() {
+		solid.add("0 -1 4");
+		solid.add("0 0 5");
+		solid.add("0 1 5");
+		solid.add("0 1 6");
+		water.add("0 0 4");
+	}
+
+	/** Out of the W2 pool's float and along the bank top. */
+	private Path floatBankPath() {
+		return path(0, 0, 4, 0, 2, 5, 0, 2, 6);
+	}
+
+	@Test
+	void aBodyFloatingInAGapsWaterTakesThePathThatLandedThere() {
+		// The gap of gapPath(2) lies over open water: the flight ends on the surface,
+		// and the bob stands in for the landing the adoption window waits on.
+		water.add("0 0 3");
+		water.add("0 0 4");
+		var gap = gapPath(2);
+		var around = gapPath(1);
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(gap);
+		body.at(0.5, 0, 2.9);
+		step(walker);
+		// A second search starts on the grounded take-off and lands mid-flight.
+		walker.walkTo(new Location(world, 4.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(2, finder.searches.size(), "no search from the take-off");
+		finder.searches.getLast().complete(around);
+		// In dry air the flight is still a flight: the path waits, and no third
+		// search starts over the gap.
+		body.onGround = false;
+		body.at(0.5, 1.1, 3.6);
+		step(walker);
+		assertSame(gap, walker.getPath(), "a path landed in the dry air over the gap was adopted");
+		walker.walkTo(new Location(world, 8.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(2, finder.searches.size(), "searched in the dry air over the gap");
+		// The body comes down into the water of the gap and floats at its surface.
+		body.at(0.5, 0.3, 3.3);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(around, walker.getPath(), "the float did not take the path that landed on it");
+		walker.walkTo(new Location(world, 8.5, 0, 9.5), finder, PathRule.ANY);
+		assertEquals(3, finder.searches.size(), "no search starts on the float over the gap's water");
+	}
+
+	@Test
+	void aDropIntoWaterArrivesOnTheFloatAndDryAirStillWaits() {
+		body.at(0.5, 2, 0.5);
+		water.add("0 0 5");
+		var walker = paced(Pace.FASTEST, path(0, 2, 0, 0, 2, 1, 0, 2, 2, 0, 0, 5));
+		body.at(0.5, 2, 2.9);
+		walker.tick();
+		// In the dry air over the landing the arrival still waits.
+		body.onGround = false;
+		body.at(0.5, 1.4, 5.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "arrived in the dry air");
+		// Down through the water's surface, the feet wet at the point's level: the
+		// float is the landing (Story 7.17's Package W2).
+		body.at(0.5, 0.3, 5.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker), "the float on the water landing did not arrive");
+	}
+
+	@Test
+	void aWaterDropMidThePathIsReachedOnTheFloatAndNotInDryAir() {
+		// The W2 review's F3: the reached clause on its own. The drop point stands
+		// mid-path, in the water, with the goal beside it on the dry: the body that
+		// floats in its cell is on the point's level too, and takes it there. The
+		// control is the same course beside the pool, where the air at the point's
+		// level is dry: only the landing clause differs, and the headings show
+		// which point the cursor holds.
+		water.add("0 0 3");
+		var down = path(0, 2, 0, 0, 2, 1, 0, 0, 3, 1, 0, 3);
+		var dryDown = path(8, 2, 0, 8, 2, 1, 8, 0, 3, 9, 0, 3);
+		body.at(0.5, 2, 1.5);
+		var walker = walker();
+		walker.follow(down);
+		// In the drop cell at the float's stand, past the point's own centre.
+		body.onGround = false;
+		body.at(0.5, 0.3, 3.7);
+		assertEquals(WalkStatus.WALKING, step(walker), "the walk died at the water drop");
+		assertEquals(walking(yawToAim(1.5, 3.5), false), movement(body.applied()),
+				"the float did not take the water drop: the walk still aims at it");
+		body.at(8.5, 2, 1.5);
+		var dry = walker();
+		dry.follow(dryDown);
+		body.onGround = false;
+		body.at(8.5, 0.3, 3.7);
+		assertEquals(WalkStatus.WALKING, step(dry));
+		assertEquals(walking(yawToAim(8.5, 3.5), false), movement(body.applied()),
+				"dry air over the drop point took it as a landing");
+	}
+
+	@Test
+	void theBankExitArmsOnTheFloatAtEveryPhaseOfTheBob() {
+		floatBank();
+		var walker = walker();
+		walker.follow(floatBankPath());
+		body.onGround = false;
+		// The bob's top: 0.521 of water over the feet, past the float's cut and
+		// under the swim rule's, which missed this bank in the M1c rows.
+		body.at(0.5, 0.368, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the float at the bank armed no rise");
+		// Through the other phases of the bob the arm holds: no phase lands the body,
+		// and none hands the tick back.
+		for (double feet : new double[]{0.30, 0.345, 0.368}) {
+			body.at(0.5, feet, 4.7);
+			assertEquals(WalkStatus.WALKING, step(walker), "the arm broke at the bob's " + feet + " stand");
+			assertEquals(walking(0f, true, true), movement(body.applied()),
+					"the rise released its keys at the bob's " + feet + " stand");
+		}
+	}
+
+	@Test
+	void aFloatThatNeverStandsOnTheBankEndsTheWalkStuck() {
+		floatBank();
+		var walker = walker();
+		walker.follow(floatBankPath());
+		body.onGround = false;
+		body.at(0.5, 0.368, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// The bob goes on under itself forever: no climb stands the body, so the
+		// exit's own bounds end it STUCK rather than leave the walk floating on the
+		// bank it cannot take - the W0b rule, holding for the float's arm too.
+		var status = WalkStatus.WALKING;
+		for (int i = 0; i < 60 && status == WalkStatus.WALKING; i++) {
+			body.at(0.5, i % 2 == 0 ? 0.368 : 0.30, 4.7);
+			status = step(walker);
+			if (status == WalkStatus.WALKING) {
+				assertTrue(movement(body.applied()).contains("forward true"), "the exit gave up the bank at tick " + i);
+			}
+		}
+		assertEquals(WalkStatus.STUCK, status, "the bound never closed the doomed exit");
+	}
+
+	@Test
+	void aWetFloorTooShallowToFloatArmsNothing() {
+		floatBank();
+		var walker = walker();
+		walker.follow(floatBankPath());
+		body.onGround = false;
+		// A body pressed to the wall at a waterlogged slab's top: feet wet, 0.389 of
+		// stand over them - shallower than the float's band, the M1c slab case.
+		body.at(0.5, 0.5, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, false), movement(body.applied()), "the exit armed at a floor no body floats on");
+		// Level-6 flowing water against the same wall: 0.222 of stand at most.
+		waterLevels.put("0 0 4", 6);
+		var flowed = walker();
+		flowed.follow(floatBankPath());
+		body.at(0.5, 0.1, 4.7);
+		assertEquals(WalkStatus.WALKING, step(flowed));
+		assertEquals(walking(0f, false), movement(body.applied()), "the exit armed in thin flowing water");
+	}
+
+	@Test
+	void aShallowFloatWaitsForItsFirstPathWithoutHoldingJump() {
+		// The wait's held jump is the swim rule's, not the float's: bobbing at the
+		// surface of a single source cell keeps the neutral keys (Story 7.17's
+		// Package W0 coverage, unchanged).
+		floatBank();
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 2, 5.5), finder, PathRule.ANY);
+		body.onGround = false;
+		body.at(0.5, 0.368, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(NEUTRAL, body.applied(), "the wait held a jump at a surface float");
+	}
+
 	/** Block data reporting {@code material}, and waterlogged when {@code wet}. */
 	private static BlockData liveData(Material material, boolean wet) {
 		var faces = wet ? new Class<?>[]{BlockData.class, Waterlogged.class} : new Class<?>[]{BlockData.class};
