@@ -16,6 +16,8 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Levelled;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.inventory.EquipmentSlot;
 
@@ -43,15 +45,23 @@ import org.bukkit.inventory.EquipmentSlot;
  * it waits for the first path of a goal, and when it stops
  * ({@link WalkStatus#ARRIVED}, {@link WalkStatus#STUCK} or {@link #stop()}), it
  * writes neutral movement (every key released, sprint included, heading
- * {@code null}); once stopped, it then writes nothing until it gets a new path
- * or goal. It holds sneak through sneak points (see Paths), with sprint and
- * jump released there, holds forward to climb a ladder or vine column (see
- * Paths), the other keys released, and climbs a scaffolding column on jump
- * going up and sneak going down, walking only to the centre of the cell it
- * stands in. The walker never swims, closes doors, teleports or sets velocity;
- * on a climbable block standing above the next point of its own path it
- * releases its keys and the body slides down until it first lands: the body's
- * own physics move it.
+ * {@code null}, save the jump it holds in water while it waits); once stopped,
+ * it then writes nothing until it gets a new path or goal. It holds sneak
+ * through sneak points (see Paths), with sprint and jump released there, holds
+ * forward to climb a ladder or vine column (see Paths), the other keys
+ * released, and climbs a scaffolding column on jump going up and sneak going
+ * down, walking only to the centre of the cell it stands in. While water stands
+ * at its body deeper than the swim threshold, four tenths of the distance from
+ * its feet to its eye ({@link Clearance#water}, {@link Clearance#waterLevel}:
+ * Story 7.17's Package W0, the cut {@code BotPlayer.jump} draws), the walker
+ * holds jump on every driving tick, so a bot's held jump swims it up, but not
+ * on a climb's, a sneak point's, the walk into a climb cell's or a leaf hop's
+ * braking or gliding flight, each of which keeps its own keys; shallower water,
+ * where a held key would only bunny-hop the body over a wet floor, holds
+ * nothing. That hold is all the walker does for water yet: it never closes
+ * doors, teleports or sets velocity; on a climbable block standing above the
+ * next point of its own path it releases its keys and the body slides down
+ * until it first lands: the body's own physics move it.
  *
  * <h2>Pace</h2>
  *
@@ -518,13 +528,36 @@ public final class PathWalker {
 	};
 
 	/**
-	 * Reads the blocks a sprint-jump needs clear and a line crosses, and those a
-	 * climb or a scaffolding ascent holds or slides on; a seam for tests.
+	 * Reads the blocks a sprint-jump needs clear and a line crosses, those a climb
+	 * or a scaffolding ascent holds or slides on, and those that hold water; a seam
+	 * for tests.
 	 */
 	interface Clearance {
 
 		/** @return whether a body's head passes through the block at that position */
 		boolean passable(World world, int x, int y, int z);
+
+		/**
+		 * @return whether the cell at that position holds water: a water block at any
+		 *         flow level, a bubble column, a water plant (seagrass or kelp), or a
+		 *         waterlogged block; lava is not water, and the read is the live
+		 *         block's, not a {@link BlockModel} one, which has no water kind. That
+		 *         the cell holds water says nothing about how deep it stands: see
+		 *         {@link #waterLevel}; false where it is not known
+		 */
+		default boolean water(World world, int x, int y, int z) {
+			return false;
+		}
+
+		/**
+		 * @return the flow {@code level} of the water block at that position: 0 for a
+		 *         source through 7 for the shallowest stand, 8 and above for falling
+		 *         water; 0 for any other block, wet or dry, whose water (if it holds
+		 *         any) stands like a source's
+		 */
+		default int waterLevel(World world, int x, int y, int z) {
+			return 0;
+		}
 
 		/** @return whether the block at that position is a door, open or closed */
 		boolean door(World world, int x, int y, int z);
@@ -582,6 +615,34 @@ public final class PathWalker {
 		@Override
 		public boolean passable(World world, int x, int y, int z) {
 			return world.getBlockAt(x, y, z).isPassable();
+		}
+
+		@Override
+		public boolean water(World world, int x, int y, int z) {
+			var data = data(world, x, y, z);
+			if (data == null) {
+				return false;
+			}
+			// The live block, read whole: BlockModel has no water kind and reads a
+			// plant like seagrass as BLOCKED (Story 7.17's Package W0).
+			var material = data.getMaterial();
+			if (material == Material.WATER || material == Material.BUBBLE_COLUMN || material == Material.SEAGRASS
+					|| material == Material.TALL_SEAGRASS || material == Material.KELP
+					|| material == Material.KELP_PLANT) {
+				return true;
+			}
+			return data instanceof Waterlogged logged && logged.isWaterlogged();
+		}
+
+		@Override
+		public int waterLevel(World world, int x, int y, int z) {
+			var data = data(world, x, y, z);
+			// Only flowing water names a level: a plant, a column and a waterlogged
+			// block hold water with none, and stand the cell like a source does.
+			if (data != null && data.getMaterial() == Material.WATER && data instanceof Levelled levelled) {
+				return levelled.getLevel();
+			}
+			return 0;
 		}
 
 		@Override
@@ -1128,7 +1189,7 @@ public final class PathWalker {
 		// there is past the landing, so the landing is never asked for, and the neo
 		// swing or the band aim it flies with it (Story 7.16). The first grounded tick
 		// adopts it. This is the window searchIfMoved refuses to start a search in: a
-		// swap from mid-air would resume the new path over the columns it flies.
+		// Story 7.17 W2: a body bobbing on W0's held jump never lands: this gate waits.
 		boolean midFlight = track != null && !onGround && track.isGap(cursor);
 		if (pending != null && !midFlight) {
 			var result = pending;
@@ -1142,7 +1203,10 @@ public final class PathWalker {
 			if (++stall >= stuckTicks) {
 				return finish(WalkStatus.STUCK);
 			}
-			writeMovement(null, false, false, false, false, false);
+			// Story 7.17's Package W0: in water deep enough to swim, the wait keeps
+			// its neutral keys but holds jump, so a body whose search is still
+			// running keeps its head up instead of sinking.
+			writeMovement(null, false, swimsUp(location), false, false, false);
 			return status;
 		}
 		if (!track.world().equals(location.getWorld())) {
@@ -2275,6 +2339,7 @@ public final class PathWalker {
 		}
 		if (track != null && track.isGap(cursor) && !body.isOnGround()) {
 			// A search from mid-air would start in the pit: wait for the landing.
+			// Story 7.17 W2: a body bobbing on W0's held jump never lands: this gate waits.
 			return;
 		}
 		if (searchedGoal == null || distance(goal, searchedGoal) >= RESEARCH_DISTANCE) {
@@ -2397,6 +2462,8 @@ public final class PathWalker {
 	}
 
 	private boolean arrived(Location location, int level, boolean onGround) {
+		// Story 7.17 W2: a body bobbing on W0's held jump never lands: arrival waits on
+		// it.
 		int last = track.size() - 1;
 		return level == track.ys()[last] && inAim(last, location)
 				&& horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS && (onGround || !track.needsGround(last));
@@ -2412,6 +2479,7 @@ public final class PathWalker {
 		Movement movement;
 		boolean sneak = sneaking(location, level);
 		boolean forward = true;
+		boolean intoClimb = false;
 		Brake air = Brake.RUN;
 		if (climb != Climb.NONE) {
 			// Up the column, or onto the floor above its top: forward only. Sprint
@@ -2451,6 +2519,7 @@ public final class PathWalker {
 			// stop it. A climb point above is entered the ordinary way, jump and all.
 			movement = Movement.WALK;
 			jump = false;
+			intoClimb = true;
 		} else if (track.isGap(cursor)) {
 			movement = canSprintForGaps() || pace == Pace.SPRINT ? Movement.SPRINT : Movement.WALK;
 			// A leap out of a climbable column is taken off the rungs: the body hangs in
@@ -2552,7 +2621,14 @@ public final class PathWalker {
 					&& stepNeedsJump(cursor, location);
 			jump = step || movement == Movement.SPRINT_JUMP;
 		}
-		writeMovement(yaw, forward, jump, movement != Movement.WALK, sneak, air == Brake.BRAKE);
+		// Story 7.17's Package W0: in water standing deeper than the swim threshold,
+		// the tick holds jump on top of the branch's write - a bot's held jump
+		// swims it up. A climb (its foot and the walk into the column's cell
+		// included), a sneak point and a hop's braking or gliding flight keep
+		// their own keys; shallow water, where a held key would only bunny-hop the
+		// body over a wet floor, holds nothing.
+		boolean wading = climb == Climb.NONE && !sneak && !intoClimb && air == Brake.RUN && swimsUp(location);
+		writeMovement(yaw, forward, jump || wading, movement != Movement.WALK, sneak, air == Brake.BRAKE);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
@@ -3184,6 +3260,48 @@ public final class PathWalker {
 		}
 		controls.useItemOn(door, face, EquipmentSlot.HAND);
 		lastDoorClick = ticks;
+	}
+
+	/**
+	 * Whether water stands at the body above the swim threshold: the top of the
+	 * water read from the body's feet cell up to its eye cell, minus the feet's y,
+	 * past four tenths of the feet-to-eye distance - the cut {@code BotPlayer.jump}
+	 * draws between a tap and swimming the body up (Story 7.17's Package W0: below
+	 * it a held jump would only bunny-hop the body over a wet floor).
+	 */
+	private boolean swimsUp(Location location) {
+		var world = location.getWorld();
+		var eye = body.getEyeLocation();
+		if (world == null || eye.getWorld() == null) {
+			return false;
+		}
+		int x = location.getBlockX();
+		int z = location.getBlockZ();
+		double top = location.getBlockY();
+		for (int y = location.getBlockY(); y <= eye.getBlockY(); y++) {
+			if (clearance.water(world, x, y, z)) {
+				top = Math.max(top, fluidTop(world, x, y, z));
+			}
+		}
+		return top - location.getY() > 0.4 * (eye.getY() - location.getY());
+	}
+
+	/**
+	 * The height to which the water in the wet cell at that position stands: a cell
+	 * another wet cell crowns is filled to its top; flowing water of level 1..7 to
+	 * (8 - level) / 9 of its own; a source, a plant, a bubble column and a
+	 * waterlogged block to 8 / 9; falling water, which has a level of 8 or above,
+	 * to the full cell.
+	 */
+	private double fluidTop(World world, int x, int y, int z) {
+		if (clearance.water(world, x, y + 1, z)) {
+			return y + 1.0;
+		}
+		int level = clearance.waterLevel(world, x, y, z);
+		if (level >= 8) {
+			return y + 1.0;
+		}
+		return y + (8 - level) / 9.0;
 	}
 
 	/**
