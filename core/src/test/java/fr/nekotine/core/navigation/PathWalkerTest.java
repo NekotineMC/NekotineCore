@@ -22,10 +22,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Levelled;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Entity;
 import org.bukkit.inventory.EquipmentSlot;
 import org.junit.jupiter.api.Test;
@@ -292,6 +295,19 @@ class PathWalkerTest {
 	/** Blocks of the fake world a head does not pass, by "x y z". */
 	private final Set<String> solid = new HashSet<>();
 
+	/**
+	 * Water cells of the fake world, as {@link PathWalker.Clearance#water} reads
+	 * them, by "x y z" (Story 7.17's Package W0).
+	 */
+	private final Set<String> water = new HashSet<>();
+
+	/**
+	 * Flow levels of the {@link #water} cells, as
+	 * {@link PathWalker.Clearance#waterLevel} reads them, by "x y z"; a cell with
+	 * no entry stands like a source (Story 7.17's Package W0).
+	 */
+	private final Map<String, Integer> waterLevels = new HashMap<>();
+
 	/** Doors of the fake world, open or closed, by "x y z". */
 	private final Set<String> anyDoors = new HashSet<>();
 
@@ -349,6 +365,16 @@ class PathWalkerTest {
 		@Override
 		public boolean passable(World w, int x, int y, int z) {
 			return !solid.contains(x + " " + y + " " + z);
+		}
+
+		@Override
+		public boolean water(World w, int x, int y, int z) {
+			return water.contains(x + " " + y + " " + z);
+		}
+
+		@Override
+		public int waterLevel(World w, int x, int y, int z) {
+			return waterLevels.getOrDefault(x + " " + y + " " + z, 0);
 		}
 
 		@Override
@@ -4047,6 +4073,8 @@ class PathWalkerTest {
 	/** Clears the fake world's blocks and the body's ground for the next case. */
 	private void clearWorld() {
 		solid.clear();
+		water.clear();
+		waterLevels.clear();
 		floors.clear();
 		leaves.clear();
 		posts.clear();
@@ -5278,5 +5306,328 @@ class PathWalkerTest {
 		body.at(1.5, 0, 0.5);
 		assertEquals(WalkStatus.STUCK, step(onTakeOff), "a hungry body leaped off the take-off");
 		assertEquals(NEUTRAL, body.applied());
+	}
+
+	// Story 7.17's Package W0: while water stands at the body deeper than the
+	// swim threshold (four tenths of the feet-to-eye distance, the cut
+	// BotPlayer.jump draws), the walker holds jump, so a bot's held jump
+	// (jumpInLiquid) swims the head up instead of tapping it; shallower water,
+	// where the key would only bunny-hop the body over a wet floor, holds
+	// nothing. The input alone: no pace, cursor, arrival or hint rule reads
+	// water yet, a climb, a sneak point, the walk into a climb cell and a hop
+	// braking or gliding for a leaf's plate keep their own keys, and a dry body
+	// writes exactly what it wrote before.
+
+	@Test
+	void aBodyWithItsFeetInWaterHoldsJumpAlongTheWalk() {
+		// One-deep source water over the floor: its top stands 8/9 of the cell
+		// over feet at 0, past the 0.648 of a 1.62 eye.
+		water.add("0 0 0");
+		water.add("0 0 1");
+		var walker = walker();
+		walker.follow(straight(3));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true), movement(body.applied()), "a walking tick in water held no jump");
+		// The next driving tick, feet still in water deep enough: held as well.
+		body.at(0.5, 0, 1.2);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true), movement(body.applied()), "the hold lapsed on the next tick");
+	}
+
+	@Test
+	void aBodyStandingOnAWaterloggedSlabHoldsNothing() {
+		// The review finding 1 case: feet sunk into a waterlogged bottom slab,
+		// at its cell's 0.5 top, the slab's water standing at 8/9 of the cell.
+		// Its 0.389 over the feet is under the 0.648 threshold: a held jump
+		// there would be a ground jump every 10 ticks, so nothing is held.
+		water.add("0 0 0");
+		var walker = walker();
+		walker.follow(straight(3));
+		body.at(0.5, 0.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "a waterlogged slab's cell held jump");
+		body.at(0.5, 0.5, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "the hold came back on the next slab tick");
+	}
+
+	@Test
+	void aBodyInThinFlowingWaterHoldsNothing() {
+		// A level-6 stand: its surface at (8 - 6) / 9 = 0.222 of the cell, well
+		// under the threshold. Ankle-deep water is walked through dry-footed.
+		water.add("0 0 0");
+		waterLevels.put("0 0 0", 6);
+		var walker = walker();
+		walker.follow(straight(3));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "thin flowing water held jump");
+	}
+
+	@Test
+	void aBodyInWaterTwoCellsDeepHoldsJump() {
+		// The feet cell of a two-deep pool: its own water stands full under the
+		// cell above it, and the column's top is a 1.889 - past the threshold.
+		water.add("0 0 0");
+		water.add("0 1 0");
+		var walker = walker();
+		walker.follow(straight(3));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true), movement(body.applied()), "deep water held no jump");
+	}
+
+	@Test
+	void aBodyInWaterHoldsJumpThroughAStepAndItsAir() {
+		// The walk up the step of aStepIsJumpedFromTheGroundWithinReach, the
+		// body's cells wet and the water over its feet two cells deep: the
+		// branch's single-tick tap joins a hold that outlives the tap, through
+		// the air and onto the step.
+		water.add("0 0 0");
+		water.add("0 0 1");
+		water.add("0 1 1");
+		water.add("0 1 2");
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 0, 0, 1, 0, 1, 2, 0, 1, 3));
+		walker.tick();
+		assertEquals(walking(0f, true), movement(body.applied()), "no jump held on a level tick in water");
+		body.at(0.5, 0, 1.5);
+		walker.tick();
+		assertEquals(walking(0f, true), movement(body.applied()), "the step's tap was not held");
+		// In the air: the branch released its tap, the water keeps the hold.
+		body.onGround = false;
+		body.at(0.5, 0.4, 1.6);
+		walker.tick();
+		assertEquals(walking(0f, true), movement(body.applied()), "the hold lapsed in the air over the step");
+		// On the step, its feet cell wet: still held.
+		body.onGround = true;
+		body.at(0.5, 1, 2.5);
+		walker.tick();
+		assertEquals(walking(0f, true), movement(body.applied()), "no jump held on the step in water");
+	}
+
+	@Test
+	void aBodyWithOnlyItsEyeInWaterHoldsJumpToo() {
+		// Feet on a block under water that comes up past the eye: the feet cell
+		// is dry, the eye cell wet, and its column tops at 1 + 8/9 over the
+		// feet, past the threshold. (Feet in air over a water surface is no
+		// case: their eye is dry too, above the same surface.)
+		floor(0, 0, 0, 0);
+		water.add("0 1 0");
+		var walker = walker();
+		walker.follow(straight(3));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, true), movement(body.applied()), "the eye alone in water held no jump");
+	}
+
+	@Test
+	void aBodyInWaterHoldsJumpWhileWaitingForTheFirstPath() {
+		// Waiting for the first path of a goal writes neutral keys, but a body
+		// sunk past the swim threshold keeps its jump up while the search
+		// runs. Given up, the stuck finish writes its plain neutral, wet or
+		// not.
+		water.add("0 0 0");
+		var walker = walker(5);
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), new ManualFinder(), PathRule.ANY);
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, walker.tick(), "stuck early at tick " + i);
+			assertEquals(
+					List.of("heading null", "forward false", "backward false", "left false", "right false", "jump true",
+							"sneak false", "sprint false"),
+					body.applied(), "the wait held no jump in water, or more than it, at tick " + i);
+		}
+		assertEquals(WalkStatus.STUCK, walker.tick());
+		assertEquals(NEUTRAL, body.applied(), "the stuck write kept the hold");
+	}
+
+	@Test
+	void aBodyOutOfWaterWritesTheKeysItWroteBefore() {
+		// The straight walk of cursorAdvancesAndTheBodyArrives, re-asserted: dry
+		// cells, the usual keys, nothing held.
+		var walker = walker();
+		walker.follow(straight(3));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "a dry tick held jump");
+		body.at(0.5, 0, 1.2);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false), movement(body.applied()), "a dry tick held jump");
+	}
+
+	@Test
+	void aClimbingBodyInWaterKeepsItsOwnKeys() {
+		// The first press of aClimbingBodyHoldsForwardIntoTheFirstPressFace, the
+		// column flooded: a climb steers the rungs, and the water forces nothing
+		// on top of its keys.
+		climbable.add("2 1 0");
+		climbable.add("2 2 0");
+		climbable.add("2 3 0");
+		climbFaces.put("2 1 0", BlockModel.EAST | BlockModel.SOUTH);
+		water.add("2 1 0");
+		water.add("2 2 0");
+		water.add("2 3 0");
+		var walker = walker();
+		walker.follow(path(2, 1, 0, 2, 2, 0, 2, 3, 0));
+		body.onGround = false;
+		body.at(2.5, 1.5, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(-90f, false), movement(body.applied()), "the water forced a jump on the rungs");
+	}
+
+	@Test
+	void aHopBrakingForAPlateInWaterKeepsItsBrake() {
+		// The braking flight of aHopOntoALeafPlateBrakesItsArcIntoTheBand, the
+		// body sunk in two cells of water on the braking ticks: the brake and
+		// the glide it settles into keep their own keys, jump not forced over
+		// either.
+		water.add("0 0 2");
+		water.add("0 1 2");
+		var walker = plateHopWalker(Pace.FASTEST);
+		body.at(0.5, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "the run-up jumped");
+		body.at(0.5, 0, 0.5 + PathWalker.GAP_TAKEOFF);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
+		body.onGround = false;
+		body.at(0.5, 0.4, 1.1);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "the flight jumped again");
+		// The braking tick, sunk in water: the arc brakes with its keys alone.
+		body.at(0.5, 0.9, 2.3);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var braking = movement(body.applied());
+		assertTrue(braking.contains("backward true"), "the arc did not brake: " + braking);
+		assertFalse(braking.contains("forward true"), "a braking hop still held forward: " + braking);
+		assertFalse(braking.contains("jump true"), "the water forced a jump into the brake: " + braking);
+		// The glide that follows, no longer gaining on the aim, in the same
+		// water: no key of its own and no held jump.
+		body.at(0.5, 0.9, 2.3);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var gliding = movement(body.applied());
+		assertFalse(gliding.contains("backward true"), "a gliding hop still braked: " + gliding);
+		assertFalse(gliding.contains("forward true"), "a gliding hop held forward: " + gliding);
+		assertFalse(gliding.contains("jump true"), "the water forced a jump into the glide: " + gliding);
+	}
+
+	@Test
+	void aSneakingBodyInWaterKeepsItsOwnKeys() {
+		// The run of aHintedPathIsSneakedThroughAtTheFastestPaceWithNoSprintOrJump
+		// over a flooded sneak point: the first sneak tick stands in two cells
+		// of water, and the sneak point keeps its released jump.
+		var walker = walker();
+		walker.follow(new Hinted(straight(12), Set.of(5, 6, 7)));
+		for (int z = 0; z <= 3; z++) {
+			body.at(0.5, 0, z + 0.5);
+			walker.tick();
+			assertFalse(movement(body.applied()).contains("jump true"), "jumped before the sneak point");
+		}
+		water.add("0 0 4");
+		water.add("0 1 4");
+		body.at(0.5, 0, 4.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(sneaking(0f), movement(body.applied()), "the water forced a jump through the sneak point");
+	}
+
+	@Test
+	void aBodyWalkingIntoAFloodedClimbCellKeepsItsOwnKeys() {
+		// The run-in of aBodyWalksIntoTheColumnInFrontOfIt, the body's own cell
+		// under two cells of water: the walk into a climb column's cell is that
+		// climb's approach, and keeps its quiet keys: no run's speed, no jump.
+		water.add("0 0 0");
+		water.add("0 1 0");
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(new Hinted(straight(16), Set.of(), Set.of(1)));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(walking(0f, false, false), movement(body.applied()), "the flooded column's foot was leapt at");
+	}
+
+	/** Block data reporting {@code material}, and waterlogged when {@code wet}. */
+	private static BlockData liveData(Material material, boolean wet) {
+		var faces = wet ? new Class<?>[]{BlockData.class, Waterlogged.class} : new Class<?>[]{BlockData.class};
+		return (BlockData) Proxy.newProxyInstance(BlockData.class.getClassLoader(), faces,
+				(proxy, method, args) -> switch (method.getName()) {
+					case "getMaterial" -> material;
+					case "isWaterlogged" -> wet;
+					case "toString" -> material + (wet ? " (waterlogged)" : "");
+					case "equals" -> proxy == args[0];
+					case "hashCode" -> System.identityHashCode(proxy);
+					default -> throw new UnsupportedOperationException(method.getName());
+				});
+	}
+
+	/** Block data for flowing water of flow {@code level}. */
+	private static BlockData liveWater(int level) {
+		return (BlockData) Proxy.newProxyInstance(BlockData.class.getClassLoader(),
+				new Class<?>[]{BlockData.class, Levelled.class}, (proxy, method, args) -> switch (method.getName()) {
+					case "getMaterial" -> Material.WATER;
+					case "getLevel" -> level;
+					case "toString" -> "WATER level " + level;
+					case "equals" -> proxy == args[0];
+					case "hashCode" -> System.identityHashCode(proxy);
+					default -> throw new UnsupportedOperationException(method.getName());
+				});
+	}
+
+	/**
+	 * A live world whose {@link PathWalker.WORLD_CLEARANCE} reads come from
+	 * {@code cells}.
+	 */
+	private static World liveWorld(Map<String, BlockData> cells) {
+		return (World) Proxy.newProxyInstance(World.class.getClassLoader(), new Class<?>[]{World.class},
+				(proxy, method, args) -> switch (method.getName()) {
+					case "getMinHeight" -> -64;
+					case "getMaxHeight" -> 320;
+					case "isChunkLoaded" -> true;
+					case "getBlockAt" -> Proxy.newProxyInstance(Block.class.getClassLoader(),
+							new Class<?>[]{Block.class}, (p, m, a) -> switch (m.getName()) {
+								case "getBlockData" -> cells.getOrDefault(args[0] + " " + args[1] + " " + args[2],
+										liveData(Material.AIR, false));
+								case "toString" -> "block";
+								case "equals" -> p == a[0];
+								case "hashCode" -> System.identityHashCode(p);
+								default -> throw new UnsupportedOperationException(m.getName());
+							});
+					case "toString" -> "live";
+					case "equals" -> proxy == args[0];
+					case "hashCode" -> System.identityHashCode(proxy);
+					default -> throw new UnsupportedOperationException(method.getName());
+				});
+	}
+
+	@Test
+	void theWorldWaterReadKnowsPlantsAndWaterloggingButNotLava() {
+		// The live cell reads, pinned on their own: water and bubble columns,
+		// the water plants and a waterlogged block are wet cells, flowing water
+		// is wet and names its level; lava, dry blocks and air are not water,
+		// and no other cell names a level. That a cell is wet says nothing of
+		// its depth: the hold's cut is the walker's read of the column over the
+		// feet, not this seam's.
+		var cells = Map.ofEntries(Map.entry("0 0 0", liveData(Material.WATER, false)),
+				Map.entry("0 0 1", liveData(Material.BUBBLE_COLUMN, false)),
+				Map.entry("0 0 2", liveData(Material.SEAGRASS, false)),
+				Map.entry("0 0 3", liveData(Material.TALL_SEAGRASS, false)),
+				Map.entry("0 0 4", liveData(Material.KELP, false)),
+				Map.entry("0 0 5", liveData(Material.KELP_PLANT, false)),
+				Map.entry("0 0 6", liveData(Material.OAK_SLAB, true)),
+				Map.entry("0 0 7", liveData(Material.LAVA, false)),
+				Map.entry("0 0 8", liveData(Material.OAK_SLAB, false)),
+				Map.entry("0 0 9", liveData(Material.STONE, false)), Map.entry("0 0 11", liveWater(6)));
+		var live = liveWorld(cells);
+		var seam = PathWalker.WORLD_CLEARANCE;
+		assertTrue(seam.water(live, 0, 0, 0), "water read dry");
+		assertTrue(seam.water(live, 0, 0, 1), "a bubble column read dry");
+		assertTrue(seam.water(live, 0, 0, 2), "seagrass read dry");
+		assertTrue(seam.water(live, 0, 0, 3), "tall seagrass read dry");
+		assertTrue(seam.water(live, 0, 0, 4), "kelp read dry");
+		assertTrue(seam.water(live, 0, 0, 5), "a kelp plant read dry");
+		assertTrue(seam.water(live, 0, 0, 6), "a waterlogged slab read dry");
+		assertTrue(seam.water(live, 0, 0, 11), "flowing water read dry");
+		assertFalse(seam.water(live, 0, 0, 7), "lava read as water");
+		assertFalse(seam.water(live, 0, 0, 8), "a dry slab read as water");
+		assertFalse(seam.water(live, 0, 0, 9), "stone read as water");
+		assertFalse(seam.water(live, 0, 0, 10), "air read as water");
+		assertEquals(6, seam.waterLevel(live, 0, 0, 11), "a level-6 stand named another level");
+		assertEquals(0, seam.waterLevel(live, 0, 0, 0), "a source named a level");
+		assertEquals(0, seam.waterLevel(live, 0, 0, 6), "a waterlogged slab named a level");
+		assertEquals(0, seam.waterLevel(live, 0, 0, 7), "lava named a level");
 	}
 }
