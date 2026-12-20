@@ -13,6 +13,7 @@ import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import fr.nekotine.core.navigation.astar.ParkourReach;
+import fr.nekotine.core.navigation.astar.SwimReach;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -5538,6 +5539,325 @@ class PathWalkerTest {
 		walker.follow(new Hinted(straight(16), Set.of(), Set.of(1)));
 		assertEquals(WalkStatus.WALKING, walker.tick());
 		assertEquals(walking(0f, false, false), movement(body.applied()), "the flooded column's foot was leapt at");
+	}
+
+	// Story 7.17's Package W0b: the dip-and-rise bank exit. A swimmer whose feet
+	// stand under the surface, against a bank wall the walk cannot climb, dips -
+	// it releases the held jump and keeps forward until its feet reach
+	// SwimReach.EXIT_DIP under the bank's top, or the floor under the wall stops
+	// them - then rises: forward, jump and the sprint the body can give, held
+	// against the face until the wall kick stands it on the bank. A rise that fails
+	// to sustain its climb is retried; SwimReach.EXIT_TRIES failed rises, or an
+	// exit that outlasts the walker's own EXIT_TICKS bound, leave the walk STUCK.
+	// While the exit is armed it suspends the walker's stall watchdog, and it hands
+	// the drive back the moment the body stands dry under itself or finds a climb.
+	// A point the water covers, a corner that is no face, a body that still floats
+	// away from the face, and everything dry keep the W0 keys.
+
+	/**
+	 * The W0b pool: two cells of source water over a floor at z 3 and 4 - the
+	 * surface stands at 1 and 8/9 - and a bank wall on z 5 whose standable top cell
+	 * is y 2, above the water and two blocks over the pool floor: a rise no jump
+	 * reaches, so the walk finds no climb in it. The bank's ground goes on past the
+	 * wall to z 6.
+	 */
+	private void exitPool() {
+		solid.add("0 -1 3");
+		solid.add("0 -1 4");
+		solid.add("0 0 5");
+		solid.add("0 1 5");
+		solid.add("0 1 6");
+		water.add("0 0 3");
+		water.add("0 1 3");
+		water.add("0 0 4");
+		water.add("0 1 4");
+	}
+
+	/** Out of the pool and along the bank top. */
+	private Path exitPath() {
+		return path(0, 0, 3, 0, 0, 4, 0, 2, 5, 0, 2, 6);
+	}
+
+	@Test
+	void aSwimmerAgainstABankItCannotClimbDipsBeforeItRises() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, false), movement(body.applied()), "the dip did not release the held jump");
+		// Sunk past a SwimReach.EXIT_DIP of wall under the bank's top: the rise
+		// starts, and at the walk pace too it holds jump and sprint, since that
+		// burst is what stood a sprinted body on the M1b banks.
+		body.at(0.5, 0.3, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the rise did not hold jump and sprint");
+	}
+
+	@Test
+	void theRiseHoldsJumpAndTheSprintTheBodyCanGiveAtEveryPace() {
+		exitPool();
+		var walker = walker();
+		walker.setPace(Pace.FASTEST);
+		walker.follow(exitPath());
+		body.onGround = false;
+		// A bank whose dip depth already stands under the feet: the arm tick
+		// falls straight through to the rise.
+		body.at(0.5, 0.3, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the rise at the fastest pace did not sprint");
+		// The rise of a body with no food: the jump alone, the sprint no body
+		// can give.
+		var tired = walker();
+		tired.setPace(Pace.FASTEST);
+		tired.follow(exitPath());
+		body.at(0.5, 0.3, 4.7);
+		step(tired);
+		body.canSprint = false;
+		body.at(0.5, 0.3, 4.7);
+		assertEquals(WalkStatus.WALKING, step(tired));
+		assertEquals(walking(0f, true, false), movement(body.applied()), "a rise the body cannot sprint held sprint");
+	}
+
+	@Test
+	void aDipAlreadyPastItsTargetRisesOnTheArmingTick() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		// Feet already a SwimReach.EXIT_DIP under the bank's top when the exit
+		// arms: the depth condition alone starts the rise on the arming tick.
+		body.onGround = false;
+		body.at(0.5, 0.0, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()),
+				"feet past the dip target did not start the rise on the arm tick");
+	}
+
+	@Test
+	void aDipStoppedByTheFloorAboveItsTargetRisesFromTheStand() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		// A shelf under the wall, its stand a hair above where the dip aims: the
+		// feet never reach the target, and it is the stand alone that ends the
+		// dip - the rise starts on the tick the floor stops the body on it.
+		body.onGround = true;
+		body.at(0.5, 0.6, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()),
+				"the floor above the dip target did not turn the dip to a rise");
+	}
+
+	@Test
+	void aRiseThatGainsNothingIsTriedAgainWithAFreshDip() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		step(walker);
+		// The rise, held against a bob the body never out-grows: the first six
+		// ticks of it ride (the arm's own start tick, then five of stall), and
+		// the seventh is called a failure - the same tick goes back to dipping.
+		body.at(0.5, 0.3, 4.7);
+		for (int i = 0; i < 6; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "the rise was given up at tick " + i);
+			assertEquals(walking(0f, true, true), movement(body.applied()), "the rise released its keys at tick " + i);
+		}
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, false), movement(body.applied()), "a failed rise did not dip again");
+		// And it rises again where it dipped no deeper to find.
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the retry never rose");
+	}
+
+	@Test
+	void threeRisesThatGainNothingAtOneBankLeaveTheWalkerStuck() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.at(0.5, 0.3, 4.7);
+		// Each try is six rise ticks - the start, then five before the sixth of
+		// no gain fails it - and the failing tick dips again; the last try's
+		// failure is SwimReach.EXIT_TRIES, and it ends the walk there.
+		for (int rise = 1; rise < SwimReach.EXIT_TRIES; rise++) {
+			for (int tick = 0; tick < 6; tick++) {
+				assertEquals(WalkStatus.WALKING, step(walker), "try " + rise + " did not ride six ticks");
+				assertEquals(walking(0f, true, true), movement(body.applied()), "try " + rise + " released its keys");
+			}
+			assertEquals(WalkStatus.WALKING, step(walker), "failed try " + rise + " did not dip again");
+			assertEquals(walking(0f, false), movement(body.applied()), "failed try " + rise + " kept the rise keys");
+		}
+		for (int tick = 0; tick < 6; tick++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "try 3 did not ride six ticks");
+			assertEquals(walking(0f, true, true), movement(body.applied()), "try 3 released its keys");
+		}
+		assertEquals(WalkStatus.STUCK, step(walker), "the rise that tried SwimReach.EXIT_TRIES did not end the walk");
+		assertEquals(NEUTRAL, body.applied(), "the stuck write kept the rise keys");
+	}
+
+	@Test
+	void anExitThatOutlastsItsTickBoundGivesTheWalkUpStuck() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		// A dip that never finds its depth, sinking a hair a tick above the
+		// target: no rise ever starts and no try is ever counted - the bound on
+		// the whole manoeuvre ends the walk by itself, on its last armed tick.
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		for (int i = 2; i <= 150; i++) {
+			body.at(0.5, 0.9 - (i - 1) * 0.003, 4.7);
+			assertEquals(WalkStatus.WALKING, step(walker), "the exit gave up its bound at tick " + i);
+			assertEquals(walking(0f, false), movement(body.applied()), "the endless dip rose at tick " + i);
+		}
+		body.at(0.5, 0.447, 4.7);
+		assertEquals(WalkStatus.STUCK, step(walker), "a dip that outlasted PathWalker.EXIT_TICKS never ended");
+		assertEquals(NEUTRAL, body.applied(), "the stuck write kept the dip keys");
+	}
+
+	@Test
+	void aSlowDipOutlastingTheStallWatchdogStillMakesTheRise() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// Forty-five more dip ticks at the default stuckTicks of 40: the body
+		// walks away from its cursor the whole while, and the stall watchdog,
+		// which would have called this stuck, sleeps for every armed tick.
+		for (int i = 1; i <= 45; i++) {
+			body.at(0.5, 0.9 - i * 0.01, 4.7);
+			assertEquals(WalkStatus.WALKING, step(walker), "the stall watchdog cut the dip at tick " + i);
+			assertEquals(walking(0f, false), movement(body.applied()), "the dip stopped driving at tick " + i);
+		}
+		// The depth, the rise, and the bank: the exit that stands hands back to
+		// a walk whose watchdog starts fresh.
+		body.at(0.5, 0.3, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the long dip never rose");
+		body.onGround = true;
+		body.at(0.5, 2.0, 5.4);
+		assertEquals(WalkStatus.WALKING, step(walker), "standing on the bank did not hand the walk back");
+		assertEquals(walking(0f, false), movement(body.applied()), "the exit still drove a body on the bank");
+	}
+
+	@Test
+	void aDryStandUnderTheBodyHandsTheWalkBackBeforeTheBankIsReached() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// The kick overshot, but one cell short of the bank point: a body stood
+		// where no water stands under it needs no exit - the drive takes the tick
+		// back, and no rise burns tries against the ground it stands on.
+		body.onGround = true;
+		body.at(0.5, 2.0, 4.0);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, false), movement(body.applied()),
+				"the exit rose on over a stand the water no longer covered");
+	}
+
+	@Test
+	void aClimbOnTheBankFaceHandsTheWalkBackMidRise() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.at(0.5, 0.3, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the rise did not hold jump and sprint");
+		// A vine in the column the body dips against: the walk would rather take
+		// it than kick, the exit hands the tick back, and the climb's own drive
+		// keeps its keys - the rise's sprint goes with the hand-back.
+		climbable.add("0 0 4");
+		climbFaces.put("0 0 4", BlockModel.SOUTH);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, false), movement(body.applied()),
+				"the exit rode on over a climb the walk could take");
+	}
+
+	@Test
+	void aBodyAtTheFaceOfAWallTheWaterCoversOverKeepsTheW0Hold() {
+		// The pool against a deck sunk under the surface: its point stands on a
+		// floor, the body touches its face, cursor and face rules pass - only
+		// the water's own surface tells it from a bank, and it stands over the
+		// deck. The swimmer keeps W0's held jump instead of dipping below it.
+		solid.add("0 -1 3");
+		solid.add("0 -1 4");
+		solid.add("0 0 5");
+		water.add("0 0 3");
+		water.add("0 1 3");
+		water.add("0 0 4");
+		water.add("0 1 4");
+		water.add("0 1 5");
+		var walker = walker();
+		walker.follow(path(0, 0, 3, 0, 0, 4, 0, 1, 5, 0, 1, 6));
+		body.onGround = false;
+		body.at(0.5, 0.2, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true), movement(body.applied()), "a point under the surface was dipped at");
+	}
+
+	@Test
+	void aBodyGrazingOnlyTheCornerOfTheBankColumnKeepsTheW0Hold() {
+		// The pool widened to x 1: a body at (1.3, ., 4.7) stands in water with
+		// its box within the touch of the bank column on both axes, yet abreast
+		// of neither face - it grazes the column's corner, where no wall kick
+		// stands a body. Nothing dips.
+		exitPool();
+		solid.add("1 -1 4");
+		water.add("1 0 4");
+		water.add("1 1 4");
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(1.3, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// The hold, not the dip: the dip releases the held jump, and nothing
+		// else on this tick does (the yaw of the drive alone tells where this
+		// offset body aims, which is not what's at stake).
+		assertTrue(movement(body.applied()).contains("jump true"), "a body at the bank's corner dipped at nothing");
+	}
+
+	@Test
+	void aSwimmerStillShortOfTheFaceKeepsTheW0Hold() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		// The bank is the next point but one and the box floats clear of its
+		// face: nothing dips yet, the hold drives on as W0 wrote it.
+		body.at(0.5, 0.9, 3.9);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true), movement(body.applied()), "a swimmer away from the face dipped");
+	}
+
+	@Test
+	void aBodyStoodOnTheBankResumesItsWalk() {
+		exitPool();
+		var walker = walker();
+		walker.follow(exitPath());
+		body.onGround = false;
+		body.at(0.5, 0.9, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		body.at(0.5, 0.3, 4.7);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// The kick's work, simulated: the body stands in the bank's own cell.
+		body.onGround = true;
+		body.at(0.5, 2.0, 5.4);
+		assertEquals(WalkStatus.WALKING, step(walker), "standing on the bank ended the walk");
+		assertEquals(walking(0f, false), movement(body.applied()), "the exit still drove a body on the bank");
 	}
 
 	/** Block data reporting {@code material}, and waterlogged when {@code wet}. */
