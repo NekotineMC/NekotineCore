@@ -1718,7 +1718,9 @@ class PathFinderIT {
 	}
 
 	// Story 7.16 (A4): one real-block structure per parkour kind, searched at WALK
-	// and FASTEST.
+	// and FASTEST. A leap off a rung is the exception to the floor's own reach: the
+	// hang carries it (Story 7.16's CLM), so it clears a level gap of 1 block at
+	// either pace and a gap of 2 only onto a landing two down, at a sprint.
 
 	/**
 	 * A stone field at the floor with the diagonal gap cut out of its middle
@@ -1743,16 +1745,15 @@ class PathFinderIT {
 
 	/**
 	 * The wall column's ladder, with a floor either side of a trench {@code gap}
-	 * wide.
+	 * wide and nothing under the trench. The far bank stands {@code drop} levels
+	 * below the near one: {@code drop} 0 keeps both level, as the trench always
+	 * was, and 2 stands it the two blocks a leap off a rung falls to buy back the
+	 * column the hang's own carry lacks.
 	 */
-	static void climbTrench(Structure s, int gap) {
+	static void climbTrench(Structure s, int gap, int drop) {
 		wallColumn(ladderFacing(BlockFace.NORTH)).accept(s);
-		s.fill(-5, FLOOR_Y, -6, 5, FLOOR_Y, 0);
-		for (int dz = -2; dz >= -1 - gap; dz--) {
-			for (int dx = -5; dx <= 5; dx++) {
-				place(s, dx, FLOOR_Y, dz, Material.AIR.createBlockData());
-			}
-		}
+		s.fill(-5, FLOOR_Y, -1, 5, FLOOR_Y, 0);
+		s.fill(-5, FLOOR_Y - drop, -6, 5, FLOOR_Y - drop, -2 - gap);
 	}
 
 	/** A 1-wide lane of {@code gap} blocks under a full block 2 above the feet. */
@@ -1869,29 +1870,61 @@ class PathFinderIT {
 	}
 
 	@Test
-	void aClimbJumpLeavesALadderAwayFromItsWallAndALongerOneOnlyAtSprint() throws Exception {
-		for (int gap = 1; gap <= 2; gap++) {
-			var structure = structure();
-			try {
-				int width = gap;
-				int landing = -(2 + gap);
-				var where = gap + "-block gap off a ladder: ";
-				var sprint = findAt(structure, s -> climbTrench(s, width), 0, -1, 0, FEET_Y, landing, Pace.FASTEST);
-				assertTrue(sprint.canReachFinalPoint(), where + points(sprint));
-				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(sprint), where + points(sprint));
-				assertEquals(List.of(point(structure, 0, FEET_Y, -1), point(structure, 0, FEET_Y, landing)),
-						points(sprint));
-
-				var walk = findAt(structure, s -> climbTrench(s, width), 0, -1, 0, FEET_Y, landing, Pace.WALK);
-				if (gap == 1) {
-					assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(walk), where + points(walk));
-				} else {
-					assertFalse(walk.canReachFinalPoint(), "jumped at walking pace: " + points(walk));
-					assertFalse(moves(walk).contains(PathMove.PARKOUR), "jumped at walking pace: " + points(walk));
-				}
-			} finally {
-				clear(structure);
+	void aClimbJumpLeavesALadderForALevelGapOfOneOrADroppingGapOfTwoAtSprintOnly() throws Exception {
+		// Story 7.16's CLM charges a leap off a rung with the hang's own carry, not
+		// the floor's: CLIMB_EXIT_REACH at the sprinting paces, CLIMB_EXIT_WALK_REACH
+		// walked, and at most CLIMB_EXIT_MAX_DROP of the fall under the rung credited
+		// back. A 1-block gap sits inside both reaches: the body leaves the rung it
+		// hangs on for the landing at its own level, at either pace, in one leap.
+		var level = structure();
+		try {
+			for (var pace : List.of(Pace.FASTEST, Pace.WALK)) {
+				var where = "1-block gap off a ladder at " + pace + ": ";
+				var path = findAt(level, s -> climbTrench(s, 1, 0), 0, -1, 0, FEET_Y, -3, pace);
+				assertTrue(path.canReachFinalPoint(), where + points(path));
+				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(path), where + points(path));
+				assertEquals(List.of(point(level, 0, FEET_Y, -1), point(level, 0, FEET_Y, -3)), points(path), where);
 			}
+		} finally {
+			clear(level);
+		}
+		// Two columns out is past the carry of a level leap: the hang charges
+		// 2.2 against the 1.75 a sprint brings, so no pace is offered a PARKOUR onto
+		// that landing. A sprint still crosses the trench, but the floor's own way -
+		// a step aside onto the bank and a GAP_JUMP over, never off the rungs - and
+		// walking pace has neither the reach nor a way round.
+		var flat = structure();
+		try {
+			var sprint = findAt(flat, s -> climbTrench(s, 2, 0), 0, -1, 0, FEET_Y, -4, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "level 2-block gap: no route at all: " + points(sprint));
+			assertFalse(moves(sprint).contains(PathMove.PARKOUR), "the level 2-gap was leapt: " + points(sprint));
+			assertTrue(moves(sprint).contains(PathMove.GAP_JUMP),
+					"the level 2-gap was not crossed the floor's way either: " + points(sprint));
+			var walk = findAt(flat, s -> climbTrench(s, 2, 0), 0, -1, 0, FEET_Y, -4, Pace.WALK);
+			assertFalse(walk.canReachFinalPoint(), "the level 2-gap was crossed walked: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR), "the level 2-gap was leapt: " + points(walk));
+		} finally {
+			clear(flat);
+		}
+		// The same gap opened two blocks down is the row the table does carry: the fall
+		// buys back the column the hang lacks, so searched at FASTEST the body leaves
+		// the rung for that lower landing in one leap and lands on the goal's own cell.
+		// Walked, CLIMB_EXIT_WALK_REACH stays under what the credited fall leaves to
+		// cross: no leap is offered and the pace finds no way across the trench.
+		var dropping = structure();
+		try {
+			var sprint = findAt(dropping, s -> climbTrench(s, 2, 2), 0, -1, 0, FEET_Y - 2, -4, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "2-block gap onto a landing 2 down: " + points(sprint));
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(sprint),
+					"2-block gap onto a landing 2 down: " + points(sprint));
+			assertEquals(List.of(point(dropping, 0, FEET_Y, -1), point(dropping, 0, FEET_Y - 2, -4)), points(sprint),
+					"2-block gap onto a landing 2 down: " + points(sprint));
+			var walk = findAt(dropping, s -> climbTrench(s, 2, 2), 0, -1, 0, FEET_Y - 2, -4, Pace.WALK);
+			assertFalse(walk.canReachFinalPoint(), "the dropping 2-gap was crossed walked: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR),
+					"the dropping 2-gap was leapt at walking pace: " + points(walk));
+		} finally {
+			clear(dropping);
 		}
 	}
 
