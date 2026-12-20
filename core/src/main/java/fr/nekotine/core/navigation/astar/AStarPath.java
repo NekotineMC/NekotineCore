@@ -18,6 +18,22 @@ final class AStarPath implements HintedPathResult, SearchStats {
 
 	private final List<PathMove> moves;
 
+	/**
+	 * What each node's parkour hop charged and how high its arc rose, {@code 0}
+	 * where the move is no parkour hop: {@code PathWalker} replays the law at its
+	 * own pace with these (Story 7.16's review, W1).
+	 */
+	private final double[] hopCharged;
+
+	private final double[] hopApex;
+
+	/**
+	 * Which side of its cell a hop's take-off leaf plate stood against, {@code 0}
+	 * where the body left a full block: the walk seams the hop inside the plate's
+	 * band with it (Story 7.16's review, W5).
+	 */
+	private final int[] hopPlate;
+
 	private final boolean reached;
 
 	private final int expanded;
@@ -31,9 +47,27 @@ final class AStarPath implements HintedPathResult, SearchStats {
 		}
 		this.points = List.copyOf(points);
 		this.moves = List.of(result.moves());
+		this.hopCharged = result.hopCharged();
+		this.hopApex = result.hopApex();
+		this.hopPlate = result.hopPlate();
 		this.reached = result.reached();
 		this.expanded = result.expanded();
 		this.cost = result.cost();
+	}
+
+	@Override
+	public double parkourCharged(int index) {
+		return hopCharged[index];
+	}
+
+	@Override
+	public double parkourApex(int index) {
+		return hopApex[index];
+	}
+
+	@Override
+	public int parkourTakeOff(int index) {
+		return hopPlate[index];
 	}
 
 	@Override

@@ -47,5 +47,22 @@ public enum PathMove {
 	 * alone; a scaffolding column is otherwise entered and left by walking, its
 	 * cells stand on one another like floors.
 	 */
-	CLIMB
+	CLIMB,
+
+	/**
+	 * A parkour jump: a leap a {@link #GAP_JUMP} does not model, which the search
+	 * offers only at the paces and geometries its measured reach clears (Story
+	 * 7.16). Four shapes: a landing off both axes, over a diagonal gap the body
+	 * sweeps clear; a neo, whose straight line a wall blocks while one of its side
+	 * columns is clear, so the body turns past the wall; a take-off out of a
+	 * climbable cell, the run-up it keeps in the column carrying the jump; and a
+	 * head-hitter, a ceiling over the take-off or a swept column capping the jump's
+	 * apex, so only a landing that capped apex clears is offered. Like a gap jump
+	 * the point before is the take-off, every column the body sweeps is clear up to
+	 * the apex, and the landing is a standable floor at the take-off's level, one
+	 * above it, or up to 3 blocks lower. Unlike one, the take-off may be a
+	 * climbable cell and the arc may pass under a low ceiling. A hop needs sprint
+	 * only when the pace's measured reach does not carry the body to its landing.
+	 */
+	PARKOUR
 }

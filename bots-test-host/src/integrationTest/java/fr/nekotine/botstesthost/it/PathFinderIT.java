@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.bukkit.Axis;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -40,8 +41,10 @@ import org.bukkit.World;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
+import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Ladder;
@@ -145,6 +148,23 @@ class PathFinderIT {
 			var b = points.get(i);
 			assertTrue(Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1 && (a.x != b.x || a.z != b.z)
 					&& b.y - a.y <= 1 && a.y - b.y <= 3, "not adjacent: " + a + " -> " + b);
+		}
+	}
+
+	/**
+	 * As {@link #assertAdjacent}, but a {@link PathMove#PARKOUR} stride may be
+	 * non-adjacent (Story 7.16).
+	 */
+	private static void assertWalkedOrHopped(PathResult path) {
+		var points = points(path);
+		var moves = moves(path);
+		for (int i = 1; i < points.size(); i++) {
+			var a = points.get(i - 1);
+			var b = points.get(i);
+			assertTrue(
+					moves.get(i) == PathMove.PARKOUR || Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1
+							&& (a.x != b.x || a.z != b.z) && b.y - a.y <= 1 && a.y - b.y <= 3,
+					"not walked or hopped: " + a + " -> " + b);
 		}
 	}
 
@@ -606,14 +626,26 @@ class PathFinderIT {
 					var where = gap + "-block gap" + (up ? " up" : "") + ": " + points(path);
 					if (gap <= (up ? 2 : 3)) {
 						assertTrue(path.canReachFinalPoint(), "not jumped, " + where);
+						// Story 7.16's P2 costs every flight its measured 11 ticks at any
+						// length, so a narrow gap may be crossed on the diagonal that also
+						// saves steps: the lane is hopped once, from a take-off before the
+						// edge onto the floor past the gap.
 						var moves = moves(path);
-						assertEquals(1, moves.stream().filter(m -> m == PathMove.GAP_JUMP).count(), where);
-						int jump = moves.indexOf(PathMove.GAP_JUMP);
+						var jumps = new ArrayList<Integer>();
+						for (int i = 0; i < moves.size(); i++) {
+							if (moves.get(i) == PathMove.GAP_JUMP || moves.get(i) == PathMove.PARKOUR) {
+								jumps.add(i);
+							}
+						}
+						assertEquals(1, jumps.size(), "not hopped once, " + where);
+						int jump = jumps.get(0);
 						var landing = points(path).get(jump);
 						var takeOff = points(path).get(jump - 1);
-						assertEquals(structure.cz - 1, takeOff.z(), "not from the edge, " + where);
+						assertTrue(takeOff.z() <= structure.cz - 1, "not from before the edge, " + where);
 						assertEquals(FEET_Y, takeOff.y(), where);
-						assertEquals(new Point(takeOff.x(), ly, structure.cz + gap), landing, where);
+						assertTrue(landing.z() >= structure.cz + gap, "short of the gap, " + where);
+						assertTrue(Math.abs(landing.x() - structure.cx) <= 1, "off the lane, " + where);
+						assertEquals(ly, landing.y(), "landed off the level, " + where);
 					} else {
 						assertFalse(path.canReachFinalPoint(), "jumped, " + where);
 						assertFalse(moves(path).contains(PathMove.GAP_JUMP), where);
@@ -732,9 +764,16 @@ class PathFinderIT {
 		try {
 			var walking = findAt(structure, PathFinderIT::trench, 0, -5, 0, FEET_Y, 5, Pace.WALK);
 			assertTrue(walking.canReachFinalPoint(), "no detour at walking pace: " + points(walking));
-			assertAdjacent(walking);
+			assertWalkedOrHopped(walking);
 			assertFalse(moves(walking).contains(PathMove.GAP_JUMP), "jumped at walking pace: " + points(walking));
-			assertTrue(points(walking).stream().anyMatch(p -> p.x() >= structure.cx + 6 && p.z() == structure.cz),
+			// Story 7.16's P2: a flight costs its 11 ticks whatever the pace, so the
+			// walking body crosses the trench at the bridge's near corner on two
+			// diagonal strides instead of walking the bridge's length: the detour
+			// still ends on the bridge (x 6..8, dz 0..1), just hops onto its corner.
+			assertTrue(moves(walking).contains(PathMove.PARKOUR), "the bridge end was walked: " + points(walking));
+			assertTrue(
+					points(walking).stream().anyMatch(
+							p -> p.x() >= structure.cx + 6 && p.z() >= structure.cz && p.z() <= structure.cz + 1),
 					"not over the bridge: " + points(walking));
 			var fastest = findAt(structure, s -> {
 			}, 0, -5, 0, FEET_Y, 5, Pace.FASTEST);
@@ -774,9 +813,11 @@ class PathFinderIT {
 			assertTrue(path.canReachFinalPoint(), "no path: " + points(path));
 			assertAdjacent(path);
 			var points = points(path);
-			for (int dz : new int[]{-3, 0}) {
-				assertFalse(points.contains(point(structure, 0, FEET_Y, dz)), "through the thin block at dz " + dz);
-			}
+			// End rods are posts (Story 7.16) and so are chains now (Posts 2): the body
+			// may walk past them in their cells, beside their columns, but never stands
+			// on top of one.
+			assertFalse(points.contains(point(structure, 0, FEET_Y + 2, 0)), "stood on the chain at dz 0");
+			assertFalse(points.contains(point(structure, 0, FEET_Y + 2, -3)), "stood on the end rods at dz -3");
 			// The open trapdoor: on the path, no diagonal into or out of it, never through
 			// its west face.
 			var trapdoor = point(structure, 0, FEET_Y, 3);
@@ -831,7 +872,9 @@ class PathFinderIT {
 				assertTrue(path.canReachFinalPoint(), "no path at step height " + height);
 				costs[i] = ((SearchStats) path).getCost();
 			}
-			assertEquals(8 + 1, costs[0], 1e-9, "the step is not jumped at the vanilla step height");
+			// Story 7.16's P2 costs the jumped step its measured 8-tick climb (1.7264
+			// walk units) against the walked step's one block.
+			assertEquals(7 + 1.7264, costs[0], 1e-9, "the step is not jumped at the vanilla step height");
 			assertEquals(8, costs[1], 1e-9, "the step is not walked at step height 1.1");
 		} finally {
 			clear(structure);
@@ -1011,6 +1054,126 @@ class PathFinderIT {
 		}
 	}
 
+	/** A connected north-south glass pane: its north and south faces set. */
+	private static BlockData pane(Material material) {
+		return material.createBlockData(d -> {
+			var panes = (MultipleFacing) d;
+			panes.setFace(BlockFace.NORTH, true);
+			panes.setFace(BlockFace.SOUTH, true);
+		});
+	}
+
+	/**
+	 * A 3-high stone wall at dx 1, from dz -4 to 3: the strip's east side, so the
+	 * body can only pass the strip on its west side.
+	 */
+	private static void eastWall(Structure structure) {
+		structure.fill(1, FEET_Y, -4, 1, FEET_Y + 2, 3);
+	}
+
+	@Test
+	void aBodyWalksAlongAGlassPaneStrip() throws Exception {
+		var structure = structure();
+		try {
+			// A 2-high strip of north-south panes at dx 0, dz -3 to 2, the body starting
+			// in its first pane. Nothing leaves the strip sideways but to the west.
+			Consumer<Structure> build = s -> {
+				eastWall(s);
+				for (int dz = -3; dz <= 2; dz++) {
+					place(s, 0, FEET_Y, dz, pane(Material.WHITE_STAINED_GLASS_PANE));
+					place(s, 0, FEET_Y + 1, dz, pane(Material.WHITE_STAINED_GLASS_PANE));
+				}
+			};
+			var inside = find(structure, build, 0, -3, 0, 1, PathRule.ANY).result();
+			assertTrue(inside.canReachFinalPoint(), "not reached along the pane strip: " + points(inside));
+			assertAdjacent(inside);
+			for (var p : points(inside)) {
+				if (p.x() == structure.cx) {
+					assertEquals(FEET_Y, p.y(), "on or in the panes: " + p);
+				}
+			}
+			assertTrue(points(inside).contains(point(structure, 0, FEET_Y, 1)), "not through the panes");
+			// Past the strip's end: the body walks out of its last pane to the south.
+			var beyond = find(structure, build, 0, -3, 0, 3, PathRule.ANY).result();
+			assertTrue(beyond.canReachFinalPoint(), "not reached past the strip: " + points(beyond));
+			assertAdjacent(beyond);
+			// On top of the strip, feet over its head pane: no floor there.
+			var top = find(structure, build, 0, FEET_Y, -3, 0, FEET_Y + 2, 0, PathRule.ANY, s -> {
+			}).result();
+			assertFalse(top.canReachFinalPoint(), "stood on top of the panes: " + points(top));
+			assertFalse(points(top).contains(point(structure, 0, FEET_Y + 2, 0)), "on top of the panes");
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aBodyWalksAlongBarsAndAVerticalEndRod() throws Exception {
+		var structure = structure();
+		try {
+			// The same strip: iron bars at dz -3 and -2, a vertical end rod column at dz -1
+			// and 0, glass panes at dz 1 and 2.
+			Consumer<Structure> build = s -> {
+				eastWall(s);
+				var rod = Material.END_ROD.createBlockData(d -> ((Directional) d).setFacing(BlockFace.UP));
+				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+					place(s, 0, y, -3, pane(Material.IRON_BARS));
+					place(s, 0, y, -2, pane(Material.IRON_BARS));
+					place(s, 0, y, -1, rod);
+					place(s, 0, y, 0, rod);
+					place(s, 0, y, 1, pane(Material.WHITE_STAINED_GLASS_PANE));
+					place(s, 0, y, 2, pane(Material.WHITE_STAINED_GLASS_PANE));
+				}
+			};
+			var path = find(structure, build, 0, -3, 0, 2, PathRule.ANY).result();
+			assertTrue(path.canReachFinalPoint(), "not reached past bars and a rod: " + points(path));
+			assertAdjacent(path);
+			for (var p : points(path)) {
+				if (p.x() == structure.cx) {
+					assertEquals(FEET_Y, p.y(), "on or in the posts: " + p);
+				}
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aBodyWalksAlongCopperBarsChainsAndLightningRods() throws Exception {
+		var structure = structure();
+		try {
+			// Posts 2: the same strip, copper bars at dz -3 and -2 (connected
+			// north-south, like the panes), a vertical iron chain at dz -1, a chain
+			// lying along z at dz 0, a lightning rod facing south at dz 1 and a
+			// vertical waxed one at dz 2.
+			Consumer<Structure> build = s -> {
+				eastWall(s);
+				var lying = Material.COPPER_CHAIN.createBlockData(d -> ((Orientable) d).setAxis(Axis.Z));
+				var south = Material.LIGHTNING_ROD.createBlockData(d -> ((Directional) d).setFacing(BlockFace.SOUTH));
+				for (int y = FEET_Y; y <= FEET_Y + 1; y++) {
+					place(s, 0, y, -3, pane(Material.COPPER_BARS));
+					place(s, 0, y, -2, pane(Material.OXIDIZED_COPPER_BARS));
+					place(s, 0, y, -1, Material.IRON_CHAIN.createBlockData());
+					place(s, 0, y, 0, lying);
+					place(s, 0, y, 1, south);
+					place(s, 0, y, 2, Material.WAXED_LIGHTNING_ROD.createBlockData());
+				}
+			};
+			var path = find(structure, build, 0, -3, 0, 2, PathRule.ANY).result();
+			assertTrue(path.canReachFinalPoint(), "not reached past bars, chains and rods: " + points(path));
+			assertAdjacent(path);
+			assertTrue(points(path).contains(point(structure, 0, FEET_Y, 0)),
+					"not through the chain lying along z: " + points(path));
+			for (var p : points(path)) {
+				if (p.x() == structure.cx) {
+					assertEquals(FEET_Y, p.y(), "on or in the posts: " + p);
+				}
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
 	@Test
 	void aWaterloggedPostOnALedgeStillBlocks() throws Exception {
 		// The same ledge, where a dry post is passed: a waterlogged wall or
@@ -1020,6 +1183,28 @@ class PathFinderIT {
 			try {
 				var wet = material.createBlockData();
 				((Waterlogged) wet).setWaterlogged(true);
+				var path = findAt(structure, s -> {
+					s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
+					s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);
+					place(s, 0, FEET_Y, 0, wet);
+					place(s, 0, FEET_Y + 1, 0, wet);
+				}, -5, 0, 5, FEET_Y, 0, Pace.WALK);
+				assertFalse(path.canReachFinalPoint(),
+						"passed the waterlogged " + material + " on the ledge: " + points(path));
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
+	void aWaterloggedBarChainOrRodStillBlocks() throws Exception {
+		// The same ledge, its drop still open: Posts 2's families hold water (chains
+		// and lightning rods like the bars), and waterlogged they block, not post.
+		for (var material : List.of(Material.COPPER_BARS, Material.IRON_CHAIN, Material.LIGHTNING_ROD)) {
+			var structure = structure();
+			try {
+				var wet = material.createBlockData(d -> ((Waterlogged) d).setWaterlogged(true));
 				var path = findAt(structure, s -> {
 					s.fill(-6, FEET_Y - 1, -1, 6, FEET_Y - 1, 0);
 					s.fill(-6, FEET_Y, -1, 6, FEET_Y + 2, -1);
@@ -1529,6 +1714,307 @@ class PathFinderIT {
 					"the body dropped through the column: " + points(path));
 		} finally {
 			clear(structure);
+		}
+	}
+
+	// Story 7.16 (A4): one real-block structure per parkour kind, searched at WALK
+	// and FASTEST. A leap off a rung is the exception to the floor's own reach: the
+	// hang carries it (Story 7.16's CLM), so it clears a level gap of 1 block at
+	// either pace and a gap of 2 only onto a landing two down, at a sprint.
+
+	/**
+	 * A stone field at the floor with the diagonal gap cut out of its middle
+	 * corner.
+	 */
+	static void diagonalGap(Structure s) {
+		s.fill(-4, FLOOR_Y, -4, 4, FLOOR_Y, 4);
+		for (int[] c : new int[][]{{1, 0}, {2, 0}, {0, 1}, {1, 1}, {2, 1}, {0, 2}, {1, 2}}) {
+			place(s, c[0], FLOOR_Y, c[1], Material.AIR.createBlockData());
+		}
+	}
+
+	/** The diagonal gap with a 2-high stone brick pillar in the take-off's row. */
+	static void neo(Structure s) {
+		s.fill(-4, FLOOR_Y, -4, 4, FLOOR_Y, 4);
+		for (int[] c : new int[][]{{2, 0}, {0, 1}, {1, 1}}) {
+			place(s, c[0], FLOOR_Y, c[1], Material.AIR.createBlockData());
+		}
+		place(s, 1, FEET_Y, 0, Material.STONE_BRICKS.createBlockData());
+		place(s, 1, FEET_Y + 1, 0, Material.STONE_BRICKS.createBlockData());
+	}
+
+	/**
+	 * The wall column's ladder, with a floor either side of a trench {@code gap}
+	 * wide and nothing under the trench. The far bank stands {@code drop} levels
+	 * below the near one: {@code drop} 0 keeps both level, as the trench always
+	 * was, and 2 stands it the two blocks a leap off a rung falls to buy back the
+	 * column the hang's own carry lacks.
+	 */
+	static void climbTrench(Structure s, int gap, int drop) {
+		wallColumn(ladderFacing(BlockFace.NORTH)).accept(s);
+		s.fill(-5, FLOOR_Y, -1, 5, FLOOR_Y, 0);
+		s.fill(-5, FLOOR_Y - drop, -6, 5, FLOOR_Y - drop, -2 - gap);
+	}
+
+	/** A 1-wide lane of {@code gap} blocks under a full block 2 above the feet. */
+	static void lowCeiling(Structure s, int gap) {
+		gapLane(s, gap, false);
+		s.fill(-1, FEET_Y + 2, -10, 1, FEET_Y + 2, 10);
+	}
+
+	/**
+	 * The Secretariat window: bottom slabs to the take-off, a 1-block gap, a full
+	 * block ledge 0.5 higher two cells on, and a full block at feet + 2 over the
+	 * take-off and the gap.
+	 */
+	static void secretariat(Structure s) {
+		s.fill(-1, FLOOR_Y, 1, 1, FLOOR_Y, 10);
+		s.fill(-1, FEET_Y + 2, -10, 1, FEET_Y + 2, 0);
+		var slab = Bukkit.createBlockData("minecraft:stone_slab[type=bottom]");
+		for (int dz = -10; dz <= -1; dz++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				place(s, dx, FLOOR_Y, dz, slab);
+			}
+		}
+	}
+
+	/** Open trapdoor leaves along the middle of a lower floor, one block up. */
+	static void leafRow(Structure s) {
+		s.fill(-3, FLOOR_Y - 1, -8, 3, FLOOR_Y - 1, 8);
+		for (int dz = -4; dz <= 4; dz++) {
+			place(s, 0, FLOOR_Y, dz, openTrapdoor());
+		}
+	}
+
+	/** A gap lane whose gap columns hold water at the floor's level. */
+	static void waterGap(Structure s, int gap) {
+		gapLane(s, gap, false);
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = 0; dz < gap; dz++) {
+				place(s, dx, FLOOR_Y, dz, Material.WATER.createBlockData());
+			}
+		}
+	}
+
+	private static BlockData openTrapdoor() {
+		var trapdoor = (TrapDoor) Material.OAK_TRAPDOOR.createBlockData();
+		trapdoor.setFacing(BlockFace.EAST);
+		trapdoor.setOpen(true);
+		return trapdoor;
+	}
+
+	/**
+	 * @return the index of the one jump on the path (GAP_JUMP or PARKOUR), -1 if
+	 *         none
+	 */
+	private static int oneJump(List<PathMove> moves, String where) {
+		assertEquals(1, moves.stream().filter(m -> m == PathMove.GAP_JUMP || m == PathMove.PARKOUR).count(), where);
+		for (int i = 0; i < moves.size(); i++) {
+			if (moves.get(i) == PathMove.GAP_JUMP || moves.get(i) == PathMove.PARKOUR) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * Finds a path from a bottom slab's top (feet at FLOOR_Y + 0.5) eight cells up
+	 * the lane.
+	 */
+	private static PathResult findFromSlab(Structure structure, Consumer<Structure> build, int tx, int ty, int tz,
+			Pace pace) throws Exception {
+		return PaperServer.onMain(() -> {
+			build.accept(structure);
+			var from = new Location(structure.world, structure.cx + 0.5, FLOOR_Y + 0.5, structure.cz - 8 + 0.5);
+			return finder().find(from, at(structure, tx, ty, tz), PathRule.ANY, pace);
+		}).get(10, TimeUnit.SECONDS);
+	}
+
+	@Test
+	void aDiagonalGapIsHoppedAtSprintPaceAndWalkedRoundAtWalkingPace() throws Exception {
+		var structure = structure();
+		try {
+			var sprint = findAt(structure, PathFinderIT::diagonalGap, 0, 0, 2, FEET_Y, 2, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "not reached: " + points(sprint));
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(sprint), "not hopped: " + points(sprint));
+			assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 2, FEET_Y, 2)), points(sprint));
+
+			var walk = findAt(structure, PathFinderIT::diagonalGap, 0, 0, 2, FEET_Y, 2, Pace.WALK);
+			assertTrue(walk.canReachFinalPoint(), "not walked round: " + points(walk));
+			var walked = moves(walk);
+			var landings = points(walk);
+			for (int i = 0; i < walked.size(); i++) {
+				assertFalse(walked.get(i) == PathMove.PARKOUR && landings.get(i).equals(point(structure, 2, FEET_Y, 2)),
+						"hopped onto the corner at walking pace: " + landings);
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aNeoSwingsRoundAStoneBrickPillarAtSprintPaceOnly() throws Exception {
+		var structure = structure();
+		try {
+			var sprint = findAt(structure, PathFinderIT::neo, 0, 0, 2, FEET_Y, 1, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "not reached: " + points(sprint));
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(sprint), "no neo: " + points(sprint));
+			assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 2, FEET_Y, 1)), points(sprint));
+
+			var walk = findAt(structure, PathFinderIT::neo, 0, 0, 2, FEET_Y, 1, Pace.WALK);
+			assertTrue(walk.canReachFinalPoint(), "not walked round: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR), "swung at walking pace: " + points(walk));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aClimbJumpLeavesALadderForALevelGapOfOneOrADroppingGapOfTwoAtSprintOnly() throws Exception {
+		// Story 7.16's CLM charges a leap off a rung with the hang's own carry, not
+		// the floor's: CLIMB_EXIT_REACH at the sprinting paces, CLIMB_EXIT_WALK_REACH
+		// walked, and at most CLIMB_EXIT_MAX_DROP of the fall under the rung credited
+		// back. A 1-block gap sits inside both reaches: the body leaves the rung it
+		// hangs on for the landing at its own level, at either pace, in one leap.
+		var level = structure();
+		try {
+			for (var pace : List.of(Pace.FASTEST, Pace.WALK)) {
+				var where = "1-block gap off a ladder at " + pace + ": ";
+				var path = findAt(level, s -> climbTrench(s, 1, 0), 0, -1, 0, FEET_Y, -3, pace);
+				assertTrue(path.canReachFinalPoint(), where + points(path));
+				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(path), where + points(path));
+				assertEquals(List.of(point(level, 0, FEET_Y, -1), point(level, 0, FEET_Y, -3)), points(path), where);
+			}
+		} finally {
+			clear(level);
+		}
+		// Two columns out is past the carry of a level leap: the hang charges
+		// 2.2 against the 1.75 a sprint brings, so no pace is offered a PARKOUR onto
+		// that landing. A sprint still crosses the trench, but the floor's own way -
+		// a step aside onto the bank and a GAP_JUMP over, never off the rungs - and
+		// walking pace has neither the reach nor a way round.
+		var flat = structure();
+		try {
+			var sprint = findAt(flat, s -> climbTrench(s, 2, 0), 0, -1, 0, FEET_Y, -4, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "level 2-block gap: no route at all: " + points(sprint));
+			assertFalse(moves(sprint).contains(PathMove.PARKOUR), "the level 2-gap was leapt: " + points(sprint));
+			assertTrue(moves(sprint).contains(PathMove.GAP_JUMP),
+					"the level 2-gap was not crossed the floor's way either: " + points(sprint));
+			var walk = findAt(flat, s -> climbTrench(s, 2, 0), 0, -1, 0, FEET_Y, -4, Pace.WALK);
+			assertFalse(walk.canReachFinalPoint(), "the level 2-gap was crossed walked: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR), "the level 2-gap was leapt: " + points(walk));
+		} finally {
+			clear(flat);
+		}
+		// The same gap opened two blocks down is the row the table does carry: the fall
+		// buys back the column the hang lacks, so searched at FASTEST the body leaves
+		// the rung for that lower landing in one leap and lands on the goal's own cell.
+		// Walked, CLIMB_EXIT_WALK_REACH stays under what the credited fall leaves to
+		// cross: no leap is offered and the pace finds no way across the trench.
+		var dropping = structure();
+		try {
+			var sprint = findAt(dropping, s -> climbTrench(s, 2, 2), 0, -1, 0, FEET_Y - 2, -4, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "2-block gap onto a landing 2 down: " + points(sprint));
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), moves(sprint),
+					"2-block gap onto a landing 2 down: " + points(sprint));
+			assertEquals(List.of(point(dropping, 0, FEET_Y, -1), point(dropping, 0, FEET_Y - 2, -4)), points(sprint),
+					"2-block gap onto a landing 2 down: " + points(sprint));
+			var walk = findAt(dropping, s -> climbTrench(s, 2, 2), 0, -1, 0, FEET_Y - 2, -4, Pace.WALK);
+			assertFalse(walk.canReachFinalPoint(), "the dropping 2-gap was crossed walked: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR),
+					"the dropping 2-gap was leapt at walking pace: " + points(walk));
+		} finally {
+			clear(dropping);
+		}
+	}
+
+	@Test
+	void aHeadHitterClearsAOneBlockGapUnderATwoHighCeilingAtSprintPaceOnly() throws Exception {
+		var structure = structure();
+		try {
+			var sprint = findAt(structure, s -> lowCeiling(s, 1), 0, -8, 0, FEET_Y, 8, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "not reached: " + points(sprint));
+			var moves = moves(sprint);
+			int jump = oneJump(moves, "under the ceiling: " + points(sprint));
+			assertEquals(PathMove.PARKOUR, moves.get(jump), "not a head-hitter: " + points(sprint));
+			assertEquals(point(structure, 0, FEET_Y, -1), points(sprint).get(jump - 1));
+			assertEquals(point(structure, 0, FEET_Y, 1), points(sprint).get(jump));
+
+			clear(structure);
+			var walk = findAt(structure, s -> lowCeiling(s, 1), 0, -8, 0, FEET_Y, 8, Pace.WALK);
+			assertFalse(walk.canReachFinalPoint(), "jumped under the ceiling at walking pace: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR), "jumped at walking pace: " + points(walk));
+
+			clear(structure);
+			var wide = findAt(structure, s -> lowCeiling(s, 2), 0, -8, 0, FEET_Y, 8, Pace.FASTEST);
+			assertFalse(wide.canReachFinalPoint(), "a 2-block gap under the ceiling was jumped: " + points(wide));
+			assertFalse(moves(wide).contains(PathMove.PARKOUR), "jumped: " + points(wide));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aHeadHitterRisesHalfABlockOntoTheSecretariatLedgeAtSprintPaceOnly() throws Exception {
+		var structure = structure();
+		try {
+			var sprint = findFromSlab(structure, PathFinderIT::secretariat, 0, FEET_Y, 8, Pace.FASTEST);
+			assertTrue(sprint.canReachFinalPoint(), "not reached: " + points(sprint));
+			var moves = moves(sprint);
+			int jump = oneJump(moves, "the window: " + points(sprint));
+			assertEquals(PathMove.PARKOUR, moves.get(jump), "not the window jump: " + points(sprint));
+			assertEquals(point(structure, 0, FEET_Y, -1), points(sprint).get(jump - 1));
+			assertEquals(point(structure, 0, FEET_Y, 1), points(sprint).get(jump));
+
+			var walk = findFromSlab(structure, PathFinderIT::secretariat, 0, FEET_Y, 8, Pace.WALK);
+			assertFalse(walk.canReachFinalPoint(), "jumped the window at walking pace: " + points(walk));
+			assertFalse(moves(walk).contains(PathMove.PARKOUR), "jumped at walking pace: " + points(walk));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void anOpenTrapdoorLeafTopIsStoodOnWalkedAlongAndDroppedOffAtWalkingPace() throws Exception {
+		var structure = structure();
+		try {
+			var path = findAt(structure, PathFinderIT::leafRow, 0, -4, 1, FLOOR_Y, 4, Pace.WALK);
+			assertTrue(path.canReachFinalPoint(), "not reached: " + points(path));
+			var points = points(path);
+			var moves = moves(path);
+			for (int dz = -4; dz <= 3; dz++) {
+				assertTrue(points.contains(point(structure, 0, FEET_Y, dz)),
+						"off the leaf at dz " + dz + ": " + points);
+			}
+			assertEquals(PathMove.START, moves.get(0));
+			int last = moves.size() - 1;
+			assertEquals(PathMove.DROP, moves.get(last), "not dropped off the leaf: " + points);
+			assertEquals(point(structure, 1, FLOOR_Y, 4), points.get(last));
+			assertFalse(moves.subList(1, last).contains(PathMove.DROP), "dropped on the leaf: " + points);
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aOneBlockGapOverWaterIsJumpedAtWalkingPace() throws Exception {
+		for (int gap = 1; gap <= 2; gap++) {
+			var structure = structure();
+			try {
+				int width = gap;
+				var path = findAt(structure, s -> waterGap(s, width), 0, -8, 0, FEET_Y, 8, Pace.WALK);
+				if (gap == 2) {
+					assertFalse(path.canReachFinalPoint(), "a 2-block water gap was jumped: " + points(path));
+					continue;
+				}
+				assertTrue(path.canReachFinalPoint(), "not jumped: " + points(path));
+				var moves = moves(path);
+				int jump = oneJump(moves, "over the water: " + points(path));
+				assertEquals(point(structure, 0, FEET_Y, -1), points(path).get(jump - 1));
+				assertEquals(point(structure, 0, FEET_Y, 1), points(path).get(jump));
+			} finally {
+				clear(structure);
+			}
 		}
 	}
 }

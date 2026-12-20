@@ -16,7 +16,9 @@ import org.junit.jupiter.api.Test;
  * Story 7.8: blocks read by their collision shape, from hand-built boxes (the
  * vanilla shapes, in block coordinates), with no server. Story 7.18: the
  * horizontal footprint of those boxes, and the gap left past a post. Story
- * 7.15: scaffolding read by its block states, which no shape tells.
+ * 7.15: scaffolding read by its block states, which no shape tells. Story 7.16
+ * (Posts 2): the shapes copper bars, lightning rods and chains keep on the
+ * server, from the same boxes.
  */
 class BlockModelTest {
 
@@ -74,6 +76,18 @@ class BlockModelTest {
 
 	static final List<BoundingBox> PANE_POST = List.of(sixteenths(7, 0, 7, 9, 16, 9));
 
+	/** An unconnected copper bar: the pane post's 2/16 square, full height. */
+	static final List<BoundingBox> COPPER_BARS = List.of(sixteenths(7, 0, 7, 9, 16, 9));
+
+	/** A vertical lightning rod: the end rod's 4/16 column, full height. */
+	static final List<BoundingBox> LIGHTNING_ROD = List.of(sixteenths(6, 0, 6, 10, 16, 10));
+
+	/** A chain lying along x: full width, its column's band across z and y. */
+	static final List<BoundingBox> CHAIN_EAST = List.of(box(0, 6.5 / 16, 6.5 / 16, 1, 9.5 / 16, 9.5 / 16));
+
+	/** A lightning rod facing east: full width, 4/16 across z, centred on y. */
+	static final List<BoundingBox> ROD_EAST = List.of(sixteenths(0, 6, 6, 16, 10, 10));
+
 	/** A closed door's leaf, on the block's north face. */
 	static final List<BoundingBox> DOOR_NORTH = List.of(sixteenths(0, 0, 0, 16, 16, 3));
 
@@ -117,6 +131,14 @@ class BlockModelTest {
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(CHAIN));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(PANE_POST));
 		assertEquals(new Reading(Kind.FLOOR, 7 / 16.0, 9 / 16.0, 0), BlockModel.ofShape(STANDING_LANTERN));
+		// Posts 2: read catches these materials as posts before their shape is ever
+		// consulted; ofShape alone keeps them the floors the body cannot be in.
+		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(COPPER_BARS));
+		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(LIGHTNING_ROD));
+		// A band across the block: the top of the chain, or the rod, is its own low
+		// floor, room to step onto, still blocking the body's box at the feet.
+		assertEquals(new Reading(Kind.FLOOR, 9.5 / 16, 9.5 / 16, 0, 6.5 / 16), BlockModel.ofShape(CHAIN_EAST));
+		assertEquals(new Reading(Kind.FLOOR, 10 / 16.0, 10 / 16.0, 0, 6 / 16.0), BlockModel.ofShape(ROD_EAST));
 	}
 
 	@Test
@@ -182,6 +204,11 @@ class BlockModelTest {
 				BlockModel.footprint(List.of(box(0, 0, 0, 1, 0, 1), box(0, 0, 0, 1, 1, 0.5))));
 		assertNull(BlockModel.footprint(List.of(box(0.5, 0, 0, 0.5, 1, 1))));
 		assertNull(BlockModel.footprint(List.of()));
+		// Posts 2: the chain's column, and its band lying along x (the z footprint is
+		// what decides the orientation of both).
+		assertEquals(new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 6.5 / 16, 9.5 / 16), BlockModel.footprint(CHAIN));
+		assertEquals(new BlockModel.Footprint(0, 1, 6.5 / 16, 9.5 / 16), BlockModel.footprint(CHAIN_EAST));
+		assertEquals(new BlockModel.Footprint(0, 1, 6 / 16.0, 10 / 16.0), BlockModel.footprint(ROD_EAST));
 	}
 
 	@Test
@@ -226,5 +253,20 @@ class BlockModelTest {
 				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, 1));
 		assertArrayEquals(new double[]{-0.25, 0.075},
 				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, -1), 1e-9);
+		// Posts 2: a copper bar column leaves a gap on either side of its 2/16 square,
+		// a chain column of its wider one.
+		var bar = BlockModel.footprint(COPPER_BARS);
+		assertArrayEquals(new double[]{0.8625, 1.25}, BlockModel.postGap(bar, bar, BlockModel.Footprint.FULL, true, 1),
+				1e-9);
+		assertArrayEquals(new double[]{-0.25, 0.1375},
+				BlockModel.postGap(bar, bar, BlockModel.Footprint.FULL, true, -1), 1e-9);
+		var chain = BlockModel.footprint(CHAIN);
+		assertArrayEquals(new double[]{0.89375, 1.25},
+				BlockModel.postGap(chain, chain, BlockModel.Footprint.FULL, true, 1), 1e-9);
+		// A chain lying along x is a wall across z: no gap to a body moving along z, on
+		// either side (its across-axis x span is the full block).
+		var lying = BlockModel.footprint(CHAIN_EAST);
+		assertNull(BlockModel.postGap(lying, lying, BlockModel.Footprint.FULL, false, 1), "room inside the chain");
+		assertNull(BlockModel.postGap(lying, lying, BlockModel.Footprint.FULL, false, -1), "room inside the chain");
 	}
 }

@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
@@ -30,6 +31,13 @@ import org.junit.jupiter.api.Test;
  * Story 7.13: the expanded-node count and path cost a search reports. Story
  * 7.15: scaffolding columns, walked like floors and climbed one level at a
  * time. Story 7.18: post cells and post moves, fences and walls passed beside.
+ * Story 7.16: the parkour jumps, the diagonal gap and the head-hitter, on the
+ * reach their {@code ParkourReachIT} measured, and its review package P1a: a
+ * parkour landing is come down through, never landed through, and P1b: a leap
+ * leaves a column level or lower, a hop flies water only below its own body, a
+ * band lands on a solid floor, and a pillar is a full wall; and its "R" refit:
+ * a landing raised over the floor takes that rise off the reach, and the only
+ * pillar a neo swings is the take-off's row, never its file.
  */
 class AStarSearchTest {
 
@@ -289,6 +297,23 @@ class AStarSearchTest {
 			var b = points.get(i);
 			assertTrue(Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1 && (a.x != b.x || a.z != b.z)
 					&& b.y - a.y <= 1 && a.y - b.y <= AStarSearch.MAX_DROP, "not adjacent: " + a + " -> " + b);
+		}
+	}
+
+	/**
+	 * Asserts the path is walked, climbed, dropped or parkour-hopped: every stride
+	 * that is not adjacent (Story 7.16's hops aside) fails the test.
+	 */
+	private static void assertWalkedOrHopped(AStarSearch.Result result) {
+		var points = points(result);
+		var moves = result.moves();
+		for (int i = 1; i < points.size(); i++) {
+			var a = points.get(i - 1);
+			var b = points.get(i);
+			assertTrue(
+					moves[i] == PathMove.PARKOUR || Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1
+							&& (a.x != b.x || a.z != b.z) && b.y - a.y <= 1 && a.y - b.y <= AStarSearch.MAX_DROP,
+					"not walked or hopped: " + a + " -> " + b);
 		}
 	}
 
@@ -649,6 +674,13 @@ class AStarSearchTest {
 	}
 
 	/**
+	 * Whether the search at that pace hops straight from one point to the other.
+	 */
+	private static boolean hops(CellGrid grid, PathRule rule, Pace pace, Point from, Point to) {
+		return hops(search(grid, rule, pace, from, to), from, to);
+	}
+
+	/**
 	 * Asserts the path does not hop straight from one point to the other, yet
 	 * reaches the goal some other way.
 	 */
@@ -841,20 +873,25 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aDiagonalStepUpCostsSqrtTwoPlusOne() {
-		// 1-high pillars at (1,1) and (2,1): a diagonal step onto (1,1), then a
-		// walk to (2,1), costs sqrt(2) + 1 + 1. The way round (1,1), two walks and a
-		// straight step, costs 4, so the extra cost at (1,1) that flips the path is
-		// 2 - sqrt(2), about 0.586 (1 if a diagonal step cost 2).
+	void aDiagonalStepUpCostsItsClimb() {
+		// 1-high pillars at (1,1) and (2,1): a diagonal step onto (1,1) is a jumped
+		// rise, so it costs its flat 8-tick climb, and a walk to (2,1) one more. The
+		// way round (1,1), two walks and the same 8-tick step straight up, costs one
+		// walk less: the extra cost at (1,1) that flips the path is exactly one
+		// block (Story 7.16's P2, where the step rose sqrt(2) + 1 against a round
+		// way of 4). Story 7.16's PF-3 weights the heuristic, so the flip the search
+		// OBSERVES sits below the model's one-block crossover (at ~0.75, where the
+		// weighted priorities cross); the two pins straddle the model crossover
+		// itself (one block) by more than that inflation to stay on their sides.
 		var grid = new Grid(2, 2).solid(1, 1, 1, 1, 1, 1).solid(2, 1, 1, 2, 1, 1);
 		var from = new Point(0, 1, 0);
 		var to = new Point(2, 2, 1);
 		var pillar = new Point(1, 2, 1);
-		var over = search(grid, costAt(pillar, 0.55), from, to);
+		var over = search(grid, costAt(pillar, 0.5), from, to);
 		assertTrue(over.reached());
 		assertEquals(List.of(from, pillar, to), points(over), "the diagonal step is priced too high");
 		assertEquals(PathMove.STEP_UP, over.moves()[1]);
-		var around = search(grid, costAt(pillar, 0.65), from, to);
+		var around = search(grid, costAt(pillar, 1.5), from, to);
 		assertTrue(around.reached());
 		assertAdjacent(around);
 		assertFalse(points(around).contains(pillar), "the diagonal step is priced too low: " + points(around));
@@ -866,15 +903,18 @@ class AStarSearchTest {
 		// diagonal walk to (2,1,2), costs sqrt(2) + 1 + sqrt(2). Every way round
 		// (1,1,1) costs 2 + sqrt(2) + 1, so the extra cost at (1,1,1) that flips the
 		// path is 2 - sqrt(2), about 0.586 (1 if a diagonal drop cost a straight one).
+		// Story 7.16's PF-3 weights the heuristic, so the search observes the flip a
+		// little above the model's 0.586 (at ~0.75); the pins bracket the model
+		// crossover by more than the inflation rather than straddling it by a hair.
 		var grid = new Grid(2, 2).solid(0, 1, 0, 0, 2, 0);
 		var from = new Point(0, 3, 0);
 		var to = new Point(2, 1, 2);
 		var landing = new Point(1, 1, 1);
-		var over = search(grid, costAt(landing, 0.55), from, to);
+		var over = search(grid, costAt(landing, 0.35), from, to);
 		assertTrue(over.reached());
 		assertEquals(List.of(from, landing, to), points(over), "the diagonal drop is priced too high");
 		assertEquals(PathMove.DROP, over.moves()[1]);
-		var around = search(grid, costAt(landing, 0.65), from, to);
+		var around = search(grid, costAt(landing, 1.0), from, to);
 		assertTrue(around.reached());
 		assertAdjacent(around);
 		assertFalse(points(around).contains(landing), "the diagonal drop is priced too low: " + points(around));
@@ -897,11 +937,33 @@ class AStarSearchTest {
 		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
 	}
 
+	/**
+	 * The same search at an explicit heuristic {@code weight} (the reference
+	 * optimum is weight 1), so a test reads a different weight off one search
+	 * without mutating shared state.
+	 */
+	private static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to,
+			double weight) {
+		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, weight, from.x,
+				from.y, from.z, to.x, to.y, to.z, BUDGET);
+	}
+
 	/** The indexes of the gap jumps of a path. */
 	private static List<Integer> gapJumps(AStarSearch.Result result) {
 		var jumps = new ArrayList<Integer>();
 		for (int i = 0; i < result.size(); i++) {
 			if (result.moves()[i] == PathMove.GAP_JUMP) {
+				jumps.add(i);
+			}
+		}
+		return jumps;
+	}
+
+	/** The indexes of the parkour jumps of a path, Story 7.16's new move. */
+	private static List<Integer> parkourJumps(AStarSearch.Result result) {
+		var jumps = new ArrayList<Integer>();
+		for (int i = 0; i < result.size(); i++) {
+			if (result.moves()[i] == PathMove.PARKOUR) {
 				jumps.add(i);
 			}
 		}
@@ -1063,7 +1125,9 @@ class AStarSearchTest {
 		var to = new Point(0, 1, 8);
 		var walking = search(trench(4), PathRule.ANY, Pace.WALK, from, to);
 		assertTrue(walking.reached(), "no detour at walking pace: " + points(walking));
-		assertAdjacent(walking);
+		// Story 7.16: the way round now hops the bridge's corner, which no longer
+		// reads as adjacent. It is still no gap jump over the 2-wide trench.
+		assertWalkedOrHopped(walking);
 		assertEquals(List.of(), gapJumps(walking), "a 2-block gap jumped at walking pace");
 		assertTrue(points(walking).contains(new Point(4, 1, 4)), "not over the bridge: " + points(walking));
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
@@ -1073,6 +1137,14 @@ class AStarSearchTest {
 					List.of(from, new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 6), new Point(0, 1, 7), to),
 					points(fast), "the gap is not jumped at " + pace);
 			assertEquals(List.of(3), gapJumps(fast));
+			// The long way round the trench's ends costs a bridge walk over many
+			// blocks; the straight flight and its four walks win on the measured
+			// times at both sprint paces (Story 7.16's P2). Story 7.16's PF-2 prices
+			// only the walk off the landing (0, 1, 6), which still has five blocks of
+			// clear line ahead, at the chain; the two walks to the trench (its void cuts
+			// the runway) and the last to the goal are sprinted.
+			double jumped = pace == Pace.FASTEST ? chainWalk() + 3 * walk(pace) : 4 * walk(pace);
+			assertEquals(jumped + parkourCost(pace, 3), fast.cost(), 1e-9, "the jumped trench's cost at " + pace);
 		}
 		// A bridge right on the way is walked over, even at the fastest pace.
 		var bridged = search(trench(0), PathRule.ANY, Pace.FASTEST, from, to);
@@ -1080,30 +1152,48 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aGapJumpCostsItsTravelTimeAtThePace() {
-		// x 0 and 1: a 2-block hole at (0, 4..5). From (0,1,3) to (0,1,7), avoiding
-		// (0,1,6): round the hole by x 1, 2 sqrt(2) + 2 = 4.83 walk units, 3.71 at
-		// sprint speed; over it, a 3-block jump at sprint-jump speed (2.02) and a
-		// walk (0.77), 2.79. An extra cost at (0,1,6) flips the path at about 0.92.
+	void aGapJumpCostsItsFlightWhateverThePace() {
+		// x 0 and 1: a 2-block hole at (0, 4..5). From (0, 1, 3) to (0, 1, 7) the hole
+		// is
+		// crossed on one 11-tick flight, 2.374, and a chained walk out of the landing.
+		// Story 7.16's PF-2 prices the two diagonals and two walks that go round the x
+		// 1
+		// floor at the sprint, so the hop-shaped route is the cheap one and is taken
+		// for
+		// free; the extra 0.3 on that column below only confirms a route that had to
+		// walk
+		// would still be tipped over the hole by a little more weight (Story 7.16's P2
+		// replaced the per-block gap cost with the measured flight, so the hop never
+		// costs the stride).
 		var grid = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 5);
 		var from = new Point(0, 1, 3);
 		var landing = new Point(0, 1, 6);
 		var to = new Point(0, 1, 7);
-		var over = search(grid, costAt(landing, 0.85), Pace.FASTEST, from, to);
+		var round = search(grid, PathRule.ANY, Pace.FASTEST, from, to);
+		// Story 7.16's PF-2: a FASTEST body now hops the hole outright. The way round
+		// the x 1 floor is two diagonals and two walks at the sprint (3.713), dearer
+		// than
+		// the 11-tick flight and the chained walk off its landing (2.973): the
+		// hop-shaped
+		// route P2's chain-everywhere model had priced away is restored, and the flight
+		// is
+		// still costed as its ticks, never the stride it covers.
+		assertTrue(hops(round, from, landing), "the flight is not taken at the restored pace: " + points(round));
+		assertEquals(parkourCost(Pace.FASTEST, 2) + chainWalk(), round.cost(), 1e-9,
+				"the flight is not priced as a flight");
+		var over = search(grid, costAt(new Point(1, 1, 4), 0.3), Pace.FASTEST, from, to);
 		assertTrue(hops(over, from, landing), "the jump is priced too high: " + points(over));
-		var round = search(grid, costAt(landing, 1.0), Pace.FASTEST, from, to);
-		assertTrue(round.reached());
-		assertFalse(points(round).contains(landing), "the jump is priced too low: " + points(round));
-		// At walking pace, a 1-block hole at (0,4): over it, a 2-block jump at
-		// walking speed (2) and a walk (1), 3; round it by x 1, sqrt(2) + 1 +
-		// sqrt(2) = 3.83. The extra cost at (0,1,5) flips the path at about 0.83.
+		// At walking pace a 1-block hole at (0, 4) is crossed on one hop and a
+		// walk, 3.374, where the corner is gone round for 3.828: the hop is taken
+		// for free, and the walk is back as soon as the landing itself costs a
+		// little more than the difference.
 		var hole = new Grid(1, 10).set(Cell.OPEN, 0, 0, 4, 0, 0, 4);
 		var near = new Point(0, 1, 5);
 		var to6 = new Point(0, 1, 6);
-		var walkOver = search(hole, costAt(near, 0.75), Pace.WALK, from, to6);
-		assertTrue(hops(walkOver, from, near), "the walked jump is priced too high: " + points(walkOver));
-		var walkRound = search(hole, costAt(near, 0.9), Pace.WALK, from, to6);
-		assertFalse(points(walkRound).contains(near), "the walked jump is priced too low: " + points(walkRound));
+		var walkOver = search(hole, PathRule.ANY, Pace.WALK, from, to6);
+		assertTrue(hops(walkOver, from, near), "the walking hop was not taken: " + points(walkOver));
+		var walkRound = search(hole, costAt(near, 0.6), Pace.WALK, from, to6);
+		assertFalse(points(walkRound).contains(near), "the walked hop is priced too low: " + points(walkRound));
 	}
 
 	@Test
@@ -1186,12 +1276,15 @@ class AStarSearchTest {
 		assertTrue(walk.reached());
 		assertEquals(11, walk.size());
 		assertEquals(10, walk.cost(), 1e-9);
-		double sprintFactor = AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
 			var fast = search(line, PathRule.ANY, pace, from, to);
 			assertTrue(fast.reached());
 			assertEquals(11, fast.size());
-			assertEquals(10 * sprintFactor, fast.cost(), 1e-9, "at " + pace);
+			// Story 7.16's PF-2: at FASTEST only the seven blocks that still see five of
+			// clear line ahead chain-jump; the last three run out of runway against the
+			// wall at x 10 and are sprinted. SPRINT pays its own pace for every block.
+			double stride = pace == Pace.FASTEST ? 7 * chainWalk() + 3 * walk(pace) : 10 * walk(pace);
+			assertEquals(stride, fast.cost(), 1e-9, "at " + pace);
 		}
 	}
 
@@ -1262,7 +1355,7 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void anOpenTrapdoorIsNoFloorAndIsCrossedOnlyAlongItsFreeFaces() {
+	void anOpenTrapdoorLeafIsAFloorCrossedOnlyAlongItsFreeFaces() {
 		var trapdoor = BlockModelTest.OPEN_TRAPDOOR_WEST;
 		// Along x, through its west face: no way.
 		var alongX = new Grid(4, 0).shape(trapdoor, 2, 1, 0);
@@ -1277,11 +1370,19 @@ class AStarSearchTest {
 		var through = search(alongZ, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 4));
 		assertTrue(through.reached(), "not crossed along z: " + points(through));
 		assertTrue(points(through).contains(new Point(0, 1, 2)));
-		// As the floor of a column: not a floor.
+		// As the floor of a column: the leaf's top edge is a floor, and a body walks
+		// along it (Story 7.16's decision, which retires Story 7.15's reading of a leaf
+		// as no floor at all wherever the two meet).
 		var floor = new Grid(4, 4).shape(trapdoor, 2, 0, 2);
-		var round = search(floor, PathRule.ANY, new Point(2, 1, 0), new Point(2, 1, 4));
-		assertTrue(round.reached());
-		assertFalse(points(round).contains(new Point(2, 1, 2)), "stood on an open trapdoor: " + points(round));
+		var over = search(floor, PathRule.ANY, new Point(2, 1, 0), new Point(2, 1, 4));
+		assertTrue(over.reached(), "the leaf's top was not walked: " + points(over));
+		assertEquals(List.of(new Point(2, 1, 0), new Point(2, 1, 1), new Point(2, 1, 2), new Point(2, 1, 3),
+				new Point(2, 1, 4)), points(over), "not stood on an open trapdoor: " + points(over));
+		// One block above the leaf, the body drops onto it rather than through it.
+		var ledge = new Grid(4, 4).solid(2, 2, 0, 2, 2, 1).shape(trapdoor, 2, 0, 2);
+		var down = search(ledge, PathRule.ANY, new Point(2, 3, 0), new Point(2, 1, 4));
+		assertTrue(down.reached(), "the leaf was not landed on from above: " + points(down));
+		assertEquals(new Point(2, 1, 2), points(down).get(2), "not dropped onto the leaf: " + points(down));
 		// Heading north into a leaf on the north face, then turning west: never (the
 		// body's momentum would carry it onto the leaf); round, heading west into it.
 		var turn = new Grid(2, 2).shape(BlockModelTest.DOOR_NORTH, 1, 1, 1).solid(0, 1, 2, 0, 3, 2);
@@ -1343,8 +1444,8 @@ class AStarSearchTest {
 		var onSlabs = search(slabs, 0.6, from, to);
 		assertTrue(onSlabs.reached(), "slabs not crossed: " + points(onSlabs));
 		assertTrue(points(onSlabs).containsAll(List.of(new Point(0, 2, 2), new Point(0, 2, 3), new Point(0, 2, 4))));
-		// Walks, the slab rise as a walk, then a 1-block drop.
-		assertEquals(6.5, onSlabs.cost(), 1e-9);
+		// Walks, the slab rise as a walk, then a 1-block drop at its measured ticks.
+		assertEquals(5 + dropCost(1, false, Pace.WALK), onSlabs.cost(), 1e-9);
 		// Closed trapdoors as the floor: on the same level, a 0.8125 rise back up.
 		var trapdoors = new Grid(0, 6);
 		for (int z = 2; z <= 4; z++) {
@@ -1390,11 +1491,25 @@ class AStarSearchTest {
 	@Test
 	void aGapIsNotJumpedOntoALandingHigherThanTheTakeOffFloor() {
 		// A take-off on a slab, a 1-block pit, a full block landing on the slab's
-		// level.
+		// level: the gap jump's rule, that the landing's low top be at most the
+		// take-off's
+		// high top, refuses it. Story 7.16 measures the same geometry as a jump a body
+		// does make (ParkourReachIT's secretariat row: the landing half a block up, 2
+		// cells on, with a ceiling over it), so what stays refused is the gap jump, and
+		// the path the search finds is the parkour one.
 		var fromSlab = new Grid(0, 3).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).set(Cell.OPEN, 0, 0, 2, 0, 0, 2)
 				.solid(0, 1, 3, 0, 1, 3);
-		assertFalse(search(fromSlab, Pace.SPRINT, 0.6, new Point(0, 2, 1), new Point(0, 2, 3)).reached(),
-				"jumped half a block too high");
+		var result = search(fromSlab, Pace.SPRINT, 0.6, new Point(0, 2, 1), new Point(0, 2, 3));
+		assertFalse(List.of(result.moves()).contains(PathMove.GAP_JUMP),
+				"jumped half a block too high: " + List.of(result.moves()));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"the half block up was not leapt: " + points(result));
+		// A landing the apex cannot rise to is no move at all, parkour included: the
+		// slab's own top plus a full block is 1.5, above the apex's leave.
+		var tooHigh = new Grid(0, 3).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).set(Cell.OPEN, 0, 0, 2, 0, 0, 2)
+				.solid(0, 2, 3, 0, 2, 3);
+		var risen = search(tooHigh, Pace.SPRINT, 0.6, new Point(0, 2, 1), new Point(0, 3, 3));
+		assertFalse(risen.reached(), "a block and a half up was leapt: " + points(risen));
 		var fromFull = new Grid(0, 3).solid(0, 1, 1, 0, 1, 1).set(Cell.OPEN, 0, 0, 2, 0, 0, 2).solid(0, 1, 3, 0, 1, 3);
 		assertTrue(search(fromFull, Pace.SPRINT, 0.6, new Point(0, 2, 1), new Point(0, 2, 3)).reached());
 	}
@@ -1431,7 +1546,7 @@ class AStarSearchTest {
 			assertTrue(result.reached(), pace + ": not reached: " + points(result));
 			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.SNEAK, PathMove.SNEAK, PathMove.SNEAK,
 					PathMove.WALK, PathMove.WALK), List.of(result.moves()), pace.toString());
-			double walk = pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+			double walk = walk(pace);
 			// Into, inside and out of the sneak cells at sneaking speed.
 			assertEquals(2 * walk + 4 * SNEAK, result.cost(), 1e-9, pace.toString());
 		}
@@ -1627,8 +1742,7 @@ class AStarSearchTest {
 			assertEquals(List.of(from, new Point(1, 1, 0), to), points(result), pace.toString());
 			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK), List.of(result.moves()),
 					pace.toString());
-			double walk = pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
-			assertEquals(2 * walk, result.cost(), 1e-9, pace + ": not two walks at the pace");
+			assertEquals(2 * walk(pace), result.cost(), 1e-9, pace + ": not two walks at the pace");
 		}
 	}
 
@@ -1813,8 +1927,10 @@ class AStarSearchTest {
 
 	@Test
 	void noGapJumpEntersAPostCell() {
-		// A post cell landing one block past a 1-block gap: the plain gap is
-		// jumped, the post is not landed on.
+		// A post cell landing one block past a 1-block gap: 7.4's plain gap is never
+		// taken into it, its column asks for air at the body's feet. Story 7.16's
+		// Package A6 lands a parkour hop there instead, in the band the fence leaves
+		// toward the take-off (see aHopLandsBesideAPostAndWalksTheStripOn).
 		var gap = new Grid(0, 4).set(Cell.OPEN, 0, 0, 2, 0, 0, 2);
 		var control = search(gap, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3));
 		assertTrue(control.reached(), "the plain gap is not jumped: " + points(control));
@@ -1822,8 +1938,9 @@ class AStarSearchTest {
 		assertEquals(PathMove.GAP_JUMP, control.moves()[2]);
 		gap.post(0, 1, 3, FENCE);
 		var result = search(gap, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 3));
-		assertFalse(result.reached(), "gap-jumped into a post cell: " + points(result));
-		assertFalse(points(result).contains(new Point(0, 1, 3)), "gap-jumped into a post cell: " + points(result));
+		assertEquals(List.of(), gapJumps(result), "a gap jump into a post cell: " + List.of(result.moves()));
+		assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.PARKOUR), List.of(result.moves()),
+				"the band beside the post was not landed: " + points(result) + " " + List.of(result.moves()));
 	}
 
 	@Test
@@ -1911,11 +2028,258 @@ class AStarSearchTest {
 		assertEquals(List.of(new Point(1, 0, 1)), points(result));
 	}
 
+	// Pane, bar and rod posts (Story 7.16 side job: glass panes, iron bars and end
+	// rods are posts too, passed beside through their footprint).
+
+	/**
+	 * A north-south pane connected to the panes north and south: 2/16 wide, full
+	 * depth.
+	 */
+	private static final BlockModel.Footprint PANE_NS = new BlockModel.Footprint(7 / 16.0, 9 / 16.0, 0, 1);
+
+	/**
+	 * An east-west pane connected to the panes east and west: full width, 2/16
+	 * deep.
+	 */
+	private static final BlockModel.Footprint PANE_EW = new BlockModel.Footprint(0, 1, 7 / 16.0, 9 / 16.0);
+
+	/**
+	 * An unconnected pane, or iron bars: a 2/16 square in the middle of the block.
+	 */
+	private static final BlockModel.Footprint PANE_POST = new BlockModel.Footprint(7 / 16.0, 9 / 16.0, 7 / 16.0,
+			9 / 16.0);
+
+	/**
+	 * A vertical end rod: a 4/16 square in the middle of the block, full height.
+	 */
+	private static final BlockModel.Footprint ROD_UP = new BlockModel.Footprint(6 / 16.0, 10 / 16.0, 6 / 16.0,
+			10 / 16.0);
+
+	/** An end rod facing east or west: full width along x, 4/16 across z. */
+	private static final BlockModel.Footprint ROD_EAST = new BlockModel.Footprint(0, 1, 6 / 16.0, 10 / 16.0);
+
+	@Test
+	void aBodyWalksAlongAPaneStripWithoutStandingOnIt() {
+		// A 1-wide ledge along z at x 0, void to the east, a 2-high north-south pane
+		// strip at z 1 to 6: the body walks the strip leaning over the void, feet on
+		// the ledge, never on top of the panes.
+		var ledge = new Grid(2, 8).set(Cell.OPEN, 1, 0, 0, 2, 0, 8);
+		for (int z = 1; z <= 6; z++) {
+			ledge.post(0, 1, z, PANE_NS).post(0, 2, z, PANE_NS);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 7);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not walked along the pane strip: " + points(result));
+		assertAdjacent(result);
+		assertEquals(List.of(from, new Point(0, 1, 1), new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 4),
+				new Point(0, 1, 5), new Point(0, 1, 6), to), points(result));
+		assertEquals(7, result.cost(), 1e-9, "post moves are not walks at the pace");
+		for (var p : points(result)) {
+			assertEquals(1, p.y, "stood on or in the pane strip: " + p);
+		}
+	}
+
+	@Test
+	void aConnectedPaneStripAcrossTheWayIsNotPassed() {
+		// A 3-wide corridor along z, closed at z 3 by east-west panes connected along
+		// x: a move along z through them has no gap on either side of the panes.
+		var corridor = new Grid(2, 6);
+		for (int x = 0; x <= 2; x++) {
+			corridor.post(x, 1, 3, PANE_EW).post(x, 2, 3, PANE_EW);
+		}
+		var from = new Point(1, 1, 0);
+		var to = new Point(1, 1, 6);
+		var result = search(corridor, PathRule.ANY, from, to);
+		assertFalse(result.reached(), "passed through a connected pane strip: " + points(result));
+		assertTrue(search(new Grid(2, 6), PathRule.ANY, from, to).reached(), "the open corridor is not walked");
+	}
+
+	@Test
+	void anUnconnectedPaneOrIronBarsPostIsPassedBeside() {
+		// An unconnected pane post (iron bars share its footprint): passed beside
+		// like a fence post, its cell walked through, never stood on.
+		var grid = new Grid(4, 1).post(2, 1, 0, PANE_POST).post(2, 2, 0, PANE_POST);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertAdjacent(result);
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		assertEquals(4, result.cost(), 1e-9, "post moves are not walks at the pace");
+	}
+
+	@Test
+	void aVerticalEndRodIsPassedBeside() {
+		// A vertical end rod, full height: passed beside along x, never on its top.
+		var grid = new Grid(4, 1).post(2, 1, 0, ROD_UP).post(2, 2, 0, ROD_UP);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+	}
+
+	@Test
+	void aHorizontalEndRodIsWalkedAlongItsAxisNotAcrossIt() {
+		// An east-facing rod is a band across z: a body walks past it along x, its
+		// axis, but no move along z crosses it, not even in a 1-wide corridor.
+		var ledge = new Grid(4, 1).post(2, 1, 0, ROD_EAST);
+		var result = search(ledge, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not walked past along its axis: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		var corridor = new Grid(0, 2).post(0, 1, 1, ROD_EAST);
+		assertFalse(search(corridor, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 2)).reached(),
+				"crossed an east-facing rod along z");
+	}
+
+	@Test
+	void noPathStandsOnTopOfAPaneStrip() {
+		// A 2-high north-south pane strip across a 1-wide ledge: the top of the panes,
+		// feet at y 3, has no floor, so no path stands there.
+		var grid = new Grid(4, 1).post(2, 1, 0, PANE_NS).post(2, 2, 0, PANE_NS);
+		assertFalse(search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(2, 3, 0)).reached(),
+				"stood on top of a pane strip");
+		var across = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		for (var p : points(across)) {
+			assertFalse(p.x == 2 && p.y != 1, "a path point on or in the pane strip: " + p);
+		}
+	}
+
+	// Posts 2 (Story 7.16 side job: copper bars, lightning rods and chains are
+	// posts too, read by their Bukkit tags in BlockModel.read).
+
+	/**
+	 * An iron or copper chain column: a 13/32 square in the middle of the block.
+	 */
+	private static final BlockModel.Footprint CHAIN_COLUMN = new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 6.5 / 16,
+			9.5 / 16);
+
+	/** A chain lying along z: the chain's band, full depth. */
+	private static final BlockModel.Footprint CHAIN_NS = new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 0, 1);
+
+	/** A chain lying along x: the chain's band, full width. */
+	private static final BlockModel.Footprint CHAIN_EW = new BlockModel.Footprint(0, 1, 6.5 / 16, 9.5 / 16);
+
+	@Test
+	void aCopperBarColumnStripIsWalkedAlongWithoutStandingOnIt() {
+		// A strip of unconnected copper bars: the pane post's 2/16 square, full height
+		// (a connected bar is the north-south pane's band): the body walks the ledge
+		// through every bar cell, never on top of the strip.
+		var ledge = new Grid(2, 8).set(Cell.OPEN, 1, 0, 0, 2, 0, 8);
+		for (int z = 1; z <= 6; z++) {
+			ledge.post(0, 1, z, PANE_POST).post(0, 2, z, PANE_POST);
+		}
+		var from = new Point(0, 1, 0);
+		var to = new Point(0, 1, 7);
+		var result = search(ledge, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "not walked along the bar strip: " + points(result));
+		assertAdjacent(result);
+		assertEquals(List.of(from, new Point(0, 1, 1), new Point(0, 1, 2), new Point(0, 1, 3), new Point(0, 1, 4),
+				new Point(0, 1, 5), new Point(0, 1, 6), to), points(result));
+		assertEquals(7, result.cost(), 1e-9, "post moves are not walks at the pace");
+		for (var p : points(result)) {
+			assertEquals(1, p.y, "stood on or in the bar strip: " + p);
+		}
+	}
+
+	@Test
+	void aVerticalChainIsPassedBeside() {
+		// A chain column: passed beside like a fence post, its cell walked through,
+		// its top never stood on.
+		var grid = new Grid(4, 1).post(2, 1, 0, CHAIN_COLUMN).post(2, 2, 0, CHAIN_COLUMN);
+		var result = search(grid, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		for (var p : points(result)) {
+			assertFalse(p.x == 2 && p.y != 1, "stood on the chain: " + p);
+		}
+	}
+
+	@Test
+	void aHorizontalChainIsWalkedAlongItsAxisNotAcrossIt() {
+		// A chain lying along z is the pane strip's shape: walked along its axis the
+		// same way, beside its band through every cell, never on top.
+		var ledge = new Grid(2, 8).set(Cell.OPEN, 1, 0, 0, 2, 0, 8);
+		for (int z = 1; z <= 6; z++) {
+			ledge.post(0, 1, z, CHAIN_NS).post(0, 2, z, CHAIN_NS);
+		}
+		var along = search(ledge, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 7));
+		assertTrue(along.reached(), "not walked past along its axis: " + points(along));
+		for (var p : points(along)) {
+			assertEquals(1, p.y, "stood on or in the chain: " + p);
+		}
+		// And no move crosses a band along its width, in either lying direction, not
+		// even in a 1-wide corridor.
+		assertFalse(search(new Grid(2, 0).post(1, 1, 0, CHAIN_NS), PathRule.ANY, new Point(0, 1, 0), new Point(2, 1, 0))
+				.reached(), "crossed a z-axis chain along x");
+		assertFalse(search(new Grid(0, 2).post(0, 1, 1, CHAIN_EW), PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 2))
+				.reached(), "crossed an x-axis chain along z");
+	}
+
+	@Test
+	void aLightningRodIsPassedBesideLikeAnEndRod() {
+		// Every lightning rod, in every oxidation state: the end rod's footprints to
+		// the
+		// pixel (a vertical one the 4/16 column, a horizontal one the centred band), so
+		// it is passed beside in both, and no move along z crosses the band.
+		var column = new Grid(4, 1).post(2, 1, 0, ROD_UP).post(2, 2, 0, ROD_UP);
+		var result = search(column, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0));
+		assertTrue(result.reached(), "not reached past a lightning rod: " + points(result));
+		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0),
+				new Point(4, 1, 0)), points(result));
+		assertCrossedOnlyThrough(result, new Point(2, 1, 0), 0);
+		for (var p : points(result)) {
+			assertFalse(p.x == 2 && p.y != 1, "stood on the lightning rod: " + p);
+		}
+		var corridor = new Grid(0, 2).post(0, 1, 1, ROD_EAST);
+		assertFalse(search(corridor, PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 2)).reached(),
+				"crossed an east-facing lightning rod along z");
+	}
+
 	// Story 7.14: climb cells, climb moves and their costs.
 
-	/** The walk cost of a pace (a climb's cost never scales with it). */
+	/** The walk cost of one block at a pace: its ground speed in the time model. */
 	private static double walk(Pace pace) {
-		return pace == Pace.WALK ? 1 : AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / ground(pace);
+	}
+
+	/**
+	 * A pace's measured ground speed: walking, sprinting, or — Story 7.16's PF-2 —
+	 * plain sprinting at {@link Pace#FASTEST} too, since a walked block costs the
+	 * chain only where the route actually chain-jumps it (see
+	 * {@link #chainWalk()}), and the search prices every other block of a FASTEST
+	 * run at its sprint.
+	 */
+	private static double ground(Pace pace) {
+		return pace == Pace.WALK
+				? AStarSearch.WALK_SPEED
+				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.SPRINT_SPEED;
+	}
+
+	/**
+	 * The cost of one block walked on a chain-jumped straight stretch: the stride
+	 * {@link Pace#FASTEST} runs a long, flat, clear line at ({@code
+	 * AStarSearch}'s {@code CHAIN_SPEED}), measured by {@code ParkourReachIT}'s
+	 * {@code run-fastest} row (Story 7.16's PF-2).
+	 */
+	private static double chainWalk() {
+		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / AStarSearch.CHAIN_SPEED;
+	}
+
+	/**
+	 * The cost of dropping {@code drop} blocks off an edge: the walked fall's
+	 * ticks, 13, 15 and 17 for one, two and three ({@code ParkourReachIT}, both
+	 * paces), and on a diagonal the extra half-block of box crossed at the pace's
+	 * ground speed (Story 7.16's P2).
+	 */
+	private static double dropCost(int drop, boolean diagonal, Pace pace) {
+		return AStarSearch.DROP_TICKS[drop - 1] * AStarSearch.TICK
+				+ (diagonal ? (AStarSearch.DIAGONAL_COST - 1) * walk(pace) : 0);
 	}
 
 	/**
@@ -2015,10 +2379,10 @@ class AStarSearchTest {
 			assertEquals(List.of(top, new Point(3, 5, 0), new Point(3, 4, 0), new Point(2, 1, 0), new Point(1, 1, 0),
 					ground), points(down), pace + ": the way down");
 			// A walk into the column's top and two rungs slid, neither of them scaled by
-			// the pace, then Story 7.15's decision: a 3-block drop and two walks out,
-			// both scaled.
-			assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + (2.5 + 2) * walk(pace), down.cost(),
-					1e-9, pace + ": down is not a walk, two blocks slid, a drop and two walks");
+			// the pace, then a 3-block drop at its measured ticks and two walks out.
+			assertEquals(
+					AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + dropCost(3, false, pace) + 2 * walk(pace),
+					down.cost(), 1e-9, pace + ": down is not a walk, two blocks slid, a drop and two walks");
 		}
 	}
 
@@ -2212,11 +2576,24 @@ class AStarSearchTest {
 		assertFalse(List.of(result.moves()).contains(PathMove.DROP), "the shaft was walked into: " + points(result));
 		for (var pace : Pace.values()) {
 			var at = search(grid, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, new Point(0, 3, 1), new Point(5, 6, 2));
-			assertEquals(
-					3 * walk(pace) + AStarSearch.DIAGONAL_COST + AStarSearch.STEP_UP_COST - AStarSearch.WALK_COST
-							+ 3 * AStarSearch.CLIMB_UP_COST,
-					at.cost(), 1e-9, pace + ": into the column is a jumped diagonal walk, then one climb per block");
+			assertEquals(3 * walk(pace) + AStarSearch.STEP_UP_COST + 3 * AStarSearch.CLIMB_UP_COST, at.cost(), 1e-9,
+					pace + ": into the column is a jumped diagonal walk, then one climb per block");
 		}
+	}
+
+	@Test
+	void noTopExitFromAColumnStandsOnALeaf() {
+		// The hangar's shaft (Vi6ClimbIT): the second ladder's foot hangs over an open
+		// trapdoor leaf nailed beside the first ladder's column. The leaf's top edge
+		// holds a body walked along it or leapt onto, but a straight top exit steps off
+		// the last rung into the column's centre, where the plate reaches nothing: the
+		// body falls down the shaft. Only the wall top and the diagonal leap enter it.
+		var grid = new Grid(4, 2).solid(3, 1, 0, 3, 3, 0).ladder(3, 1, 3, 1, BlockModel.EAST)
+				.shape(BlockModelTest.DOOR_EAST, 2, 3, 1).ladder(2, 4, 5, 1, BlockModel.WEST).solid(1, 4, 1, 1, 5, 1);
+		var result = search(grid, PathRule.ANY, new Point(3, 1, 1), new Point(1, 6, 1));
+		assertTrue(result.reached(), "the ladder over the leaf was not reached: " + points(result));
+		assertEquals(List.of(new Point(3, 1, 1), new Point(3, 2, 1), new Point(3, 3, 1), new Point(3, 4, 0),
+				new Point(2, 4, 1), new Point(2, 5, 1), new Point(1, 6, 1)), points(result));
 	}
 
 	@Test
@@ -2318,19 +2695,32 @@ class AStarSearchTest {
 		// The Camion probe's wrong route: the body stood on the floor inside a column
 		// and made the cell it hung in the take-off of a gap jump. Vanilla keeps a
 		// body's horizontal speed down while its feet are in a climbable block, so the
-		// leap is never taken from a rung, floored or not: the column is a dead end.
+		// leap is never a gap jump from a rung, floored or not. Story 7.16 measured
+		// what
+		// a rung does offer instead: ParkourReachIT's hang-* rows landed a landing 3
+		// cells on only two blocks down and only with the sprint key, so the column is
+		// a
+		// dead end to a gap jump and a shorter leap to a parkour one: the body climbs
+		// the
+		// rungs to pay for the wider gap with the fall, and never takes it level.
 		var corridor = new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 4);
 		var open = search(corridor, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL);
 		assertTrue(open.reached(), "a 2-block gap is not jumped at " + Pace.FASTEST + ": " + points(open));
 		assertEquals(1, gapJumps(open).size(), "not one gap jump: " + List.of(open.moves()));
 		var grid = corridor.vine(0, 1, 3, 2, BlockModel.EAST);
 		var result = search(grid, PathRule.ANY, Pace.FASTEST, GAP_FROM, GAP_GOAL);
-		assertFalse(result.reached(), "a gap jump took off from a rung: " + points(result));
 		assertFalse(List.of(result.moves()).contains(PathMove.GAP_JUMP),
 				"a gap jump took off from a rung: " + List.of(result.moves()));
-		for (var point : points(result)) {
-			assertTrue(point.z <= 2, "the body crossed the gap from a climb cell: " + points(result));
-		}
+		assertEquals(List.of(5), parkourJumps(result),
+				"the rung was not leapt from: " + points(result) + " " + List.of(result.moves()));
+		assertFalse(hops(result, TAKE_OFF, new Point(0, 1, 5)), "a rung was leapt 3 cells on level: " + points(result));
+		assertTrue(hops(result, new Point(0, 3, 2), new Point(0, 1, 5)),
+				"the rung's leap is not the measured one: " + points(result));
+		assertWalkerMakesHop(result, 5, Pace.FASTEST, "the rung's leap: " + points(result));
+		// At a walking pace the leap the rung offers does not reach the far side
+		// either.
+		var walking = search(grid, PathRule.ANY, Pace.WALK, GAP_FROM, GAP_GOAL);
+		assertFalse(walking.reached(), "a rung was leapt from at " + Pace.WALK + ": " + points(walking));
 	}
 
 	@Test
@@ -2376,7 +2766,8 @@ class AStarSearchTest {
 				new Point(3, 1, 0)), points(down), "the way down");
 		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
 				List.of(down.moves()), "down moves");
-		assertEquals(AStarSearch.CLIMB_DOWN_COST + 2.5 + 2, down.cost(), 1e-9, "down cost");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + AStarSearch.DROP_TICKS[2] * AStarSearch.TICK + 2, down.cost(), 1e-9,
+				"down cost");
 		// Nothing is stepped out of the column, and no body hangs in a cell with no
 		// floor
 		// under it.
@@ -2395,11 +2786,10 @@ class AStarSearchTest {
 
 	@Test
 	void theClimbsOfAScaffoldingColumnCostTheSameAtEveryPace() {
-		// The Cost row: walks scale with the pace, the climbs do not. Story 7.15's
-		// decision makes the way down one block slid and a fall, so the drop scales
-		// with
-		// the pace like a walk, and the one block slid off the column's top does not.
-		var scale = AStarSearch.WALK_SPEED / AStarSearch.SPRINT_SPEED;
+		// The Cost row: walks scale with the pace, the climbs and the fall do not.
+		// Story 7.15's decision makes the way down one block slid and a fall; the
+		// slide costs its own speed, the fall its ticks and the two walks the pace.
+		var scale = walk(Pace.FASTEST);
 		var up = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(3, 1, 0), new Point(0, 5, 0));
 		assertEquals(
 				List.of(new Point(3, 1, 0), new Point(2, 1, 0), new Point(1, 1, 0), new Point(0, 1, 0),
@@ -2409,8 +2799,8 @@ class AStarSearchTest {
 		var down = search(scaffoldColumn(), PathRule.ANY, Pace.FASTEST, new Point(0, 5, 0), new Point(3, 1, 0));
 		assertEquals(List.of(new Point(0, 5, 0), new Point(0, 4, 0), new Point(1, 1, 0), new Point(2, 1, 0),
 				new Point(3, 1, 0)), points(down), "the pace changed the way down");
-		assertEquals(AStarSearch.CLIMB_DOWN_COST + (2.5 + 2) * scale, down.cost(), 1e-9,
-				"down is not one block slid, a fall and two walks at the pace");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + AStarSearch.DROP_TICKS[2] * AStarSearch.TICK + chainWalk() + scale,
+				down.cost(), 1e-9, "down is not one block slid, a fall and two walks at the pace");
 	}
 
 	@Test
@@ -2456,19 +2846,19 @@ class AStarSearchTest {
 		assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(down.moves()),
 				"the top was not dropped off diagonally: " + List.of(down.moves()));
 		// The column itself keeps the frozen rule: a body hanging inside it turns
-		// straight. The diagonal fall out of its 2nd cell is the cheaper way to the
-		// floor
-		// beside it and stays refused, so the body drops straight off the side it came
-		// in
-		// on and walks the rest of the way.
+		// straight. The diagonal fall out of its 2nd cell is refused, and Story
+		// 7.16's P2 measured times now make it dearer besides: sliding one rung and
+		// walking out costs 1.44 + 2 against the 1-block hop's 2.81 + 0.41 + 1, so
+		// the body drops straight off the side it came in on and walks the rest of
+		// the way.
 		var out = search(scaffoldColumn(), PathRule.ANY, new Point(0, 2, 0), new Point(1, 1, 1));
 		assertTrue(out.reached(), "the floor beside the column was not reached from inside: " + points(out));
-		assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 0), new Point(1, 1, 1)), points(out),
-				"the way out of the column");
-		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK), List.of(out.moves()),
+		assertEquals(List.of(new Point(0, 2, 0), new Point(0, 1, 0), new Point(1, 1, 0), new Point(1, 1, 1)),
+				points(out), "the way out of the column");
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.WALK, PathMove.WALK), List.of(out.moves()),
 				"a diagonal left the column: " + List.of(out.moves()));
-		assertEquals(AStarSearch.WALK_COST + AStarSearch.DROP_COST_PER_BLOCK + AStarSearch.WALK_COST, out.cost(), 1e-9,
-				"the fall out of the column");
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + 2 * AStarSearch.WALK_COST, out.cost(), 1e-9,
+				"the way out of the column");
 		// And from the field, the way up leaves the column at its top: the cell
 		// over it is climbed to, never jumped onto from two cells down its side.
 		var up = search(grid, PathRule.ANY, new Point(2, 1, 0), new Point(0, 5, 0));
@@ -2481,16 +2871,18 @@ class AStarSearchTest {
 
 	@Test
 	void aBodyInsideAScaffoldingColumnDropsOutAndDropsLandOnItsTop() {
-		// The Start inside row: the column holds a body whose feet are in its 2nd cell,
-		// and Story 7.15's decision has it step off the side it came in on: the 1-block
-		// fall to the floor is cheaper than sliding down and walking back out.
+		// The Start inside row: the column holds a body whose feet are in its 2nd
+		// cell. Story 7.15's decision had it step off the side it came in on; Story
+		// 7.16's P2 measured times hand it to the slide instead: one rung down and
+		// out (1.44 + 3 walks) beats the 1-block diagonal hop off the edge (2.81 +
+		// 0.41 + 2 walks).
 		var in = search(scaffoldColumn(), PathRule.ANY, new Point(0, 2, 0), new Point(3, 1, 0));
 		assertTrue(in.reached(), "a body inside the column was stuck: " + points(in));
-		assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 0), new Point(2, 1, 0), new Point(3, 1, 0)),
-				points(in), "the way out from inside");
-		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.WALK, PathMove.WALK), List.of(in.moves()),
-				"the body left the column another way: " + List.of(in.moves()));
-		assertEquals(AStarSearch.WALK_COST + AStarSearch.DROP_COST_PER_BLOCK + 2, in.cost(), 1e-9,
+		assertEquals(List.of(new Point(0, 2, 0), new Point(0, 1, 0), new Point(1, 1, 0), new Point(2, 1, 0),
+				new Point(3, 1, 0)), points(in), "the way out from inside");
+		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+				List.of(in.moves()), "the body left the column another way: " + List.of(in.moves()));
+		assertEquals(AStarSearch.CLIMB_DOWN_COST + 3 * AStarSearch.WALK_COST, in.cost(), 1e-9,
 				"the way out from inside");
 		// The Drop onto top row: a wall block beside a column ending a level below
 		// the ledge: the fall lands on the column's top, never inside it.
@@ -2563,8 +2955,7 @@ class AStarSearchTest {
 			assertEquals(List.of(new Point(0, 2, 0), new Point(1, 1, 1)), points(result), cell + ": the way down");
 			assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()),
 					cell + ": the block was not dropped off diagonally: " + List.of(result.moves()));
-			assertEquals(AStarSearch.DIAGONAL_COST + AStarSearch.DROP_COST_PER_BLOCK, result.cost(), 1e-9,
-					cell + ": the diagonal fall");
+			assertEquals(dropCost(1, true, Pace.WALK), result.cost(), 1e-9, cell + ": the diagonal fall");
 			// The same block one level higher, in the body's head: held there against it,
 			// it never turns on a diagonal, and the fall it takes is the straight one.
 			var capped = grid.set(cell, 0, 3, 0, 0, 3, 0);
@@ -2590,8 +2981,8 @@ class AStarSearchTest {
 		assertEquals(
 				List.of(PathMove.START, PathMove.CLIMB, PathMove.CLIMB, PathMove.DROP, PathMove.WALK, PathMove.WALK),
 				List.of(result.moves()), "the descent: " + List.of(result.moves()));
-		assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + 2.5 + 2, result.cost(), 1e-9,
-				"the descent's cost");
+		assertEquals(AStarSearch.WALK_COST + 2 * AStarSearch.CLIMB_DOWN_COST + dropCost(3, false, Pace.WALK) + 2,
+				result.cost(), 1e-9, "the descent's cost");
 		assertClimbedColumn(result, 3, 0);
 		for (var point : points(result)) {
 			assertTrue(point.x != 3 || point.y >= 4, "the column was fallen down: " + points(result));
@@ -2684,8 +3075,7 @@ class AStarSearchTest {
 					assertEquals(List.of(DROP_FROM, DROP_TO), points(result), message + "the way down");
 					assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()),
 							message + "the pillar was not dropped off diagonally: " + List.of(result.moves()));
-					assertEquals(AStarSearch.DIAGONAL_COST + 3 * AStarSearch.DROP_COST_PER_BLOCK, result.cost(), 1e-9,
-							message + "the diagonal fall");
+					assertEquals(dropCost(3, true, Pace.WALK), result.cost(), 1e-9, message + "the diagonal fall");
 				}
 			}
 		}
@@ -2705,10 +3095,8 @@ class AStarSearchTest {
 				"the way down");
 		assertEquals(List.of(PathMove.START, PathMove.CLIMB, PathMove.DROP), List.of(result.moves()),
 				"the vine was not left by a diagonal fall: " + List.of(result.moves()));
-		assertEquals(
-				AStarSearch.WALK_COST + AStarSearch.CLIMB_DOWN_COST
-						+ (AStarSearch.DIAGONAL_COST + 3 * AStarSearch.DROP_COST_PER_BLOCK),
-				result.cost(), 1e-9, "the descent's cost");
+		assertEquals(AStarSearch.WALK_COST + AStarSearch.CLIMB_DOWN_COST + dropCost(3, true, Pace.WALK), result.cost(),
+				1e-9, "the descent's cost");
 		assertClimbedColumn(result, 1, 0);
 	}
 
@@ -2731,5 +3119,2121 @@ class AStarSearchTest {
 		assertTrue(rung.reached(), "the column was not climbed into at all: " + points(rung));
 		assertFalse(hops(rung, ground, new Point(1, 2, 1)),
 				"a column was entered by a diagonal step up: " + points(rung));
+	}
+
+	// Story 7.16: the diagonal gap and the head-hitter (Package A2). The cases the
+	// spec's matrix pins, on the reach ParkourReachIT measured: 3.34 cells of box
+	// past
+	// the take-off at a full apex, 1.85 at a walking pace, and one times the square
+	// root
+	// of the apex the ceiling leaves.
+
+	private static final Point DIAGONAL_FROM = new Point(1, 1, 1);
+
+	private static final Point DIAGONAL_CORNER = new Point(3, 1, 3);
+
+	/**
+	 * A take-off island at (1,1) and a landing at (1+a, 1+b), both a floor 1 high
+	 * on a field of the same height: the whole rectangle the two face loses its
+	 * floor, so every column the body sweeps between them is void, and the field
+	 * around it keeps a way round the gap on foot.
+	 */
+	private static Grid diagonalGap(int a, int b) {
+		var grid = new Grid(7, 7).set(Cell.OPEN, 1, 0, 1, 1 + a, 0, 1 + b);
+		return grid.solid(1, 0, 1, 1, 0, 1).solid(1 + a, 0, 1 + b, 1 + a, 0, 1 + b);
+	}
+
+	/**
+	 * What a parkour hop costs as the first move of a path: its 11-tick flight,
+	 * flat, whatever the pace and however far the arc carries the body ({@code
+	 * ParkourReachIT}: the gap, water, diagonal and neo rows are all 11 ticks
+	 * walking or sprinting; Story 7.16's P2).
+	 */
+	private static double parkourCost(Pace pace, double blocks) {
+		return AStarSearch.HOP_TICKS * AStarSearch.TICK;
+	}
+
+	/**
+	 * What a hop whose apex a ceiling caps costs: its 3 ticks, the arc cut short on
+	 * the ceiling above ({@code ParkourReachIT}'s ceil rows; Story 7.16's P2).
+	 */
+	private static double cappedCost() {
+		return AStarSearch.CAPPED_TICKS * AStarSearch.TICK;
+	}
+
+	/**
+	 * What a hop out of a climbable column costs: its 11-tick flight and the 2
+	 * ticks the clamp of the leaf it leaves costs it ({@code ParkourReachIT}'s
+	 * win-25 row, against the ladder wall's 13 for a free take-off; Story 7.16's
+	 * P2).
+	 */
+	private static double climbHopCost() {
+		return (AStarSearch.HOP_TICKS + AStarSearch.CLIMB_RUN_UP_TICKS) * AStarSearch.TICK;
+	}
+
+	/**
+	 * What a hop that lands {@code drop} blocks below its take-off costs: its
+	 * falling flight, 13, 14 and 16 ticks for one, two and three, whatever the pace
+	 * ({@code ParkourReachIT}'s drop rows; Story 7.16's P2).
+	 */
+	private static double hopDropCost(int drop) {
+		return AStarSearch.FALL_TICKS[Math.min(drop, AStarSearch.FALL_TICKS.length) - 1] * AStarSearch.TICK;
+	}
+
+	/**
+	 * {@link #gapCorridor(int)} under a ceiling {@code above} levels above the
+	 * take-off's feet cell, over that cell and the gap columns: Story 7.16's
+	 * head-hitter. {@code shape} is a block leaving room under itself (a slab),
+	 * null a full one. The landing column stays open above, so a step up there is
+	 * still a place to stand.
+	 */
+	private static Grid headHitter(int gap, int above, List<BoundingBox> shape) {
+		var grid = gapCorridor(gap);
+		for (int z = 2; z <= 2 + gap; z++) {
+			if (shape == null) {
+				grid.solid(0, TAKE_OFF.y + above, z, 0, TAKE_OFF.y + above, z);
+			} else {
+				grid.shape(shape, 0, TAKE_OFF.y + above, z);
+			}
+		}
+		return grid;
+	}
+
+	/**
+	 * The Secretariat's window, ParkourReachIT's {@code secretariat} row: feet at y
+	 * 2 on a bottom slab whose top is 1.5, a 1-block void at z 2, a full block 2
+	 * levels above the feet cell over the take-off and the void (2.5 of room for a
+	 * 1.8 body, an apex of 0.70), and the ledge at z 3. Its floor stays the feet in
+	 * their own cell level, half the rise being the slab's own: {@code raised}
+	 * stands it half a block higher still, on a slab at y 2.
+	 */
+	private static Grid window(boolean raised) {
+		var grid = new Grid(0, 4).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).solid(0, 4, 1, 0, 4, 2).set(Cell.OPEN, 0,
+				0, 2, 0, 0, 2);
+		if (raised) {
+			grid.shape(BlockModelTest.BOTTOM_SLAB, 0, 2, 3);
+		} else {
+			grid.solid(0, 1, 3, 0, 1, 3);
+		}
+		return grid;
+	}
+
+	/** Asserts the (2,2) diagonal is gone round instead of hopped over. */
+	private static void assertNoDiagonalHop(CellGrid grid, String block) {
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		assertFalse(hops(result, DIAGONAL_FROM, DIAGONAL_CORNER),
+				"hopped a diagonal through " + block + ": " + points(result));
+		assertTrue(result.reached(), "no way round " + block + ": " + points(result));
+	}
+
+	/**
+	 * Asserts a head-hitter's 1-wide corridor is cut: no hop, and no way round it.
+	 */
+	private static void assertCorridorCut(CellGrid grid, String block) {
+		var landing = new Point(0, 1, 4);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing);
+		assertFalse(hops(result, TAKE_OFF, landing), "flew the corridor past " + block + ": " + points(result));
+		assertFalse(result.reached(), "crossed the corridor past " + block + ": " + points(result));
+	}
+
+	@Test
+	void aCappedArcRefusesADiagonalBeyondItsSeamReach() {
+		// Story 7.16's SEAM: a head-hitter's capped arc flies for fewer ticks than the
+		// square-root reach law spends, and the walker lets go of the ground only at
+		// the
+		// press seam, not the cell centre the reach charges from. A (3,1) diagonal
+		// under
+		// a top slab (2.5 of room, an apex of 0.70) wants 2.36 cells of box: the old
+		// law
+		// carried a capped arc 2.499, so it offered the stride, but the seam leaves
+		// only
+		// 1.96 of the flight to the box past the take-off and the body grazes the far
+		// edge and falls - the same over-reach that dropped a bot at the Secretariat's
+		// (2,-1) window corner. The search no longer offers that corner to the capped
+		// arc: it is gone round, never leapt to.
+		var landing = new Point(4, 1, 2);
+		var ceiling = cappedDiagonalGap(3, 1);
+		var capped = search(ceiling, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+		assertFalse(hops(capped, DIAGONAL_FROM, landing),
+				"a (3,1) diagonal was leapt to under a capped arc: " + points(capped));
+		assertTrue(capped.reached(), "no way round the capped (3,1) void: " + points(capped));
+	}
+
+	@Test
+	void aCappedArcStillCarriesTheDiagonalCornersItsSeamLeavesRoomFor() {
+		// The kept siblings of {@link #aCappedArcRefusesADiagonalBeyondItsSeamReach}:
+		// the
+		// same top slab over the shorter (2,1) and (1,2) diagonals, whose box (1.44
+		// cells)
+		// stays inside the 1.96 the seam leaves - the (2,1) window corner the
+		// Secretariat
+		// jumps and lands (ParkourReachIT's win-25 rows). They keep their single
+		// PARKOUR
+		// stride under the cap, and their take-off records the hop's charge and apex,
+		// so
+		// the walk replays the very same stride. The (3,1) corner the seam refuses is a
+		// plain hop once the ceiling goes away - which is to say, it is the cap's seam
+		// that takes the stride, not the reach or the void.
+		for (int[] ab : new int[][]{{2, 1}, {1, 2}}) {
+			var landing = new Point(1 + ab[0], 1, 1 + ab[1]);
+			var capped = search(cappedDiagonalGap(ab[0], ab[1]), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+			var message = "the capped (" + ab[0] + "," + ab[1] + ") diagonal: " + points(capped) + " "
+					+ List.of(capped.moves());
+			assertEquals(List.of(DIAGONAL_FROM, landing), points(capped), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(capped.moves()), message);
+			// The kept stride records a capped arc the walk can replay: an apex under the
+			// free one (the slab's word), and a positive charge the seam still reaches.
+			assertTrue(capped.hopApex()[1] < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + message);
+			assertTrue(ParkourReach.seamReaches(ParkourReach.REACH, capped.hopApex()[1], 0, capped.hopCharged()[1]),
+					"the seam refused a hop it kept: " + message);
+			// The same corner under open sky at a full apex is still a hop: the map and the
+			// reach allow it, only a cap's seam could take it, and this one leaves room.
+			var sky = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+			assertEquals(List.of(DIAGONAL_FROM, landing), points(sky), "the open-sky corner was lost: " + points(sky));
+		}
+		// And the very (3,1) corner the capped seam refuses is a plain hop under the
+		// same
+		// room at a full apex - so it is the cap that takes it, and the seam the cap
+		// reads.
+		var wide = new Point(4, 1, 2);
+		var open = search(diagonalGap(3, 1), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, wide);
+		assertEquals(List.of(DIAGONAL_FROM, wide), points(open), "the open (3,1) hop was lost: " + points(open));
+	}
+
+	/**
+	 * A {@link #diagonalGap} swept rectangle under a top slab over every cell the
+	 * flight passes, leaving the body 2.5 of room: an apex of 0.70, which is the
+	 * head-hitter the seam rule reads (Story 7.16).
+	 */
+	@Test
+	void theSeamRefusesTheSecretariatsRaisedDiagonalCorner() {
+		// Story 7.16's SEAM (C2b retires the {@code 199 13 149} offer): the real
+		// Secretariat window corner is the hop a bot fell on. Its feet stand at y 2 on
+		// a bottom slab (top 1.5); the landing is a full block whose top is half a
+		// block over that slab (a shelf of 0.5); a ceiling leaves 2.5 of headroom over
+		// the swept line, capping the arc at 0.70. The square-root law charged that
+		// flight 1.44 cells of box - inside its 1.92 carry - so it offered the corner.
+		// But the arc that meets a raised lip is already on its way back down: the
+		// {@code win-25} rows traced it at 12.97 at the face of a 13.0 ledge, missing
+		// the top by three hundredths of a block, and the body grazed the column and
+		// fell. The lip's height word, not the carry, is what takes that offer away.
+		var to = new Point(3, 2, 1);
+		var capped = search(secretariatCorner(true), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
+		assertFalse(hops(capped, WINDOW_FROM, to), "the (+2,-1) window corner was leapt to: " + points(capped));
+		// And no parkour stride lands on the corner at all, however the path is routed:
+		// the capped arc onto the raised lip is gone round, never leapt to.
+		var pts = points(capped);
+		assertFalse(parkourJumps(capped).stream().anyMatch(i -> pts.get(i).equals(to)),
+				"the (+2,-1) corner was a parkour landing: " + pts + " " + List.of(capped.moves()));
+	}
+
+	@Test
+	void theSeamStillCarriesTheRaisedCornerWithoutALipOrUnderFreeSkies() {
+		// The kept siblings: the same (+2,-1) diagonal is a plain hop when the landing
+		// is at the take-off's own level (shelf 0 - there is no raised lip for the arc
+		// to have fallen below), and when its lip is raised but the ceiling is gone (a
+		// full apex the seam's carry holds). It is only the capped arc meeting the
+		// raised lip that the height word takes away.
+		var to = new Point(3, 2, 1);
+		var level = search(secretariatCorner(false), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
+		assertEquals(List.of(WINDOW_FROM, to), points(level), "the level corner was lost: " + points(level));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(level.moves()),
+				"the level corner was not one stride: " + List.of(level.moves()));
+		var sky = search(secretariatSky(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
+		assertEquals(List.of(WINDOW_FROM, to), points(sky), "the open-sky corner was lost: " + points(sky));
+	}
+
+	/**
+	 * The Secretariat's (+2,-1) window corner: a bottom slab the feet stand on at
+	 * cell y 2, a single void column below the line, and a full-block landing
+	 * column at x 3 whose top is half a block over the slab. {@code raised} gives
+	 * that landing a block of rise (a shelf of 0.5); level leaves it on the slab's
+	 * own plane. A top slab over the whole line caps the arc at 0.70;
+	 * {@link #secretariatSky()} omits it.
+	 */
+	private static Grid secretariatCorner(boolean raised) {
+		// Feet at y 2 on a bottom slab (top 1.5); a void column at x 2; a full block
+		// at y 4 over the swept line, leaving 2.5 of room for a 1.8 body (an apex of
+		// 0.70); the landing column at x 3. Raised gives it a block of rise (a shelf
+		// of 0.5); level leaves it on the slab's own plane.
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 1, 3, 4, 2).set(Cell.OPEN, 2,
+				0, 1, 2, 0, 2);
+		if (raised) {
+			grid.solid(3, 1, 1, 3, 1, 1);
+		} else {
+			grid.shape(BlockModelTest.BOTTOM_SLAB, 3, 1, 1);
+		}
+		return grid;
+	}
+
+	/**
+	 * {@link #secretariatCorner} with its landing raised, under open sky (no
+	 * ceiling).
+	 */
+	private static Grid secretariatSky() {
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).set(Cell.OPEN, 2, 0, 1, 2, 0, 2);
+		return grid.solid(3, 1, 1, 3, 1, 1);
+	}
+
+	private static Grid cappedDiagonalGap(int a, int b) {
+		var ceiling = diagonalGap(a, b);
+		for (int i = 0; i <= a; i++) {
+			for (int j = 0; j <= b; j++) {
+				ceiling.shape(BlockModelTest.TOP_SLAB, 1 + i, 3, 1 + j);
+			}
+		}
+		return ceiling;
+	}
+
+	@Test
+	void diagonalsOffBothAxesAreHoppedAtSprintPace() {
+		// The matrix's Diagonal gap row: a landing off both axes over void columns, on
+		// the take-off's own level. Every stride the sweep's shape (1 to 3 cells on
+		// each axis, never 3 on both) and the measured reach of a full apex leave them
+		// is one PARKOUR point. The (1,1) corner is the flight's cheapest rival and
+		// loses to it no more: cutting the void's corner on foot costs sqrt(2) blocks
+		// at the pace's ground speed, well under the hop's 11 ticks (Story 7.16's P2
+		// behaviour matrix).
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var near = new Point(2, 1, 2);
+			var corner = search(diagonalGap(1, 1), PathRule.ANY, pace, DIAGONAL_FROM, near);
+			var cornerMessage = "the (1,1) diagonal at " + pace + ": " + points(corner) + " " + List.of(corner.moves());
+			assertEquals(List.of(DIAGONAL_FROM, near), points(corner), cornerMessage);
+			assertEquals(List.of(PathMove.START, PathMove.WALK), List.of(corner.moves()), cornerMessage);
+			assertEquals(AStarSearch.DIAGONAL_COST * walk(pace), corner.cost(), 1e-9, cornerMessage);
+			for (int[] ab : new int[][]{{2, 1}, {2, 2}, {3, 1}, {3, 2}}) {
+				var landing = new Point(1 + ab[0], 1, 1 + ab[1]);
+				var result = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, pace, DIAGONAL_FROM, landing);
+				var message = "the (" + ab[0] + "," + ab[1] + ") diagonal at " + pace + ": " + points(result) + " "
+						+ List.of(result.moves());
+				assertTrue(result.reached(), "not hopped: " + message);
+				assertEquals(List.of(DIAGONAL_FROM, landing), points(result), "wrong landing: " + message);
+				assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+						"wrong moves: " + message);
+				assertEquals(List.of(), gapJumps(result), "a gap jump over a diagonal: " + message);
+				assertEquals(parkourCost(pace, Math.hypot(ab[0], ab[1])), result.cost(), 1e-9,
+						"wrong cost: " + message);
+			}
+		}
+	}
+
+	@Test
+	void aDiagonalBeyondTheParkourReachIsNotHopped() {
+		// The matrix's Diagonal too far row. (3,3) is past the sweep's shape and past a
+		// full apex alike: its box reaches 3.44 cells beyond the take-off, over the
+		// 3.34
+		// ParkourReachIT landed at gap 3 (gap 4 fell). So the void is gone round.
+		var corner = new Point(4, 1, 4);
+		var fastest = search(diagonalGap(3, 3), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, corner);
+		assertFalse(hops(fastest, DIAGONAL_FROM, corner), "a (3,3) diagonal was hopped: " + points(fastest));
+		assertTrue(fastest.reached(), "no way round the (3,3) void: " + points(fastest));
+		// A walking body reaches 1.85 cells past its own box (ParkourReachIT's
+		// gap-1-walk
+		// landed, gap-2-walk fell): the (2,2) corner wants 2.03 and the (3,1) stride
+		// 2.36,
+		// and neither is hopped, both gone round instead.
+		for (int[] ab : new int[][]{{2, 2}, {3, 1}}) {
+			var landing = new Point(1 + ab[0], 1, 1 + ab[1]);
+			var walked = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
+			assertFalse(hops(walked, DIAGONAL_FROM, landing),
+					"a (" + ab[0] + "," + ab[1] + ") diagonal was hopped at WALK: " + points(walked));
+			assertTrue(walked.reached(),
+					"no way round the (" + ab[0] + "," + ab[1] + ") void at WALK: " + points(walked));
+		}
+		// The (2,1) stride, 1.44 cells of box, is inside the walking reach: the same
+		// point
+		// hopped, at one walk unit per block.
+		var landing = new Point(3, 1, 2);
+		var hop = search(diagonalGap(2, 1), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
+		assertEquals(List.of(DIAGONAL_FROM, landing), points(hop), "the short diagonal was not hopped: " + points(hop));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(hop.moves()),
+				"not a parkour stride: " + List.of(hop.moves()));
+		assertEquals(parkourCost(Pace.WALK, Math.hypot(2, 1)), hop.cost(), 1e-9, "the walking stride's cost");
+	}
+
+	@Test
+	void aHeadHitterClearsAGapUnderALowCeiling() {
+		// The matrix's Head-hitter row: a full block 2 above the take-off's feet cell,
+		// over
+		// a flat gap. It leaves the body 0.2 of its 1.8 to pass under (ParkourReachIT's
+		// ceil-2-1 landed, ceil-2-2 fell), and a capped apex flies for 3.34 times
+		// sqrt(0.2 / 1.25) cells: a 1-block gap, a stride of 2 cells, and no wider. The
+		// plain gap jump goes with it, its column no longer open over the body's head.
+		var landing = new Point(0, 1, 4);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(headHitter(1, 2, null), PathRule.ANY, pace, TAKE_OFF, landing);
+			var message = "a 1-block gap under 2 blocks of room at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertTrue(result.reached(), "not hopped: " + message);
+			assertEquals(List.of(TAKE_OFF, landing), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(List.of(), gapJumps(result), "a gap jump under a ceiling: " + message);
+			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+		// The same ceiling over a 2-block gap: the stride wants 2.2 cells of reach, the
+		// capped arc carries 1.34, and the 1-wide corridor is cut.
+		var wide = search(headHitter(2, 2, null), PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 5));
+		assertFalse(wide.reached(), "a 2-block gap was hopped under 2 blocks of room: " + points(wide));
+		// A top slab at that level leaves 2.5 of room, an apex of 0.70 and a reach of
+		// 2.50
+		// (ParkourReachIT's ceil-25 rows): the 2-block gap clears on one point again.
+		var ledge = new Point(0, 1, 5);
+		var room = search(headHitter(2, 2, BlockModelTest.TOP_SLAB), PathRule.ANY, Pace.FASTEST, TAKE_OFF, ledge);
+		assertEquals(List.of(TAKE_OFF, ledge), points(room),
+				"the 2-block gap was not hopped under a slab: " + points(room));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(room.moves()),
+				"not a parkour stride: " + List.of(room.moves()));
+		assertEquals(cappedCost(), room.cost(), 1e-9, "the capped stride's cost");
+	}
+
+	@Test
+	void aParkourHopRecordsItsChargeAndApex() {
+		// Story 7.16's review, W1: the search writes beside each hop what it charged
+		// the
+		// flight and the apex it flew to, so the walk replays the same law instead of
+		// guessing it from the cells. The stride's charge is its band-less offset less
+		// the contact the reach check credits, at the free apex.
+		var landing = new Point(3, 1, 2);
+		var stride = search(diagonalGap(2, 1), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(stride.moves()),
+				"not a parkour stride: " + points(stride));
+		assertEquals(ParkourReach.charged(Math.hypot(2, 1), false), stride.hopCharged()[1], 1e-9,
+				"the record's charge: " + points(stride));
+		assertEquals(ParkourReach.APEX, stride.hopApex()[1], 1e-9, "the record's apex: " + points(stride));
+		// A head-hitter's arc is capped, and the record says so: an apex under the free
+		// one, which is how a walk refuses a leap no walking body cleared.
+		var capped = search(headHitter(1, 2, null), PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 4));
+		assertTrue(capped.reached(), "not hopped: " + points(capped));
+		assertTrue(capped.hopApex()[1] < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + capped.hopApex()[1]);
+		assertTrue(capped.hopCharged()[1] > 0, "no charge was recorded: " + points(capped));
+		// The hop survives the moves built on it, and they record nothing of their own:
+		// a walk out of a landing keeps the take-off's cell free of a stale record.
+		var along = search(windowJamb(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK), List.of(along.moves()),
+				"wrong moves: " + List.of(along.moves()));
+		assertTrue(along.hopCharged()[1] > 0, "the hop's charge was lost on the walk: " + points(along));
+		assertTrue(along.hopApex()[1] > 0, "the hop's apex was lost on the walk: " + points(along));
+		assertEquals(0, along.hopCharged()[2], 1e-9, "a walk recorded a hop");
+		assertEquals(0, along.hopCharged()[0], 1e-9, "the start recorded a hop");
+	}
+
+	// Story 7.16's review W5: the plate of the leaf a hop leaves from. A panel
+	// nailed to the edge the body comes from loses the floor {@code
+	// ParkourReach.NEAR_TAKE_OFF_BACK} before a full block does, so the flight is
+	// charged as if the gap were that much wider; far and side panels leave it as
+	// the block's. The rows below measure the charge, the refusals it turns, and
+	// the code the hint carries for the walk to seam the hop inside the band.
+
+	/**
+	 * A 1-wide corridor along z: feet at y 2, the take-off cell (0, 1, 6) the floor
+	 * of an open trapdoor's leaf (no leaf, a full block) on an otherwise solid
+	 * bank, {@code gap} water columns at z 5 down, and the landing bank
+	 * {@code raise} levels up from z {@code 5 - gap}. The water sits where the arc
+	 * reads it (Story 7.16's review T17), so 7.4's plain gap is never offered and a
+	 * PARKOUR stride is the only crossing (as {@link #pondSurface}).
+	 */
+	private static Grid leafGap(int gap, int raise, List<BoundingBox> leaf) {
+		var grid = new Grid(0, 9).solid(0, 1, 6, 0, 1, 9).set(Cell.LIQUID, 0, 1, 6 - gap, 0, 1, 5).solid(0, raise, 0, 0,
+				raise, 5 - gap);
+		return leaf == null ? grid : grid.shape(leaf, 0, 1, 6);
+	}
+
+	private static final Point LEAF_FROM = new Point(0, 2, 6);
+
+	@Test
+	void aLeafPlateOnTheNearEdgeRefusesTheRaisedStrideTheOtherThreeCarry() {
+		// A 2-block water gap onto a bank one level up charges the flight 2.2 blocks
+		// of the 2.42 a raised landing leaves the arc: the far and side plates, which
+		// hold the body as long as a full block did, take it, and the panel nailed to
+		// the edge the body comes from loses it 0.8125 early - 3.01 of charge, past
+		// the law ({@code ParkourReachIT}'s W5M runs: near take-off centres 0.38 to
+		// 0.49 in the cell where a block leaves at 1.3). The corridor is 1-wide, so
+		// the refusal is the end of the path.
+		var wide = new Point(0, 3, 3);
+		var goal = new Point(0, 3, 0);
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			var result = search(leafGap(2, 2, leaf), PathRule.ANY, Pace.FASTEST, LEAF_FROM, goal);
+			assertTrue(hops(result, LEAF_FROM, wide),
+					"refused the raised stride from the " + leaf + " plate: " + points(result));
+		}
+		var near = search(leafGap(2, 2, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, LEAF_FROM, goal);
+		assertFalse(hops(near, LEAF_FROM, wide),
+				"took the raised stride off the near plate: " + points(near) + " " + List.of(near.moves()));
+		assertFalse(near.reached(), "the corridor crossed over the near plate's charge: " + points(near));
+		// The block the plate replaces carries the same stride: the refusal is the
+		// plate's, not the raise's.
+		assertTrue(hops(search(leafGap(2, 2, null), PathRule.ANY, Pace.FASTEST, LEAF_FROM, goal), LEAF_FROM, wide),
+				"refused the raised stride off the block: ");
+		// And the near plate still takes a level stride, whose full 3.34 of reach its
+		// charge leaves room in.
+		assertTrue(hops(search(leafGap(2, 1, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, LEAF_FROM, new Point(0, 2, 0)),
+				LEAF_FROM, new Point(0, 2, 3)), "refused the level stride off the near plate: ");
+	}
+
+	@Test
+	void aParkourHopRecordsItsTakeOffPlateWithItsCharge() {
+		// Each side records its code beside the charge, and only the near panel
+		// shifts the number: the walk seams the hop from the code, and asks the
+		// charge of the law as it replays the flight (Story 7.16's review, W1 and
+		// W5).
+		var wide = new Point(0, 2, 3);
+		for (var plate : List.of(Map.entry(LEAF_NORTH, ParkourReach.TAKE_OFF_FAR_PLATE),
+				Map.entry(LEAF_SOUTH, ParkourReach.TAKE_OFF_NEAR_PLATE),
+				Map.entry(LEAF_EAST, ParkourReach.TAKE_OFF_SIDE_PLATE))) {
+			var result = search(leafGap(2, 1, plate.getKey()), PathRule.ANY, Pace.FASTEST, LEAF_FROM,
+					new Point(0, 2, 0));
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK, PathMove.WALK, PathMove.WALK),
+					List.of(result.moves()),
+					"wrong moves off " + plate.getKey() + ": " + List.of(result.moves()) + " via " + points(result));
+			assertEquals(plate.getValue(), result.hopPlate()[1], "wrong plate recorded: " + points(result));
+			var back = ParkourReach.takeOffBack(plate.getValue());
+			assertEquals(ParkourReach.charged(3 + back, false), result.hopCharged()[1], 1e-9,
+					"wrong charge off " + plate.getKey() + ": " + result.hopCharged()[1]);
+			assertEquals(wide, points(result).get(1), "wrong landing off " + plate.getKey() + ": " + points(result));
+		}
+		// The plain block records no plate and the block's own charge, and the
+		// points a hop did not reach keep 0 like W1's records.
+		var block = search(leafGap(2, 1, null), PathRule.ANY, Pace.FASTEST, LEAF_FROM, new Point(0, 2, 0));
+		assertEquals(ParkourReach.TAKE_OFF_BLOCK, block.hopPlate()[1], "the block recorded a plate");
+		assertEquals(ParkourReach.charged(3, false), block.hopCharged()[1], 1e-9, "the block's charge moved");
+		assertEquals(0, block.hopPlate()[0], "the start recorded a plate");
+		assertEquals(0, block.hopPlate()[3], "a walk recorded a plate");
+	}
+
+	@Test
+	void aDiagonalStrideOffANearLeafPlateIsRefusedWhereTheFarOneCarries() {
+		// The (3,2) diagonal flies 2.81 charged of the 3.34 a sprinter carries: the
+		// far plate takes it, and the near plate's 0.8125 pushes past the law. On a
+		// diagonal either of the two near edges is the near plate, and either of the
+		// far two a far one, as {@link #leafLanding} reads the landing.
+		var landing = new Point(4, 1, 3);
+		for (var leaf : List.of(LEAF_SOUTH, LEAF_EAST)) {
+			var grid = diagonalGap(3, 2).shape(leaf, 1, 0, 1);
+			var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+			assertTrue(hops(result, DIAGONAL_FROM, landing),
+					"the (3,2) diagonal refused its " + leaf + " far plate: " + points(result));
+			assertEquals(ParkourReach.TAKE_OFF_FAR_PLATE, result.hopPlate()[1], "wrong plate for " + leaf);
+		}
+		for (var leaf : List.of(LEAF_WEST, LEAF_NORTH)) {
+			var grid = diagonalGap(3, 2).shape(leaf, 1, 0, 1);
+			var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+			assertFalse(hops(result, DIAGONAL_FROM, landing),
+					"the (3,2) diagonal took its " + leaf + " near plate: " + points(result));
+		}
+	}
+
+	@Test
+	void aHeadHitterRisesHalfABlockOntoTheWindowLedge() {
+		// The matrix's Head-hitter rise row, the Secretariat window: a floor half a
+		// block
+		// above the slab the body leaves, within the 0.2 the capped arc leaves to land
+		// on.
+		// The feet never change cell level, the ledge's floor, 2.0, sits exactly at the
+		// take-off floor plus the apex minus the margin, 1.5 + 0.7 - 0.2, and a stride
+		// of 2 cells is inside the 1.92 that apex carries to a lip half a block up
+		// (Story 7.16's "R" refit, ParkourReachIT's secretariat row: the flat 2.50 is
+		// what a landing at the take-off's own level gets).
+		var from = new Point(0, 2, 1);
+		var landing = new Point(0, 2, 3);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(window(false), PathRule.ANY, pace, from, landing);
+			var message = "the window jump at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not hopped: " + message);
+			assertEquals(List.of(from, landing), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(List.of(), gapJumps(result), "the ledge was reached by a gap jump: " + message);
+			assertEquals(cappedCost(), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+	}
+
+	@Test
+	void aRaisedLandingTakesItsRiseOffTheCappedArc() {
+		// Story 7.16's "R" refit in the shape of ParkourReachIT's ceil-25-2 row: a
+		// window ledge 3 cells out, its lip half a block over the slab the body
+		// leaves, under the window's own 2.5 of headroom. The apex alone would carry
+		// the flat law's 2.50 cells of box across, but the arc falls to the lip's
+		// height, not the floor's: 1.92 remain, the stride wants 2.2, and the body
+		// drops into the void instead. Give the fall back at the ceiling - 3.0 of
+		// room, an apex of 1.20, the win-30 row - and the same jump lands; keep the
+		// 0.70 ceiling but the ledge at the slab's own level, no rise off the floor
+		// taken out of the flight, and it lands there too.
+		var from = new Point(1, 2, 2);
+		var landing = new Point(4, 2, 2);
+		var ledge = new Grid(6, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 3, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 3, 0, 2).solid(4, 1, 2, 4, 1, 2);
+		var result = search(ledge, PathRule.ANY, Pace.FASTEST, from, landing);
+		var message = "the raised 3-cell ledge: " + points(result) + " " + List.of(result.moves());
+		assertFalse(hops(result, from, landing), "the lip's rise was not taken off the reach: " + message);
+		assertEquals(List.of(), parkourJumps(result), "a stride reached the raised ledge: " + message);
+		// The roomier ceiling: a top slab leaves 3.0, capping the apex at 1.20.
+		var high = ledge.shape(BlockModelTest.TOP_SLAB, 1, 4, 2).shape(BlockModelTest.TOP_SLAB, 2, 4, 2)
+				.shape(BlockModelTest.TOP_SLAB, 3, 4, 2);
+		var risen = search(high, PathRule.ANY, Pace.FASTEST, from, landing);
+		var risenMessage = "the 1.20 apex refused the ledge: " + points(risen) + " " + List.of(risen.moves());
+		assertEquals(List.of(from, landing), points(risen), risenMessage);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(risen.moves()), risenMessage);
+		assertEquals(cappedCost(), risen.cost(), 1e-9, "wrong cost: " + risenMessage);
+		// The flat lip: the same 0.70 apex over a landing at the take-off floor's own
+		// level carries the full 2.50 across, as the old law said it would anywhere.
+		var flat = new Grid(6, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 3, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 3, 0, 2).shape(BlockModelTest.BOTTOM_SLAB, 4, 1, 2);
+		var crossed = search(flat, PathRule.ANY, Pace.FASTEST, from, landing);
+		var crossedMessage = "the flat 3-cell lip was not hopped: " + points(crossed) + " " + List.of(crossed.moves());
+		assertEquals(List.of(from, landing), points(crossed), crossedMessage);
+		assertEquals(cappedCost(), crossed.cost(), 1e-9, "wrong cost: " + crossedMessage);
+	}
+
+	@Test
+	void noHeadHitterLandsAboveTheCappedApexsMargin() {
+		// The matrix's Head-hitter too high row: the landing's floor stays 0.2 under
+		// the
+		// apex the ceiling caps it to, the body landing on the way down. The window
+		// ledge
+		// half a block higher, a floor at 2.5 against the limit of 2.0, is above it: no
+		// jump, and the 1-wide corridor leaves no way round.
+		var step = new Point(0, 3, 3);
+		var capped = search(window(true), PathRule.ANY, Pace.FASTEST, new Point(0, 2, 1), step);
+		assertFalse(capped.reached(), "a floor past the capped apex was hopped: " + points(capped));
+		// The very same rise is a jump under open sky: a full apex of 1.25 carries the
+		// body
+		// to 2.55, so it is the ceiling's 0.7 that refuses it.
+		var sky = window(true);
+		sky.set(Cell.OPEN, 0, 4, 1, 0, 4, 2);
+		var risen = search(sky, PathRule.ANY, Pace.FASTEST, new Point(0, 2, 1), step);
+		assertTrue(risen.reached(), "the same rise failed under open sky: " + points(risen));
+		// A corridor's landing a whole level up, over a 1-block gap: the arc reaches
+		// 1.0
+		// above the floor it leaves (0.2 of apex, none to land on), and the block at
+		// 2.0 is
+		// past it; under open sky the same landing is jumped.
+		var up = new Point(0, 2, 4);
+		var low = search(headHitter(1, 2, null).solid(0, 1, 4, 0, 1, 4), PathRule.ANY, Pace.FASTEST, TAKE_OFF, up);
+		assertFalse(low.reached(), "a block up was hopped under 2 blocks of room: " + points(low));
+		assertTrue(search(gapCorridor(1).solid(0, 1, 4, 0, 1, 4), PathRule.ANY, Pace.FASTEST, TAKE_OFF, up).reached(),
+				"the same block up was not jumped under open sky");
+	}
+
+	@Test
+	void theWalkingPaceHopsNoParkourUnderACeiling() {
+		// The matrix's WALK pace row, for both kinds: ParkourReachIT landed no capped
+		// jump
+		// at a walking pace (its ceil-2 and secretariat rows), and the search keeps a
+		// capped
+		// apex a sprinter's. The corridor the sprint paces hop on one point is cut
+		// walking,
+		// while the same gap under open sky keeps its plain gap jump.
+		var landing = new Point(0, 1, 4);
+		var capped = search(headHitter(1, 2, null), PathRule.ANY, Pace.WALK, TAKE_OFF, landing);
+		assertFalse(capped.reached(), "a head-hitter was cleared walking: " + points(capped));
+		assertFalse(hops(capped, TAKE_OFF, landing), "the corridor was flown at WALK: " + points(capped));
+		var open = search(gapCorridor(1), PathRule.ANY, Pace.WALK, TAKE_OFF, landing);
+		assertTrue(open.reached(), "the plain 1-block gap was not jumped walking: " + points(open));
+		assertEquals(List.of(1), gapJumps(open), "the plain gap jump was lost at WALK: " + List.of(open.moves()));
+		assertTrue(parkourJumps(open).isEmpty(), "a parkour stride under open sky at WALK");
+		// A diagonal under the same ceiling: the (1,1) corner, 0.62 of box, is inside
+		// the 1.34 a capped arc carries, so the sprint paces leap it. A walking body
+		// jumps under no ceiling at all: it steps the corner on foot, no PARKOUR move.
+		var near = new Point(2, 1, 2);
+		var ceiling = diagonalGap(1, 1).solid(1, 3, 1, 2, 3, 2);
+		var sprinted = search(ceiling, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, near);
+		assertEquals(List.of(DIAGONAL_FROM, near), points(sprinted),
+				"the (1,1) diagonal was not hopped under 2 blocks of room: " + points(sprinted));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(sprinted.moves()),
+				"not a parkour stride: " + List.of(sprinted.moves()));
+		var walked = search(ceiling, PathRule.ANY, Pace.WALK, DIAGONAL_FROM, near);
+		assertEquals(List.of(), parkourJumps(walked),
+				"a capped diagonal was leapt at WALK: " + List.of(walked.moves()));
+		assertTrue(walked.reached(), "no way round the capped void at WALK: " + points(walked));
+		// And the (2,1) stride, 1.44 cells of box, is past a capped arc for a sprinter
+		// too:
+		// a ceiling shortens a diagonal as much as a straight jump.
+		var far = new Point(3, 1, 2);
+		var tooWide = search(diagonalGap(2, 1).solid(1, 3, 1, 3, 3, 2), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, far);
+		assertFalse(hops(tooWide, DIAGONAL_FROM, far),
+				"a (2,1) diagonal was hopped under 2 blocks of room: " + points(tooWide));
+	}
+
+	@Test
+	void noParkourHopThroughALeafADoorOrAPost() {
+		// The matrix's Through a leaf row, for both kinds: every column the body sweeps
+		// is
+		// asked for, and the arc ends on the first block its box hits. Only a wall on
+		// the
+		// take-off's own row or file is swung past, the neo's pillar: the (2,2)
+		// diagonal's
+		// middle column is on neither, so a leaf across the line, a door or a fence
+		// there
+		// leaves the void to go round.
+		for (var leaf : List.of(BlockModelTest.DOOR_NORTH, BlockModelTest.OPEN_TRAPDOOR_WEST)) {
+			assertNoDiagonalHop(diagonalGap(2, 2).shape(leaf, 2, 1, 2), "a leaf");
+		}
+		var doorway = diagonalGap(2, 2);
+		doorway.door(BlockModelTest.DOOR_EAST, 2, 1, 2);
+		assertNoDiagonalHop(doorway, "a door");
+		assertNoDiagonalHop(diagonalGap(2, 2).post(2, 1, 2, FENCE), "a post");
+		// The same three in a head-hitter's gap column: it is the block in the flight
+		// that
+		// ends it, not the ceiling over it, and the 1-wide corridor leaves nowhere
+		// else.
+		var leaf = headHitter(1, 2, null);
+		leaf.shape(BlockModelTest.DOOR_NORTH, 0, 1, 3);
+		assertCorridorCut(leaf, "a leaf");
+		var barred = headHitter(1, 2, null);
+		barred.door(BlockModelTest.DOOR_EAST, 0, 1, 3);
+		assertCorridorCut(barred, "a door");
+		assertCorridorCut(headHitter(1, 2, null).post(0, 1, 3, FENCE), "a post");
+	}
+
+	@Test
+	void noParkourHopOverAColumnTheRuleForbids() {
+		// The matrix's Rule forbids row, for both kinds: the sweep asks the rule about
+		// every column it flies, at the two levels the body's feet pass, and about the
+		// landing, and no hop crosses a cell the rule refuses. Story 7.16's review T9
+		// re-pins this list: (2, 3, 2) is gone, the block above the head being no feet
+		// level a rule stands on (a straight gap never asked it either), only the
+		// ceiling the arc reads.
+		for (var forbidden : List.of(new Point(1, 1, 2), new Point(2, 1, 1), new Point(2, 1, 3), new Point(2, 2, 2),
+				DIAGONAL_CORNER)) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(diagonalGap(2, 2), rule, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+			assertFalse(hops(result, DIAGONAL_FROM, DIAGONAL_CORNER),
+					"hopped a diagonal over " + forbidden + ", which the rule forbids: " + points(result));
+		}
+		// A head-hitter's gap column at either feet level, and its landing: the
+		// corridor is
+		// cut every time, the rule leaving no other way over.
+		for (var forbidden : List.of(new Point(0, 1, 3), new Point(0, 2, 3), new Point(0, 1, 4))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(headHitter(1, 2, null), rule, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 4));
+			assertFalse(hops(result, TAKE_OFF, new Point(0, 1, 4)),
+					"flew the gap over " + forbidden + ", which the rule forbids: " + points(result));
+			assertFalse(result.reached(),
+					"crossed the corridor over " + forbidden + ", which the rule forbids: " + points(result));
+		}
+	}
+
+	// Story 7.16's review package P3: the diagonal sweep is decided by its
+	// cheap geometry first, so an open floor costs no read and no rule ask
+	// for the columns it never flies, and a hop's columns are asked at the
+	// two levels its feet pass.
+
+	/**
+	 * A rule that allows every position and records each one it is asked about,
+	 * once per cell (the search caches its answer).
+	 */
+	private static PathRule recording(List<Point> asked) {
+		return (view, x, y, z) -> {
+			asked.add(new Point(x, y, z));
+			return true;
+		};
+	}
+
+	@Test
+	void aDiagonalSweepOverAnOpenFloorAsksTheRuleForNoColumnItFlies() {
+		// Review T8: on open floor every swept column is ground, so the void
+		// mask drops each (a, b) rectangle before its sweep is read. None of
+		// its 74 columns costs a rule ask, an arc read or a node slot. What
+		// the search does ask about is where a move stands the body or passes
+		// through it, and on a floor with no gap, no column and no post, every
+		// such cell is a feet cell: no ask above the level the body walks on,
+		// which is what the diagonal sweep used to add at feet +1 and +2
+		// (review T9).
+		var from = new Point(1, 1, 1);
+		var to = new Point(8, 1, 8);
+		var asked = new ArrayList<Point>();
+		var result = search(new Grid(9, 9), recording(asked), Pace.FASTEST, from, to);
+		assertTrue(result.reached(), "the open floor was not crossed: " + points(result));
+		assertAdjacent(result);
+		assertFalse(List.of(result.moves()).contains(PathMove.PARKOUR),
+				"a corner of an open floor was hopped: " + points(result));
+		assertFalse(asked.isEmpty(), "the search asked the rule for nothing at all");
+		for (var at : asked) {
+			assertTrue(at.y() <= 1, "the rule was asked above the body's feet, at " + at);
+		}
+	}
+
+	@Test
+	void aDiagonalHopAsksTheRuleForTheLevelsTheBodyPasses() {
+		// Review T9, with the sweep actually run: the (2,2) hop over the void
+		// flies the columns between the islands, and the rule is asked about
+		// each of them at the feet level and the head level, like a straight
+		// gap's columns (AStarSearch#gapsAllowed). The block over the head is
+		// the arc's ceiling, read by ceilingRise and never a feet level a rule
+		// stands on: (2, 3, 2) is not asked.
+		var asked = new ArrayList<Point>();
+		var result = search(diagonalGap(2, 2), recording(asked), Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		var message = "the (2,2) hop over the void: " + points(result) + " " + List.of(result.moves());
+		assertEquals(List.of(DIAGONAL_FROM, DIAGONAL_CORNER), points(result), "not hopped: " + message);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+		assertTrue(asked.contains(new Point(2, 1, 2)), "the swept column was never asked: " + asked);
+		assertTrue(asked.contains(new Point(2, 2, 2)), "the swept column's head was never asked: " + asked);
+		assertFalse(asked.contains(new Point(2, 3, 2)), "the block above the head was asked: " + asked);
+		for (var at : asked) {
+			assertTrue(at.y() >= 1 && at.y() <= 2, "the rule was asked outside the levels the hop passes, at " + at);
+		}
+	}
+
+	// Story 7.16: the neo, the climb jump, the gap over water and the leaf edge
+	// (Package A3). The neo swings round a full pillar on the take-off's row or
+	// file;
+	// the climb jump leaves a ladder or vine; the Jardin's landing holds a leaf on
+	// its
+	// far edge, over a pond column.
+
+	/** The neo's take-off, and its landing: 2 along one axis, 1 along the other. */
+	private static final Point NEO_FROM = new Point(1, 1, 1);
+
+	private static final Point NEO_LANDING = new Point(3, 1, 2);
+
+	/**
+	 * The neo's pillar on the take-off's row: a full block at (2,1,1), feet and
+	 * head.
+	 */
+	private static Grid neoRow() {
+		return diagonalGap(2, 1).solid(2, 1, 1, 2, 2, 1);
+	}
+
+	/**
+	 * The same neo with its pillar on the take-off's file: (1,1,2) - the run's own
+	 * file, which Story 7.16's "R" refit measured as jumped onto rather than swung
+	 * round ({@code ParkourReachIT}'s T7).
+	 */
+	private static Grid neoFile() {
+		return diagonalGap(2, 1).solid(1, 1, 2, 1, 2, 2);
+	}
+
+	@Test
+	void aNeoSwingsRoundAPillarOnTheTakeOffsRowNotItsFile() {
+		// The matrix's Neo row: a 1-wide wall between the take-off and the landing, on
+		// the take-off's own row, with the side column beside it clear. The pillar is
+		// one PARKOUR point at the sprint paces, costed its flight. The same pillar in
+		// the file the run goes down is no wall to swing: Story 7.16's "R" refit
+		// measured it landed on top of, and the search now goes round it.
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(neoRow(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+			var message = "the neo at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not hopped: " + message);
+			assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, "wrong cost: " + message);
+			// The file pillar: refused, but the landing is still reached the long way
+			// round, so this pins the refused hop and not an unreachable goal.
+			var filed = search(neoFile(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+			var filedMessage = "the file neo at " + pace + ": " + points(filed) + " " + List.of(filed.moves());
+			assertFalse(hops(filed, NEO_FROM, NEO_LANDING), "swung a pillar in the run's file: " + filedMessage);
+			assertTrue(filed.reached(), "no way round the file pillar: " + filedMessage);
+		}
+	}
+
+	@Test
+	void aNeoIsNotJumpedWhenItsSweptSideColumnIsBlocked() {
+		// The matrix's Neo blocked side. The (2,1) neo from (1,1,1) to (3,1,2) sweeps
+		// the
+		// column beside the landing's line (2,1,2) between the take-off and the
+		// landing,
+		// and that one column alone refuses the hop: no other swept column to swing
+		// past
+		// it is clear (Story 7.16's review T18; the old (2,1,0) wall sat outside the
+		// swept
+		// rectangle z 1..2 and never mattered). The landing is still reached the long
+		// way
+		// round, so the test pins the refused hop, not an unreachable goal.
+		var blocked = neoRow().solid(2, 1, 2, 2, 2, 2);
+		var result = search(blocked, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		var message = "the blocked-side neo at FASTEST: " + points(result) + " " + List.of(result.moves());
+		assertFalse(hops(result, NEO_FROM, NEO_LANDING), "hopped a neo past its blocked swept side: " + message);
+		assertTrue(result.reached(), "no way round the blocked side: " + message);
+
+		// Control: a wall on the pillar's far side (2,1,0), outside the swept
+		// rectangle,
+		// is no obstacle to the flight, so the same neo still hops straight to the
+		// landing.
+		var clear = neoRow().solid(2, 1, 0, 2, 2, 0);
+		var hopped = search(clear, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(List.of(NEO_FROM, NEO_LANDING), points(hopped),
+				"a wall outside the swept column stopped the neo: " + points(hopped) + " " + List.of(hopped.moves()));
+	}
+
+	@Test
+	void noNeoThroughALeafOrAgainstTheRule() {
+		// The matrix's Through a leaf and Rule forbids rows for the neo: a leaf in the
+		// swept side column is no void to fly over, and a rule that forbids any swept
+		// cell refuses the hop. Story 7.16's review T19: each forbidden swept cell must
+		// still let the search reach the landing the long way round, so the refused hop
+		// is
+		// pinned to the rule and not to an unreachable goal — and the head-level cell
+		// (2,2,2) (the side column's cell at y + 1) belongs with the feet-level ones,
+		// which is the one Story 7.16's review T9 leaves asked (only the y + 2 one,
+		// (2,3,2), goes away).
+		var leaf = neoRow().shape(BlockModelTest.DOOR_NORTH, 2, 1, 2);
+		var through = search(leaf, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertFalse(hops(through, NEO_FROM, NEO_LANDING), "hopped a neo through a leaf: " + points(through));
+		for (var forbidden : List.of(new Point(2, 1, 1), new Point(2, 1, 2), new Point(2, 2, 2), new Point(1, 1, 2))) {
+			PathRule rule = (view, x, y, z) -> !forbidden.equals(new Point(x, y, z));
+			var result = search(neoRow(), rule, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+			var message = "the neo against a rule on " + forbidden + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, NEO_FROM, NEO_LANDING),
+					"hopped a neo over " + forbidden + ", which the rule forbids: " + message);
+			assertTrue(result.reached(), "a rule off the flight made the landing unreachable: " + message);
+		}
+		// Forbidding the landing itself is different: no path can end on a forbidden
+		// cell,
+		// so the meaningful assertion is that the goal is never reached, not that the
+		// single hop is refused (which any detour would also satisfy).
+		PathRule forbidLanding = (view, x, y, z) -> !NEO_LANDING.equals(new Point(x, y, z));
+		assertFalse(search(neoRow(), forbidLanding, Pace.FASTEST, NEO_FROM, NEO_LANDING).reached(),
+				"reached a landing the rule forbids");
+	}
+
+	@Test
+	void aNeoBeyondTheWalkingReachIsNotJumpedWalking() {
+		// The matrix's WALK pace row for the neo: a landing 3 along and 1 across is
+		// 2.36 cells of box past the take-off, beyond the 1.85 a walking body clears
+		// and within the sprint reach. Walking, the search finds no PARKOUR move.
+		var far = new Point(4, 1, 2);
+		var grid = diagonalGap(3, 1).solid(2, 1, 1, 2, 2, 1);
+		var sprint = search(grid, PathRule.ANY, Pace.FASTEST, NEO_FROM, far);
+		assertEquals(List.of(NEO_FROM, far), points(sprint), "not hopped at FASTEST: " + points(sprint));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(sprint.moves()),
+				"wrong moves at FASTEST: " + List.of(sprint.moves()));
+		var walked = search(grid, PathRule.ANY, Pace.WALK, NEO_FROM, far);
+		assertEquals(List.of(), parkourJumps(walked), "a neo beyond the walking reach was leapt: " + points(walked));
+		assertFalse(hops(walked, NEO_FROM, far), "hopped a neo at WALK: " + points(walked));
+	}
+
+	/**
+	 * A vine on the corridor (0,1,2) to (0,3,2), climbable and pressing east, over
+	 * a 1-block gap at z 3: the climb cell a leap leaves from.
+	 */
+	private static Grid vineTakeOff() {
+		return new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 1, 3, 2, BlockModel.EAST);
+	}
+
+	@Test
+	void aClimbJumpLeavesAVineForTheLandingTwoBlocksOut() {
+		// The matrix's Climb jump row: a climbable column whose landing sits 2 blocks
+		// from it (one gap column between), on the same level. The body leaves the
+		// vine itself, so the jump's first point is the climb cell. The 1-block leap is
+		// inside the walking reach too.
+		var from = new Point(0, 1, 2);
+		var landing = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(vineTakeOff(), PathRule.ANY, pace, from, landing);
+			var message = "the vine leap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "not leapt: " + message);
+			assertEquals(List.of(from, landing), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(climbHopCost(), result.cost(), 1e-9, "wrong cost: " + message);
+		}
+		// Through a leaf: a trapdoor's leaf in the gap column is a block the leap hits.
+		var leaf = vineTakeOff().shape(BlockModelTest.DOOR_NORTH, 0, 1, 3);
+		assertFalse(hops(search(leaf, PathRule.ANY, Pace.FASTEST, from, landing), from, landing),
+				"leapt through a leaf in the gap");
+		// Rule forbids: the gap column refused, the leap is not made.
+		PathRule forbidGap = (view, x, y, z) -> !(x == 0 && y == 1 && z == 3);
+		assertFalse(hops(search(vineTakeOff(), forbidGap, Pace.FASTEST, from, landing), from, landing),
+				"leapt over a column the rule forbids");
+	}
+
+	@Test
+	void aClimbJumpOverAWiderGapLeapsTwoDownAtSprintOnly() {
+		// WALK pace row for the climb jump, and Story 7.16's CLM for the sprinting one:
+		// a leap 3 blocks out of the rung the body hangs on is beyond the hang table's
+		// carry at either pace - its {@code hang-*-2} level rows fell in every round -
+		// and
+		// a sprinting body crosses it only from the rung two higher, buying the column
+		// back with the fall. See the {@code hang-*} rows of {@code ParkourReachIT}.
+		var grid = new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 4).vine(0, 1, 3, 2, BlockModel.EAST);
+		var from = new Point(0, 1, 2);
+		var landing = new Point(0, 1, 5);
+		var sprint = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
+		assertFalse(hops(sprint, from, landing), "the level 3-block leap was made: " + points(sprint));
+		assertTrue(hops(sprint, new Point(0, 3, 2), landing),
+				"the 3-block leap was not made off the top rung: " + points(sprint));
+		var walked = search(grid, PathRule.ANY, Pace.WALK, from, landing);
+		assertFalse(hops(walked, from, landing), "the 3-block leap was made walking: " + points(walked));
+		assertFalse(hops(walked, new Point(0, 3, 2), landing), "the 3-block drop was made walking: " + points(walked));
+	}
+
+	@Test
+	void aClimbJumpLeavesALadderAwayFromItsWall() {
+		// The same leap off a ladder nailed to a wall: the body presses east into it
+		// and leaps west, over the open column at x 2, onto the floor at x 1.
+		var grid = new Grid(5, 0).solid(4, 1, 0, 5, 3, 0).ladder(3, 1, 3, 0, BlockModel.EAST).set(Cell.OPEN, 2, 0, 0, 2,
+				0, 0);
+		var from = new Point(3, 1, 0);
+		var landing = new Point(1, 1, 0);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
+		assertEquals(List.of(from, landing), points(result), "the ladder leap: " + points(result));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"wrong moves: " + List.of(result.moves()));
+		assertEquals(climbHopCost(), result.cost(), 1e-9, "the ladder leap's cost");
+	}
+
+	@Test
+	void aClimbJumpLandsOneLevelLower() {
+		// The matrix's Climb jump row, same level or lower: a vine from feet 2 over a
+		// 1-block gap, the landing a block lower on the far floor.
+		var grid = new Grid(0, 12).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 2, 3, 2,
+				BlockModel.EAST);
+		var from = new Point(0, 2, 2);
+		var landing = new Point(0, 1, 4);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, from, landing);
+		assertEquals(List.of(from, landing), points(result), "the lower leap: " + points(result));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"wrong moves: " + List.of(result.moves()));
+	}
+
+	/**
+	 * The Jardin's pond: a 1-block gap whose column is water two levels under the
+	 * take-off's feet (the take-off's floor at y 1, the water at y 0), and the
+	 * landing (0,2,0) a cell holding an open trapdoor's leaf, the leaf's top the
+	 * floor the body lands on. The jump comes from the south, so a leaf on the
+	 * landing's south edge faces the take-off, a north one faces away, and an east
+	 * or west one is on the side (Story 7.16's Package A5).
+	 */
+	private static Grid pond(List<BoundingBox> leaf) {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1).shape(leaf, 0, 1, 0);
+	}
+
+	/**
+	 * The Jardin's pond as the search reads it: the water one level UNDER the
+	 * take-off's feet, in the gap column itself (the take-off's floor at y 1, the
+	 * body's feet at y 2, the water's surface at y 1). Story 7.16's review T17: the
+	 * gap's and the arc's column checks read the water column from the level under
+	 * the body's feet ({@code y - 1}) up, so the surface has to sit there for the
+	 * LIQUID to be flown over at all; a column whose {@code y - 1} is default OPEN
+	 * (the pond {@link #pond(List)} draws two levels down) never consults the
+	 * water.
+	 */
+	private static Grid pondSurface(List<BoundingBox> leaf) {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 1, 1, 0, 1, 1).shape(leaf, 0, 1, 0);
+	}
+
+	/**
+	 * The same near-edge leaf over a dry void (the gap column has no water), the
+	 * control that shows it is the wet column which turns 7.4's plain gap jump into
+	 * the flown parkour.
+	 */
+	private static Grid pondDry(List<BoundingBox> leaf) {
+		return new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 1, 0, 1, 1).shape(leaf, 0, 1, 0);
+	}
+
+	/**
+	 * A leaf standing on its cell's south edge (the shapes {@code BlockModelTest}
+	 * names).
+	 */
+	private static final List<BoundingBox> LEAF_SOUTH = List.of(new BoundingBox(0, 0, 13 / 16.0, 1, 1, 1));
+
+	private static final List<BoundingBox> LEAF_NORTH = BlockModelTest.DOOR_NORTH;
+
+	private static final List<BoundingBox> LEAF_EAST = BlockModelTest.DOOR_EAST;
+
+	private static final List<BoundingBox> LEAF_WEST = BlockModelTest.OPEN_TRAPDOOR_WEST;
+
+	private static final Point POND_FROM = new Point(0, 2, 2);
+
+	private static final Point POND_LANDING = new Point(0, 2, 0);
+
+	@Test
+	void aOneBlockGapOverWaterIsJumpedOntoALeafsNearEdgeAtEveryPace() {
+		// The matrix's Gap over water row, the landing on the leaf's top, and the water
+		// set one level UNDER the take-off's feet so the search actually reads it
+		// (Story
+		// 7.16's review T17): the gap column is read from the level under the body's
+		// feet
+		// up, so the surface has to sit at y − 1 (the pond() fixture, two levels down,
+		// never consults the water). The plain gap demands Cell.OPEN there, so a wet
+		// column is no walkable gap — the flown PARKOUR is the only hop the arc offers.
+		for (var pace : Pace.values()) {
+			var grid = pondSurface(LEAF_SOUTH);
+			var result = search(grid, PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			var message = "the water gap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			// The fixture really holds water where the arc reads it (the cell under the
+			// take-off's feet level), so this is a gap over water and not a dry void.
+			assertEquals(Cell.LIQUID, grid.cell(POND_FROM.x, POND_FROM.y - 1, 1),
+					"the gap column is not wet: " + message);
+			assertTrue(result.reached(), "not jumped: " + message);
+			assertEquals(List.of(POND_FROM, POND_LANDING), points(result), "wrong landing: " + message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), "wrong moves: " + message);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, "wrong cost: " + message);
+			// Never lands in the water: no node of the body stands in the wet cell.
+			assertFalse(points(result).contains(new Point(0, 1, 1)), "landed in the water: " + points(result));
+		}
+		// The same jump over a dry void is the plain 7.4 gap (Cell.OPEN under the feet
+		// is walkable-over, so it is a gap, not the parkour the wet column forces): the
+		// move class differs only because the water was read, which is what pins it.
+		var dry = search(pondDry(LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING);
+		assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(dry.moves()),
+				"a dry gap is not the plain jump: " + points(dry) + " " + List.of(dry.moves()));
+		// Void and no floor: the gap column dry and the landing column a shaft to
+		// nothing
+		// (the grid's default ground plane at y 0 cleared out), so the leap dies.
+		var noFloor = new Grid(2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 1, 0, 1, 1).set(Cell.OPEN, 0, 0, 0, 0,
+				1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(noFloor, PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			assertFalse(result.reached(),
+					"jumped onto nothing at " + pace + ": " + points(result) + " " + List.of(result.moves()));
+		}
+		// Through a leaf in the gap column: a block the leap hits, so no jump.
+		var leaf = pondSurface(LEAF_SOUTH).shape(BlockModelTest.DOOR_NORTH, 0, 1, 1);
+		assertFalse(hops(search(leaf, PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM, POND_LANDING),
+				"jumped a leaf in the water gap");
+		// Rule forbids the water column: no jump over it.
+		PathRule forbidWater = (view, x, y, z) -> !(x == 0 && y == 2 && z == 1);
+		assertFalse(hops(search(pondSurface(LEAF_SOUTH), forbidWater, Pace.FASTEST, POND_FROM, POND_LANDING), POND_FROM,
+				POND_LANDING), "jumped over a column the rule forbids");
+	}
+
+	@Test
+	void aLeafsFarOrSideEdgeOverAVoidIsNoLanding() {
+		// Story 7.16's Package A5: the same pond, the leaf nailed to the edge the body
+		// does not come from, and nothing past the landing to catch it. The body would
+		// hang over the gap it crossed, so the landing is refused at every pace.
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			for (var pace : Pace.values()) {
+				var result = search(pond(leaf), PathRule.ANY, pace, POND_FROM, POND_LANDING);
+				assertFalse(result.reached(),
+						"jumped onto " + leaf + " at " + pace + ": " + points(result) + " " + List.of(result.moves()));
+			}
+		}
+	}
+
+	/**
+	 * The same pond one cell wider, so the cell beyond the landing at z −1 can hold
+	 * the ground, or a second leaf, or a slab that stops short of the landing's
+	 * feet.
+	 */
+	private static Grid pondBeyond(List<BoundingBox> leaf, List<BoundingBox> beyond) {
+		var grid = new Grid(0, -1, 0, 2, 4).solid(0, 1, 2, 0, 1, 2).set(Cell.LIQUID, 0, 0, 1, 0, 0, 1).shape(leaf, 0, 1,
+				0);
+		return beyond == null ? grid : grid.shape(beyond, 0, 1, -1);
+	}
+
+	@Test
+	void aLeafsFarEdgeIsLandedOnWhenTheGroundBeyondCatchesIt() {
+		// The Jardin as the map has it: the bank goes on past the landing and its floor
+		// is as high as the leaf's top, so the overshoot stands there and the far-edge
+		// leaf is a landing after all.
+		for (var pace : Pace.values()) {
+			var grid = pondBeyond(LEAF_NORTH, null).solid(0, 1, -1, 0, 1, -1);
+			var result = search(grid, PathRule.ANY, pace, POND_FROM, POND_LANDING);
+			var message = "the far leaf over ground at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(hops(result, POND_FROM, POND_LANDING), "not jumped: " + message);
+			assertEquals(POND_LANDING, last(result), "wrong landing: " + message);
+		}
+		// A second leaf catches nothing: it is no floor to stand past.
+		assertFalse(
+				hops(search(pondBeyond(LEAF_NORTH, LEAF_NORTH), PathRule.ANY, Pace.FASTEST, POND_FROM, POND_LANDING),
+						POND_FROM, POND_LANDING),
+				"caught on a second leaf");
+		// A floor half a block under the landing's feet catches nothing either. The
+		// goal
+		// is still reached, by walking the slab, never by a hop onto the leaf.
+		var slabbed = search(pondBeyond(LEAF_NORTH, BlockModelTest.BOTTOM_SLAB), PathRule.ANY, Pace.FASTEST, POND_FROM,
+				POND_LANDING);
+		assertFalse(hops(slabbed, POND_FROM, POND_LANDING),
+				"caught on a floor under the feet level: " + points(slabbed));
+	}
+
+	/**
+	 * A take-off on the bank's lone column at z 6..7 and a landing at (a, 2, 6 − b)
+	 * held by a leaf alone: the strip z 2..5 is void on its floor level, the ground
+	 * stops at z 2, and the bank stands only at x 0 — no stood-on cell is adjacent
+	 * to the landing, so a hop is the only way onto it and the search's choice
+	 * between the flight and a rim-walk is never in question (Story 7.16's P2 made
+	 * a corner step along a wide bank cheaper than any hop).
+	 */
+	private static Grid leafIsland(int a, int b, List<BoundingBox> leaf) {
+		var grid = new Grid(0, 1, 1, 3, 7).set(Cell.OPEN, 1, 1, 6, 3, 1, 7).set(Cell.OPEN, 0, 1, 2, 3, 1, 5);
+		return grid.shape(leaf, a, 1, 6 - b);
+	}
+
+	private static final Point ISLAND_FROM = new Point(0, 2, 6);
+
+	@Test
+	void aDiagonalHopTakesTheLeafOnItsDominantAxisNearEdge() {
+		// 1 along x, 2 along z: the z hop decides, so the landing's south edge is the
+		// near one, and its west edge is a side one.
+		var to = new Point(1, 2, 4);
+		assertTrue(hops(search(leafIsland(1, 2, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM,
+				to), "refused the diagonal's near leaf");
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			assertFalse(
+					hops(search(leafIsland(1, 2, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM, to),
+					"hopped onto the diagonal's " + leaf);
+		}
+		// 2 along x, 1 along z: now the x hop decides, and its near edge is the west
+		// one.
+		var wide = new Point(2, 2, 5);
+		assertTrue(hops(search(leafIsland(2, 1, LEAF_WEST), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, wide), ISLAND_FROM,
+				wide), "refused the wide diagonal's near leaf");
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_SOUTH)) {
+			assertFalse(hops(search(leafIsland(2, 1, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, wide), ISLAND_FROM,
+					wide), "hopped onto the wide diagonal's " + leaf);
+		}
+	}
+
+	@Test
+	void anEqualDiagonalTakesEitherLeafEdgeFacingTheTakeOff() {
+		// 2 along both axes: either of the two near edges, west or south, is a landing,
+		// and neither far one is.
+		var to = new Point(2, 2, 4);
+		for (var leaf : List.of(LEAF_WEST, LEAF_SOUTH)) {
+			assertTrue(
+					hops(search(leafIsland(2, 2, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM, to),
+					"refused the equal diagonal's " + leaf);
+		}
+		for (var leaf : List.of(LEAF_EAST, LEAF_NORTH)) {
+			assertFalse(
+					hops(search(leafIsland(2, 2, leaf), PathRule.ANY, Pace.FASTEST, ISLAND_FROM, to), ISLAND_FROM, to),
+					"hopped onto the equal diagonal's " + leaf);
+		}
+	}
+
+	@Test
+	void theWindowDiagonalRefusesTheLeafOnItsSideEdgeAndTakesTheNearOne() {
+		// The Secretariat's hole as the map has it: 1 along x, 3 along z, onto the leaf
+		// of the trapdoor at 198 12 147. Its facing is west, so the plate stands on the
+		// cell's east edge: a side edge for a hop the z axis decides, and no landing.
+		// Facing north (the plate on the south edge) is the jump the human makes.
+		var to = new Point(1, 2, 3);
+		var from = new Point(0, 2, 6);
+		assertFalse(hops(search(leafIsland(1, 3, LEAF_EAST), PathRule.ANY, Pace.FASTEST, from, to), from, to),
+				"the window's east leaf was hopped");
+		assertTrue(hops(search(leafIsland(1, 3, LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, from, to), from, to),
+				"the window's near leaf was refused");
+	}
+
+	@Test
+	void aHopOneLevelUpTakesALeafsNearEdgeOnly() {
+		// The bank at (0, 1, 6), void at z 4..5, and the landing (0,3,4) a leaf's top
+		// one level up on a column whose own floor is gone. The plain gap jump asks no
+		// landing face, so the leaf's own edge is the whole ruling here.
+		var from = new Point(0, 2, 6);
+		var to = new Point(0, 3, 4);
+		assertTrue(hops(upPond(LEAF_SOUTH), PathRule.ANY, Pace.FASTEST, from, to),
+				"the up hop's near leaf was refused");
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
+			assertFalse(hops(upPond(leaf), PathRule.ANY, Pace.FASTEST, from, to),
+					"the up hop's " + leaf + " was taken");
+		}
+	}
+
+	/** The bank at z 6, void at z 4..5, and (0,2,4) a leaf with air under it. */
+	private static Grid upPond(List<BoundingBox> leaf) {
+		return new Grid(0, 3, 1, 0, 6).set(Cell.OPEN, 0, 1, 4, 0, 1, 5).shape(leaf, 0, 2, 4);
+	}
+
+	@Test
+	void aLeafsTopEdgeIsStoodOnWalkedAlongAndDroppedOff() {
+		// The matrix's Leaf edge row: a row of three north-edge leaves at feet level,
+		// walled off on both sides at feet height, so the top edge is the only way
+		// along. The body stands on the first, walks the row and drops off its end.
+		var grid = new Grid(2, 6).solid(0, 1, 0, 0, 2, 6).solid(2, 1, 0, 2, 2, 6);
+		for (int z = 2; z <= 4; z++) {
+			grid.shape(BlockModelTest.DOOR_NORTH, 1, 1, z);
+		}
+		var from = new Point(1, 2, 2);
+		var to = new Point(1, 1, 5);
+		var result = search(grid, PathRule.ANY, from, to);
+		assertTrue(result.reached(), "the leaf row was not walked: " + points(result));
+		var points = points(result);
+		assertEquals(from, points.getFirst(), "not stood on the leaf: " + points);
+		assertTrue(points.containsAll(List.of(new Point(1, 2, 3), new Point(1, 2, 4))),
+				"not walked along the leaf's top: " + points);
+		assertEquals(to, points.getLast(), "not dropped off the leaf: " + points);
+	}
+
+	// Story 7.16: a hop landing beside a post (Package A6). The Secretariat's
+	// window
+	// jump, route (a) straight and route (b) diagonal, comes down beside the pane
+	// strip the 7.18 walker then walks along: the cell's post must leave room for
+	// the
+	// body on the take-off's side, its floor must hold the body there, and the arc
+	// is
+	// asked to reach that band rather than the cell's centre.
+
+	/** The window's take-off, on its bottom slab (Story 7.16's {@code window}). */
+	private static final Point WINDOW_FROM = new Point(1, 2, 2);
+
+	/**
+	 * A pane against the window's west jamb: 2/16 thick, leaving no room beside it.
+	 */
+	private static final BlockModel.Footprint NARROW_PANE = new BlockModel.Footprint(2 / 16.0, 4 / 16.0, 0, 1);
+
+	/** A wall's post from the cell's west face: only its far side is free. */
+	private static final BlockModel.Footprint WEST_WALL = new BlockModel.Footprint(0, 9 / 16.0, 0, 1);
+
+	/**
+	 * What a post move costs at that pace: a walk, scaled as every walked move is
+	 * (Story 7.18's {@code AStarSearch.postCost}).
+	 */
+	private static double postCost(Pace pace) {
+		return walk(pace);
+	}
+
+	/**
+	 * The Secretariat's window with its pane, as route (a) jumps it: feet at y 2 on
+	 * a bottom slab at x 1 whose top is 1.5, a 1-block void at x 2, a full block 2
+	 * levels above the feet cell over both (an apex of 0.70: Story 7.16's "R" refit
+	 * carries it 1.92 cells of box onto the lip half a block over the slab, 2.50 to
+	 * a landing at the floor's own level), and the window's edge at x 3, z 0 to 2:
+	 * a floor half a block over the slab's top, carrying a 2-high pane strip along
+	 * z. {@code pane} is the strip's footprint, so the same fixture stands a gap
+	 * too narrow for the body or a wall flush with the jamb.
+	 */
+	private static Grid windowPane(BlockModel.Footprint pane) {
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 2, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 2, 0, 2).solid(3, 1, 0, 3, 1, 2);
+		for (int z = 0; z <= 2; z++) {
+			grid.post(3, 2, z, pane).post(3, 3, z, pane);
+		}
+		return grid;
+	}
+
+	/**
+	 * {@link #windowPane} with a fence post left standing at the slab's north face,
+	 * so the only hop onto the strip leaves the slab straight east: a post is no
+	 * pillar a diagonal swings past, and the (2,1) corner's sweep crosses it.
+	 */
+	private static Grid windowJamb() {
+		return windowPane(PANE_NS).post(1, 2, 1, FENCE);
+	}
+
+	@Test
+	void aHopLandsBesideAPostAndWalksTheStripOn() {
+		// The matrix's pane row, route (a): one PARKOUR onto the window's edge, west of
+		// the pane, then the 7.18 post walk along it. The stride is costed its cell
+		// distance as any other hop is.
+		var edge = new Point(3, 2, 2);
+		var hop = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		assertEquals(List.of(WINDOW_FROM, edge), points(hop), "not hopped beside the pane: " + points(hop));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(hop.moves()),
+				"not a parkour stride: " + List.of(hop.moves()));
+		assertEquals(cappedCost(), hop.cost(), 1e-9, "wrong cost: " + points(hop));
+		// The same stride with a fence post left standing at the slab's north face: the
+		// (2,1) diagonal is gone, so the way onto the strip is the hop and the walk.
+		var strip = new Point(3, 2, 1);
+		var along = search(windowJamb(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, strip);
+		assertEquals(List.of(WINDOW_FROM, edge, strip), points(along), "the strip was not walked on: " + points(along));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK), List.of(along.moves()),
+				"wrong moves: " + List.of(along.moves()));
+		assertEquals(cappedCost() + postCost(Pace.FASTEST), along.cost(), 1e-9, "wrong cost: " + points(along));
+		// The sprint paces both, and no plain gap jump crosses the window: its landing
+		// cell holds a post, and 7.4's gap asks an open column.
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(windowJamb(), PathRule.ANY, pace, WINDOW_FROM, strip);
+			assertTrue(hops(result, WINDOW_FROM, edge), "not hopped at " + pace + ": " + points(result));
+			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
+		}
+		// Walking has no run to clear the ceiling with, so it holds no capped apex: the
+		// window is cut at WALK, the pane being landed on or not.
+		var walked = search(windowJamb(), PathRule.ANY, Pace.WALK, WINDOW_FROM, strip);
+		assertFalse(hops(walked, WINDOW_FROM, edge), "a capped hop landed beside a post at WALK: " + points(walked));
+		assertEquals(List.of(), parkourJumps(walked), "a parkour stride at WALK: " + List.of(walked.moves()));
+		assertFalse(walked.reached(), "the window was crossed on foot: " + points(walked));
+	}
+
+	@Test
+	void aDiagonalHopLandsBesideThePostsItFliesAlong() {
+		// Route (b): the same jump off both axes, onto the strip's far corner. The
+		// (2,1) corner beside the pane is landed on, and the arc comes down west of
+		// the pane the way the straight hop does. The (2,2) corner, however, is the
+		// window's own lip a body can not clear at this apex: Story 7.16's "R" refit
+		// measured it falling into the void ({@code ParkourReachIT}'s win-25-2-2 fell,
+		// while its (2,1) and (1,2) rivals landed) - the ledge half a block over the
+		// take-off's slab takes that rise off the flight, leaving 1.92 cells of box
+		// where the corner wants 2.03. The strip's end is walked to along it instead.
+		var landing = new Point(3, 2, 0);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(windowPane(PANE_NS), PathRule.ANY, pace, WINDOW_FROM, landing);
+			var message = "the (2,2) diagonal at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertFalse(hops(result, WINDOW_FROM, landing), "the (2,2) lip was hopped: " + message);
+			assertTrue(result.reached(), "no way round to the strip's end: " + message);
+			assertEquals(List.of(), gapJumps(result), "a plain gap jump onto a post cell at " + pace);
+		}
+		// One cell short along the strip: the (+2,-1) corner beside the pane is the
+		// Secretariat's window lip. At this capped apex onto a lip half a block up, the
+		// arc is already back below the ledge when the box reaches it, so Story 7.16's
+		// SEAM (C2b retires the 199 13 149 offer) takes the diagonal away: the corner
+		// is
+		// gone round - the straight edge is hopped and the strip walked on - never
+		// leapt
+		// to diagonally.
+		var next = new Point(3, 2, 1);
+		var along = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, landing, next);
+		assertEquals(List.of(landing, next), points(along),
+				"the strip was not walked from the landing: " + points(along));
+		var corner = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, next);
+		assertFalse(hops(corner, WINDOW_FROM, next),
+				"the (+2,-1) window corner was leapt to under its capped arc: " + points(corner));
+		assertTrue(corner.reached(), "no way round onto the strip's corner: " + points(corner));
+		// The same diagonal at a walking pace hops nothing under a ceiling, and a wall
+		// standing from the strip's west face refuses it at every pace: the body flies
+		// along posts, it never crosses one.
+		var walked = search(windowPane(PANE_NS), PathRule.ANY, Pace.WALK, WINDOW_FROM, next);
+		assertEquals(List.of(), parkourJumps(walked),
+				"a capped diagonal was leapt at WALK: " + List.of(walked.moves()));
+		assertFalse(walked.reached(), "the window was crossed diagonally on foot: " + points(walked));
+		var walled = search(windowPane(WEST_WALL), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
+		assertFalse(hops(walled, WINDOW_FROM, landing),
+				"a diagonal flew across a wall: " + points(walled) + " " + List.of(walled.moves()));
+	}
+
+	@Test
+	void noHopLandsInOrAcrossAPost() {
+		// The band must be the take-off's own, and wide enough for the body: a pane
+		// against the jamb leaves 3/16 of the block where the body needs its
+		// {@code BODY_HALF_WIDTH} on either side of its centre, and a wall standing
+		// from
+		// the west face is free only past the pane, across it. Neither is a landing,
+		// and
+		// the window's edge is nowhere else to come down on.
+		for (var pane : List.of(NARROW_PANE, WEST_WALL, PANE_EW)) {
+			var grid = windowPane(pane);
+			var edge = new Point(3, 2, 2);
+			for (var pace : Pace.values()) {
+				var result = search(grid, PathRule.ANY, pace, WINDOW_FROM, edge);
+				assertFalse(hops(result, WINDOW_FROM, edge),
+						"hopped onto " + pane + " at " + pace + ": " + points(result));
+				assertEquals(List.of(), parkourJumps(result),
+						"a parkour stride onto " + pane + " at " + pace + ": " + List.of(result.moves()));
+			}
+			assertFalse(search(grid, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1)).reached(),
+					"a way onto the strip past " + pane + ": "
+							+ points(search(grid, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1))));
+		}
+	}
+
+	/** A floor that holds a body only from the block's x 8/16 east: a sill. */
+	private static final List<BoundingBox> SILL = List.of(new BoundingBox(0.5, 0, 0, 1, 1, 1));
+
+	/** A pane standing on that sill: 2/16 thick at the block's x 11/16. */
+	private static final BlockModel.Footprint SILL_PANE = new BlockModel.Footprint(11 / 16.0, 13 / 16.0, 0, 1);
+
+	/**
+	 * The same window over a sill: the take-off's slab under its block of a
+	 * ceiling, {@code gap} void columns, then the pane cell on a floor that leaves
+	 * the body's band at the block's x 8/16 to 11/16, and ground beyond.
+	 */
+	private static Grid sillWindow(int gap) {
+		return new Grid(8, 8).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 1 + gap, 4, 2)
+				.set(Cell.OPEN, 2, 0, 2, 1 + gap, 0, 2).shape(SILL, 2 + gap, 1, 2).post(2 + gap, 2, 2, SILL_PANE)
+				.post(2 + gap, 3, 2, SILL_PANE);
+	}
+
+	@Test
+	void aPostLandingsReachIsMeasuredToTheBand() {
+		// A floor holding the body only past its own middle pushes the band in with it,
+		// and the arc is asked to reach the band: 1.75 of the 1.92 a capped arc carries
+		// two cells onto its lip (Story 7.16's "R" refit), landed, and 2.75 of them
+		// three cells on, refused. The cell's
+		// centre would have asked 1.20 and 2.20: a pane 3 cells out is past the jump.
+		var near = new Point(3, 2, 2);
+		var straight = search(sillWindow(1), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, near);
+		assertEquals(List.of(WINDOW_FROM, near), points(straight), "the band was not reached: " + points(straight));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(straight.moves()),
+				"not a parkour stride: " + List.of(straight.moves()));
+		var far = new Point(4, 2, 2);
+		var longer = search(sillWindow(2), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, far);
+		assertFalse(hops(longer, WINDOW_FROM, far), "a band past the capped reach was landed: " + points(longer));
+		assertEquals(List.of(), parkourJumps(longer), "a hop reached the cell centre only: " + List.of(longer.moves()));
+	}
+
+	// Story 7.16 review P1a (T1, T2): a parkour landing is come down through,
+	// never landed through.
+
+	@Test
+	void aParkourDropIsRefusedThroughAWalledLandingColumn() {
+		// The triage's T1 grid: the body stands at (0, 5, 0) on a column of stone, a
+		// void column at x 1, and the landing column at x 2 rises to y 2 with a stone
+		// cap from y 6: the ledge at (2, 3, 0) is two levels down, its feet and head
+		// open, but the shaft it lies in closes at the take-off's own head. Before
+		// P1a every pace offered this as one PARKOUR stride onto the ledge: the arc's
+		// head flies into the unread stone and the walk follows it off the ledge. The
+		// stride is now refused and the void leaves no other way over.
+		var grid = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0)
+				.solid(2, 6, 0, 2, 10, 0);
+		var from = new Point(0, 5, 0);
+		var landing = new Point(2, 3, 0);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, landing);
+			var message = "a drop was landed through a cap at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(), parkourJumps(result), message);
+			assertFalse(result.reached(), message);
+		}
+		// And the same column with no data instead of stone above the take-off's head
+		// stops the arc as every other unscanned column does.
+		var unknown = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0)
+				.set(Cell.BLOCKED, 2, 7, 0, 2, 7, 0);
+		for (var pace : Pace.values()) {
+			var result = search(unknown, PathRule.ANY, pace, from, landing);
+			assertEquals(List.of(), parkourJumps(result),
+					"a drop was landed under no data at " + pace + ": " + points(result));
+			assertFalse(result.reached(), "a drop was crossed under no data at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves()));
+		}
+	}
+
+	@Test
+	void aDropDownAnOpenLandingColumnIsStillTaken() {
+		// P1a's control: the same drop with the cap gone, so the column stands open
+		// past
+		// the take-off's head, is crossed in one stride as it always was: the 7.4 gap
+		// jump wins it (the parkour arc costs the same), at every pace and its cell
+		// distance.
+		var grid = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0);
+		var from = new Point(0, 5, 0);
+		var landing = new Point(2, 3, 0);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, landing);
+			var message = "the open drop was not crossed at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(from, landing), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.GAP_JUMP), List.of(result.moves()), message);
+			assertEquals(hopDropCost(2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
+		}
+	}
+
+	@Test
+	void aDropStillPassesUnderASolidBlockAboveItsTakeOffHead() {
+		// The guard asks the landing column open up to the take-off's head, level 6 of
+		// the shaft, and nothing higher: stone standing one above it leaves the body
+		// its
+		// full 1.8 under the block, so a sprinting body still comes down on the ledge,
+		// hopped as one PARKOUR stride at its cell distance (the 7.4 gap cannot: its
+		// columnOpen reads one level higher than this model needs to). A walking body
+		// clears no capped jump, the block's does included (Story 7.16's A2 policy).
+		var grid = new Grid(2, 4).solid(0, 0, 0, 0, 4, 0).set(Cell.OPEN, 1, 0, 0, 1, 10, 0).solid(2, 0, 0, 2, 2, 0)
+				.solid(2, 7, 0, 2, 7, 0);
+		var from = new Point(0, 5, 0);
+		var landing = new Point(2, 3, 0);
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(grid, PathRule.ANY, pace, from, landing);
+			var message = "the drop was not hopped under the block at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(from, landing), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(hopDropCost(2), result.cost(), 1e-9, "wrong cost at " + pace + ": " + message);
+		}
+	}
+
+	@Test
+	void aDiagonalHopIsRefusedOntoATrapdoorLeafsCell() {
+		// The triage's T2 grid: the (2,2) diagonal of the void corner onto (3, 1, 3),
+		// the
+		// landing's head cell holding an open trapdoor. Before P1a the hop was offered:
+		// the landing's two cells were only asked to be passable, and a leaf is, and
+		// the
+		// body came down onto the plate. The walked diagonal of the very same corner
+		// never did (its {@code clear} asks plain air); the hop now asks them the same.
+		// The corner is still gone round on foot.
+		assertNoDiagonalHop(diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 3, 2, 3),
+				"a trapdoor over the landing's head");
+		// The very same, one level lower: a leaf standing over the landing's feet is no
+		// place to land either.
+		assertNoDiagonalHop(diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 3, 1, 3),
+				"a trapdoor over the landing's feet");
+	}
+
+	@Test
+	void aDiagonalHopOntoAClearHeadStillStands() {
+		// P1a's control: the same field and the same trapdoor, hanging one column past
+		// the landing: the (2,2) diagonal's landing is open air feet and head, and the
+		// stride is still hopped, costed its flight.
+		var grid = diagonalGap(2, 2).shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 4, 2, 3);
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		assertEquals(List.of(DIAGONAL_FROM, DIAGONAL_CORNER), points(result),
+				"the clear diagonal was not hopped: " + points(result) + " " + List.of(result.moves()));
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()),
+				"wrong moves: " + points(result));
+		assertEquals(parkourCost(Pace.FASTEST, Math.hypot(2, 2)), result.cost(), 1e-9, "wrong cost: " + points(result));
+	}
+
+	@Test
+	void abandLandingStillKeepsItsPost() {
+		// P1a's exception, Package A6's band: a diagonal coming down beside a pane
+		// strip
+		// stands with its feet in the post's own cell, which no {@code clear} of plain
+		// air would ever allow. The guard leaves band landings alone: with room enough
+		// for the arc to carry the lip - the window of Story 7.16's "R" refit held at
+		// 3 blocks of headroom, an apex of 1.20 ({@code ParkourReachIT}'s win-30-2-2
+		// landed at 2.49) - the (2,2) diagonal onto the window's edge is still hopped,
+		// costed its flight.
+		var landing = new Point(3, 2, 0);
+		var room = windowPane(PANE_NS).set(Cell.OPEN, 1, 4, 2, 2, 4, 2).shape(BlockModelTest.TOP_SLAB, 1, 4, 2)
+				.shape(BlockModelTest.TOP_SLAB, 2, 4, 2);
+		var result = search(room, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, landing);
+		var message = "the band landing was refused: " + points(result) + " " + List.of(result.moves());
+		assertEquals(List.of(WINDOW_FROM, landing), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+		assertEquals(cappedCost(), result.cost(), 1e-9, message);
+	}
+
+	@Test
+	void noHopTakesOffFromAPostCell() {
+		// Story 7.18's rule, which this package keeps: a body in a post cell only walks
+		// out along it, never off it over a gap. The pane strip ends beside a void the
+		// paces would otherwise jump; the way round is walked, at every pace.
+		var grid = new Grid(2, 6).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).post(0, 1, 2, PANE_NS).post(0, 2, 2, PANE_NS);
+		var from = new Point(0, 1, 2);
+		var to = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, to);
+			var message = "a hop left a post cell at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), "no way out of the post cell: " + message);
+			assertEquals(new Point(0, 1, 1), points(result).get(1), "not walked out of the post cell: " + message);
+			assertEquals(PathMove.WALK, result.moves()[1], "a stride left the post cell: " + message);
+		}
+		// The very same void, hopped from the cell beside the strip: it is the post the
+		// search refuses to leave, not the gap. The bridge is one wide, so the flight
+		// is cheaper than any way round: at a sprint, two diagonal steps round a 1-hole
+		// cost 7.9 ticks against the jump's 11.
+		var plain = new Grid(0, 6).set(Cell.OPEN, 0, 0, 3, 0, 0, 3);
+		assertTrue(hops(plain, PathRule.ANY, Pace.FASTEST, from, to), "the same gap was not hopped off a floor");
+	}
+
+	// Story 7.16 review P1b (T4, T6, T10, T13): what a leap may leave, what a hop
+	// may fly, what a band stands on, and what a wall is.
+
+	/**
+	 * {@link #vineTakeOff()}'s vine down to its lowest rung, with a block standing
+	 * on the floor of the landing column: a step one level over the feet the body
+	 * hangs at, the rise the matrix refuses (Story 7.16's review T4).
+	 */
+	private static Grid vineStep() {
+		return new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 1, 1, 2, BlockModel.EAST).solid(0, 1, 4, 0, 1,
+				4);
+	}
+
+	@Test
+	void noClimbJumpRisesAboveTheRungItLeaves() {
+		// The triage's T4 grid: a body hangs in a column's rung and leaps across the
+		// gap onto a step one level over its own feet. Every cell that is no floor
+		// packs low = high = 1, so a climb take-off's floor is its feet level and the
+		// landing limit reads y + 1.05: before P1b the search offered that rise at
+		// every pace, against the class Javadoc and the matrix's Climb jump row
+		// alike. A body with nothing to stand on has no spring in it, it climbs the
+		// next rung rather than leap up. And the rung was its only hold, so the
+		// corridor stays cut.
+		var from = new Point(0, 1, 2);
+		var step = new Point(0, 2, 4);
+		for (var pace : Pace.values()) {
+			var result = search(vineStep(), PathRule.ANY, pace, from, step);
+			var message = "a climb jump rose a level at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(), parkourJumps(result), message);
+			assertFalse(hops(result, from, step), message);
+			assertFalse(result.reached(), message);
+		}
+	}
+
+	@Test
+	void aClimbJumpStillLeavesTheColumnLevelOrLower() {
+		// P1b's control: the same leap off the same rung with the step gone, and the
+		// landing one level below the feet, are still the matrix's Climb jump row, two
+		// cells of corridor at every pace, one PARKOUR point costed its flight and the
+		// column's clamp. The guard asks a landing above the take-off, never the level
+		// and lower ones a body is handed by climbing a rung first.
+		var from = new Point(0, 1, 2);
+		var level = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(vineTakeOff(), PathRule.ANY, pace, from, level);
+			var message = "the level leap from the vine at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(from, level), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(climbHopCost(), result.cost(), 1e-9, message);
+		}
+		var bank = new Grid(0, 12).solid(0, 1, 2, 0, 1, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 3).vine(0, 2, 3, 2,
+				BlockModel.EAST);
+		var high = new Point(0, 2, 2);
+		var lower = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(bank, PathRule.ANY, pace, high, lower);
+			var message = "the lower leap from the vine at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(high, lower), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(hopDropCost(1) + AStarSearch.CLIMB_RUN_UP_TICKS * AStarSearch.TICK, result.cost(), 1e-9,
+					message);
+		}
+	}
+
+	// Story 7.16's CLM: a leap whose take-off is a climbable column is charged the
+	// hang table's own carry, not the flat ground's reach. The rows below are the
+	// outcomes ParkourReachIT's {@code hang-*} rows pin: a landing one column out
+	// lands
+	// level and lower at either pace, one two columns out lands only over a
+	// two-block
+	// fall and only with the sprint key held, and three columns out never lands at
+	// all.
+
+	/**
+	 * A ladder to leap off: its three rungs in the column at x 5, the lowest at
+	 * feet {@code foot}, nailed east into the wall at x 6 and standing on the
+	 * pillar under them, with the {@code voids} columns west of the column hollowed
+	 * from that floor up to the rung - the gap a leap flies, over a pit a body only
+	 * falls in. The deck stands past the gap: the landing {@code voids} columns out
+	 * is the cell x {@code 4 - voids}, at feet 1, level with a rung at feet 1 and
+	 * two blocks under a rung at feet 3.
+	 */
+	private static Grid hangRung(int foot, int voids) {
+		return new Grid(8, 0).set(Cell.OPEN, 5 - voids, 0, 0, 4, foot, 0).solid(5, 0, 0, 5, foot - 1, 0)
+				.solid(6, 0, 0, 6, foot + 2, 0).ladder(5, foot, foot + 2, 0, BlockModel.EAST);
+	}
+
+	/**
+	 * Asserts that {@code PathWalker} makes the hop the path records at index
+	 * {@code index}: the walk replays it with the pace's flat reach, from the
+	 * charge and apex {@link AStarSearch#recordHop} kept
+	 * ({@code Track.hopRefused}), and the climb exit's charge is recorded as what
+	 * the hang law spent of that reach, so the replay lands whatever the search
+	 * offered (Story 7.16's review, W1).
+	 */
+	private static void assertWalkerMakesHop(AStarSearch.Result result, int index, Pace pace, String message) {
+		double reach = pace == Pace.WALK ? ParkourReach.WALK_REACH : ParkourReach.REACH;
+		assertTrue(result.hopCharged()[index] > 0, "no hop was recorded: " + message);
+		assertTrue(ParkourReach.reaches(reach, result.hopApex()[index], 0, result.hopCharged()[index]),
+				"the walker refused a leap the search offered: " + message);
+	}
+
+	@Test
+	void aRungLeapOneColumnOutIsOfferedAtEveryPace() {
+		// The table's landed rows, hang-ladder-1 and its -down1, -down2: a body hanging
+		// on a rung carries a landing one column out at a walking pace as well as a
+		// sprinting one, though the flat reach would have handed it two columns more.
+		var from = new Point(5, 1, 0);
+		var level = new Point(3, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(hangRung(1, 1), PathRule.ANY, pace, from, level);
+			var message = "the level rung leap at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertEquals(List.of(from, level), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertWalkerMakesHop(result, 1, pace, message);
+		}
+		var lower = new Point(3, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(hangRung(3, 1), PathRule.ANY, pace, new Point(5, 3, 0), lower);
+			var message = "the rung's leap one column out and two down at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(new Point(5, 3, 0), lower), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertWalkerMakesHop(result, 1, pace, message);
+		}
+	}
+
+	@Test
+	void noRungLeapTwoColumnsOutStaysLevel() {
+		// The correction the CLM suite exists for: the old flat law let a hung body
+		// leap
+		// two columns (its 3.34 carries the 2.2 a gap of 2 charges), and not one
+		// {@code hang-*-2} row landed its level shelf, sprinted or walked, ladder or
+		// vine.
+		// What the table does hand the sprinting body is its other landed row: climb
+		// the
+		// column and take the same landing two blocks down, where the fall pays for the
+		// column the rung's own level cannot.
+		var from = new Point(5, 1, 0);
+		var level = new Point(2, 1, 0);
+		var rung = new Point(5, 3, 0);
+		for (var pace : Pace.values()) {
+			var result = search(hangRung(1, 2), PathRule.ANY, pace, from, level);
+			var message = "a level rung leap two columns out at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, from, level), message);
+			assertEquals(pace != Pace.WALK, hops(result, rung, level), message);
+			assertEquals(pace != Pace.WALK, result.reached(), message);
+			if (pace != Pace.WALK) {
+				assertWalkerMakesHop(result, 3, pace, message);
+			}
+		}
+	}
+
+	@Test
+	void aRungLeapTwoColumnsOutLandsTwoDownAtSprintOnly() {
+		// The two rows of the table that do make it: hang-ladder-2-down2-fast and
+		// hang-vine-2-down2-fast landed every round, and their walked pairs fell in.
+		// The
+		// flight a fall below the rung adds is what carries the third column.
+		var from = new Point(5, 3, 0);
+		var lower = new Point(2, 1, 0);
+		var grid = hangRung(3, 2);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, lower);
+			var message = "the leap two columns out and two down at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(pace != Pace.WALK, hops(result, from, lower), message);
+			if (pace == Pace.WALK) {
+				assertFalse(result.reached(), "a walked body leapt it: " + message);
+				continue;
+			}
+			assertEquals(List.of(from, lower), points(result), message);
+			assertWalkerMakesHop(result, 1, pace, message);
+		}
+	}
+
+	@Test
+	void noRungLeapTwoColumnsOutLandsOneDown() {
+		// The table's -down1 pair for a gap of 2: one block of fall is not the two the
+		// landed rows had, and no round of hang-ladder-2-down1 or hang-vine-2-down1
+		// reached its shelf, sprinted among them.
+		var from = new Point(5, 3, 0);
+		var lower = new Point(2, 2, 0);
+		var grid = hangRung(3, 2).solid(2, 1, 0, 2, 1, 0);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, lower);
+			var message = "a one-down rung leap two columns out at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, from, lower), message);
+		}
+	}
+
+	@Test
+	void noRungLeapThreeColumnsOutIsOffered() {
+		// The table's gap-3 rows, level to two blocks down, either pace: every one of
+		// them fell in, and the search never offers the leap at all — MAX_PARKOUR_GAP
+		// stops the column short of the landing, as the measured carry does.
+		var from = new Point(5, 3, 0);
+		var lower = new Point(1, 1, 0);
+		var grid = hangRung(3, 3);
+		for (var pace : Pace.values()) {
+			var result = search(grid, PathRule.ANY, pace, from, lower);
+			var message = "a rung leap three columns out at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertFalse(hops(result, from, lower), message);
+			assertFalse(result.reached(), message);
+		}
+	}
+
+	@Test
+	void aLeapOffAFloorStillCarriesTheFlatsReach() {
+		// The control for the rows above: the same gap with no column to hang in, so
+		// the
+		// body has a floor to spring from, keeps this pace's reach entire — two columns
+		// out is leapt at the sprinting paces and refused walking, as
+		// ParkourReach.REACH
+		// and WALK_REACH have always judged it.
+		var from = new Point(5, 1, 0);
+		var lower = new Point(2, 1, 0);
+		var grid = new Grid(8, 0).set(Cell.OPEN, 3, 0, 0, 4, 0, 0);
+		assertTrue(hops(grid, PathRule.ANY, Pace.SPRINT, from, lower), "a floor leap two columns out was refused");
+		assertFalse(hops(grid, PathRule.ANY, Pace.WALK, from, lower), "a walking body leapt two columns out");
+	}
+
+	/**
+	 * The 1-wide corridor along z, floor at y 0, its gap column at z 3 hollowed and
+	 * holding water at the single level {@code surface}. The Jardin's bank has the
+	 * pond's surface at its own floor level, {@code 0}, so a hop flies water one
+	 * cell under its feet; a column wet at {@code 1} or {@code 2} is water at the
+	 * body's feet or head, and one at {@code 3} water in the sky it rises into
+	 * (Story 7.16's review T6).
+	 */
+	private static Grid waterLane(int surface) {
+		return new Grid(0, 8).set(Cell.OPEN, 0, 0, 3, 0, 3, 3).set(Cell.LIQUID, 0, surface, 3, 0, surface, 3);
+	}
+
+	@Test
+	void aGapHopFliesWaterOnlyBelowItsOwnLevels() {
+		// The triage's T6 with T17's row: the Decision lets a hop cross the water below
+		// the level it leaves, nothing higher. The pond under the bank is flown, costed
+		// its flight, and by a parkour stride alone at every pace: Story 7.4's
+		// gap asks an open column, which a wet one is not. The same lane with the water
+		// standing at the feet, at the head, or in the sky over it holds a body that
+		// swims, which is Story 7.17's, and no arc flies it: the corridor stays cut.
+		var landing = new Point(0, 1, 4);
+		for (var pace : Pace.values()) {
+			var result = search(waterLane(0), PathRule.ANY, pace, TAKE_OFF, landing);
+			var message = "the pond below the bank was not hopped at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(TAKE_OFF, landing), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(List.of(), gapJumps(result), "a plain gap jump flew the water at " + pace);
+			assertEquals(parkourCost(pace, 2), result.cost(), 1e-9, message);
+		}
+		for (int surface : new int[]{1, 2, 3}) {
+			for (var pace : Pace.values()) {
+				var result = search(waterLane(surface), PathRule.ANY, pace, TAKE_OFF, landing);
+				var message = "water at level " + surface + " was flown at " + pace + ": " + points(result) + " "
+						+ List.of(result.moves());
+				assertEquals(List.of(), parkourJumps(result), message);
+				assertFalse(hops(result, TAKE_OFF, landing), message);
+				assertFalse(result.reached(), message);
+			}
+		}
+	}
+
+	@Test
+	void aDiagonalHopFliesWaterOnlyBelowItsOwnLevels() {
+		// The same rule for the columns a diagonal sweeps: the (2,2) corner of a pool
+		// standing on its floor keeps its exact landing, one PARKOUR point costed its
+		// distance, and the corner is gone round on foot as soon as the water reaches
+		// the body's feet, its head, or the sky above it.
+		var pool = diagonalGap(2, 2).set(Cell.LIQUID, 2, 0, 2, 2, 0, 2);
+		var result = search(pool, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, DIAGONAL_CORNER);
+		var message = "the pool below the flight was not hopped: " + points(result) + " " + List.of(result.moves());
+		assertEquals(List.of(DIAGONAL_FROM, DIAGONAL_CORNER), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+		assertEquals(parkourCost(Pace.FASTEST, Math.hypot(2, 2)), result.cost(), 1e-9, message);
+		assertNoDiagonalHop(diagonalGap(2, 2).set(Cell.LIQUID, 2, 1, 2, 2, 1, 2), "water at a swept column's feet");
+		assertNoDiagonalHop(diagonalGap(2, 2).set(Cell.LIQUID, 2, 2, 2, 2, 2, 2), "water at a swept column's head");
+		assertNoDiagonalHop(diagonalGap(2, 2).set(Cell.LIQUID, 2, 3, 2, 2, 3, 2), "water over a swept column's head");
+	}
+
+	/**
+	 * {@link #windowPane} with the window's sill strip of an open trapdoor leaf in
+	 * place of its stone: the pane leaves the same band, the leaf's near edge
+	 * stands a body on it, and no {@link Cell#SOLID} floor holds the cell up (Story
+	 * 7.16's review T10).
+	 */
+	private static Grid windowLeaf() {
+		var grid = new Grid(5, 5).shape(BlockModelTest.BOTTOM_SLAB, 1, 1, 2).solid(1, 4, 2, 2, 4, 2).set(Cell.OPEN, 2,
+				0, 2, 2, 0, 2);
+		for (int z = 0; z <= 2; z++) {
+			grid.shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 3, 1, z).post(3, 2, z, PANE_NS).post(3, 3, z, PANE_NS);
+		}
+		return grid;
+	}
+
+	@Test
+	void noBandLandingStandsOnALeafsEdge() {
+		// The triage's T10 grid: a hop stopping short of the pane strip, the strip
+		// standing on leaves with nothing solid under them. The band is wide enough, a
+		// leaf's top is a floor to stand on, and before P1b the stride was offered.
+		// What it landed was a post node over no solid floor, which is no
+		// {@code postCell}, so expand never asks a post move out of it and the path
+		// ends in a cell the walker leaves by walking through the fence it stopped
+		// short of. Over the window's own stone the same band landing still stands.
+		var edge = new Point(3, 2, 2);
+		for (var pace : Pace.values()) {
+			var result = search(windowLeaf(), PathRule.ANY, pace, WINDOW_FROM, edge);
+			var message = "a band landing was taken over a leaf at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertEquals(List.of(), parkourJumps(result), message);
+			assertFalse(hops(result, WINDOW_FROM, edge), message);
+		}
+		// The same pane strip diagonally, where the hop flies the posts it lands
+		// beside.
+		var corner = new Point(3, 2, 0);
+		var diagonal = search(windowLeaf(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, corner);
+		assertFalse(hops(diagonal, WINDOW_FROM, corner),
+				"a diagonal band landing was taken over a leaf: " + points(diagonal) + " " + List.of(diagonal.moves()));
+		// P1b's control: the window as the Secretariat has it, its strip on stone.
+		var stone = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		var message = "the band landing over stone was refused: " + points(stone) + " " + List.of(stone.moves());
+		assertEquals(List.of(WINDOW_FROM, edge), points(stone), message);
+		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(stone.moves()), message);
+		assertEquals(cappedCost(), stone.cost(), 1e-9, message);
+	}
+
+	/**
+	 * Asserts the neo of {@code pillar} is not swung past, the field staying
+	 * walkable.
+	 */
+	private static void assertNoNeo(CellGrid grid, String pillar) {
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		var message = "a neo swung past " + pillar + ": " + points(result) + " " + List.of(result.moves());
+		assertFalse(hops(result, NEO_FROM, NEO_LANDING), message);
+		assertFalse(points(result).contains(new Point(2, 1, 1)), "the body stood in " + pillar + ": " + points(result));
+		assertTrue(result.reached(), "no way round the " + pillar + ": " + points(result));
+	}
+
+	@Test
+	void aNeoSwingsPastNothingButAFullWall() {
+		// The triage's T13 grid: Cell.BLOCKED is what the snapshot has no model of, a
+		// cobweb, fire, lava, powder snow, a closed fence gate, a chunk never read, and
+		// a column one block high or a course of slabs is an edge the body catches, not
+		// a wall it swings. Before P1b all three were a pillar and the hop's box rubbed
+		// or passed straight through them. In the world every full cube reads SOLID, so
+		// the course below is all that is left standing: the matrix's Neo row, hopped
+		// beside its row pillar at the sprint paces for exactly its distance. The same
+		// pillar in the run's own file is jumped onto, not swung, and is refused with
+		// it (Story 7.16's "R" refit).
+		assertNoNeo(diagonalGap(2, 1).set(Cell.BLOCKED, 2, 1, 1, 2, 2, 1), "a column of no data");
+		assertNoNeo(diagonalGap(2, 1).solid(2, 1, 1, 2, 1, 1), "a pillar one block high");
+		assertNoNeo(diagonalGap(2, 1).shape(BlockModelTest.BOTTOM_SLAB, 2, 1, 1).solid(2, 2, 1, 2, 2, 1),
+				"a course of slabs");
+		assertNoNeo(neoFile(), "a pillar in the run's own file");
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var result = search(neoRow(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
+			var message = "the neo's full wall was not swung at " + pace + ": " + points(result) + " "
+					+ List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(NEO_FROM, NEO_LANDING), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(result.moves()), message);
+			assertEquals(parkourCost(pace, Math.hypot(2, 1)), result.cost(), 1e-9, message);
+		}
+	}
+
+	@Test
+	void aRimHopIsGoneRoundAtEveryPace() {
+		// Story 7.16's T14 case, told by the measured times: the (2,1) diagonal over
+		// a pond's rim corner, with the bank stood on the whole way beside it. The
+		// way round costs a block and a diagonal at the pace's ground speed, the
+		// flight its 11 ticks whatever the pace. Sprinting and chaining walk the rim
+		// (1.856 and 1.447 against 2.374); a walking body never sees the stride — a
+		// line that rides stood-on ground beside it is asked for its offset entire,
+		// 2.236 cells against the walking jump's 1.85 — and the old model's (2,1)
+		// rim hop that beat the walked L simply closes (Story 7.16's P2).
+		var shore = new Grid(0, 1, 1, 3, 7).solid(0, 1, 6, 3, 1, 7).set(Cell.OPEN, 0, 1, 2, 3, 1, 5).shape(LEAF_WEST, 2,
+				1, 5);
+		var to = new Point(2, 2, 5);
+		for (var pace : Pace.values()) {
+			var result = search(shore, PathRule.ANY, pace, ISLAND_FROM, to);
+			var message = "the rim was hopped at " + pace + ": " + points(result) + " " + List.of(result.moves());
+			assertEquals(List.of(ISLAND_FROM, new Point(1, 2, 6), to), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.WALK, PathMove.WALK), List.of(result.moves()), message);
+			assertEquals((1 + AStarSearch.DIAGONAL_COST) * walk(pace), result.cost(), 1e-9, message);
+		}
+	}
+
+	@Test
+	void theHeuristicNeverOverestimatesTheWay() {
+		// T3's rule, now that costs are times: the heuristic is the octile distance at
+		// the cheapest cost per block any of the pace's moves reaches. It is at most
+		// the
+		// true cost of the way, at the start and again at every point the path passes —
+		// each of which is its own start.
+		assertAdmissible(new Grid(10, 0), PathRule.ANY, new Point(0, 1, 0), new Point(10, 1, 0));
+		assertAdmissible(trench(4), PathRule.ANY, new Point(0, 1, 1), new Point(0, 1, 8));
+		assertAdmissible(ladderWall(5), PathRule.ANY, new Point(0, 1, 0), new Point(4, 6, 0));
+		assertAdmissible(scaffoldColumn(), PathRule.ANY, new Point(3, 1, 0), new Point(0, 5, 0));
+		assertAdmissible(course(), PathRule.ANY, new Point(0, 1, 0), new Point(0, 1, 11));
+		// Story 7.16's PF-1: the octile shape is checked off-axis, where the old
+		// Euclidean bound was loose (an oblique goal is the whole reason it
+		// over-expanded)
+		// and on a long diagonal that a walking body walks and a sprinting one jumps.
+		assertAdmissible(new Grid(40, 40), PathRule.ANY, new Point(0, 1, 0), new Point(40, 1, 20));
+		assertAdmissible(new Grid(20, 30), PathRule.ANY, new Point(0, 1, 0), new Point(20, 1, 11));
+		assertAdmissible(new Grid(30, 30), PathRule.ANY, new Point(0, 1, 0), new Point(30, 1, 30));
+		// A ceiling-capped arc: a single capped flight prices under the octile floor,
+		// but
+		// the whole way past it is still dearer than the heuristic says, and the search
+		// re-opens the node so the route it returns is the cheapest (Story 7.16's
+		// PF-4a).
+		// A walking body falls in the head-hitter, so only the sprinting paces are
+		// asked.
+		assertAdmissible(headHitter(1, 2, null), PathRule.ANY, GAP_FROM, GAP_GOAL, List.of(Pace.SPRINT, Pace.FASTEST));
+	}
+
+	/**
+	 * {@link #assertAdmissible(CellGrid, PathRule, Point, Point, List)} at every
+	 * pace.
+	 */
+	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to) {
+		assertAdmissible(grid, rule, from, to, List.of(Pace.values()));
+	}
+
+	/**
+	 * Asserts the pace's heuristic of every point of a searched path, each point
+	 * asked as its own start against its own subsearch (Story 7.16's PF-1: the
+	 * octile heuristic at the pace's cheapest block must stay a lower bound on the
+	 * way).
+	 */
+	private static void assertAdmissible(CellGrid grid, PathRule rule, Point from, Point to, List<Pace> paces) {
+		// Story 7.16's PF-3: the search weights its priority, so it may return a way
+		// dearer than the cheapest. Admissibility is a claim about the cheapest — that
+		// the heuristic never overestimates it — so the reference cost is read off an
+		// unweighted (weight 1) search, and the heuristic checked here is the raw
+		// octile
+		// bound, never the weighted priority.
+		for (var pace : paces) {
+			var result = search(grid, rule, pace, from, to, 1.0);
+			assertTrue(result.reached(), pace + ": nothing reached: " + points(result));
+			var direct = heuristic(from, to, pace);
+			assertTrue(direct <= result.cost() + 1e-9,
+					pace + ": the heuristic overestimates the way: " + direct + " against " + result.cost());
+			var line = points(result);
+			for (int i = 0; i + 1 < line.size(); i++) {
+				var rest = search(grid, rule, pace, line.get(i), to, 1.0);
+				assertTrue(rest.reached(), pace + " from " + line.get(i) + ": " + points(rest));
+				var h = heuristic(line.get(i), to, pace);
+				assertTrue(h <= rest.cost() + 1e-9, pace + ": the heuristic overestimates the way from " + line.get(i)
+						+ ": " + h + " against " + rest.cost());
+			}
+		}
+	}
+
+	/**
+	 * Story 7.16's P2 heuristic: the octile distance at the pace's cheapest
+	 * octile-block, its chained sprint-jump or its farthest flight, whichever runs
+	 * faster. Mirrors {@link AStarSearch}'s own bound so the admissibility checks
+	 * test the search against what it actually uses.
+	 */
+	private static double heuristic(Point from, Point to, Pace pace) {
+		double speed = pace == Pace.WALK
+				? AStarSearch.WALK_SPEED
+				: pace == Pace.SPRINT ? AStarSearch.SPRINT_SPEED : AStarSearch.CHAIN_SPEED;
+		double flight = (pace == Pace.WALK ? 2 : AStarSearch.MAX_GAP + 1) / AStarSearch.HOP_TICKS;
+		double cheapest = AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / Math.max(speed, flight);
+		double dx = Math.abs(to.x - from.x);
+		double dz = Math.abs(to.z - from.z);
+		return (Math.max(dx, dz) + (AStarSearch.DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;
+	}
+
+	/**
+	 * A flat field with holes punched at random in its floor at {@code seed}, the
+	 * two corner squares near a start or goal left stood so both have somewhere to
+	 * stand. Story 7.16's PF-3: the grid where an admissible search over-explores
+	 * the ellipse the cheap flights buy, which the weight is meant to cut.
+	 */
+	private static Grid holedField(int size, double probability, long seed) {
+		var grid = new Grid(size - 1, size - 1);
+		var random = new Random(seed);
+		for (int x = 0; x < size; x++) {
+			for (int z = 0; z < size; z++) {
+				if (x + z <= 2 || (size - 1 - x) + (size - 1 - z) <= 2) {
+					continue;
+				}
+				if (random.nextDouble() < probability) {
+					grid.set(Cell.OPEN, x, 0, z, x, 0, z);
+				}
+			}
+		}
+		return grid;
+	}
+
+	@Test
+	void theWeightedWayStaysWithinItsBoundOfTheOptimum() {
+		// Story 7.16's PF-3: weighting the priority settles nodes sooner, so the search
+		// explores far less of a holed field, at the price of a way that is not the
+		// cheapest. Because the heuristic stays the unweighted, admissible octile bound
+		// and the goal is settled when popped, that price is provably capped: the
+		// returned cost is never more than the weight times the cheapest. A hole field
+		// of
+		// a fixed seed shows both halves of that bargain — the weight really pays a
+		// little cost, and it really stays inside the bound while cutting the
+		// expansions.
+		// The optimum is read off a per-search weight of 1, the weighted way off the
+		// production default: no test writes shared state, so it cannot race a search
+		// running on another thread.
+		var field = holedField(32, 0.15, 1234L);
+		var from = new Point(0, 1, 0);
+		var to = new Point(31, 1, 31);
+		double weight = AStarSearch.WEIGHT;
+		assertTrue(weight > 1.0, "the default weight is 1, so there is no bound to check");
+		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
+			var optimum = search(field, PathRule.ANY, pace, from, to, 1.0);
+			var weighted = search(field, PathRule.ANY, pace, from, to);
+			assertTrue(optimum.reached(), pace + ": no optimal way: " + points(optimum));
+			assertTrue(weighted.reached(), pace + ": no weighted way: " + points(weighted));
+			// The weight pays: it can never return a way cheaper than the optimum...
+			assertTrue(weighted.cost() >= optimum.cost() - 1e-9,
+					pace + ": the weight beat the optimum: " + weighted.cost() + " against " + optimum.cost());
+			// ...and never dearer than the bound it states.
+			assertTrue(weighted.cost() <= weight * optimum.cost() + 1e-9, pace + ": the weight broke its own bound: "
+					+ weighted.cost() + " against " + weight + " times " + optimum.cost());
+			// The bargain: this field genuinely costs the weight a little (the bound
+			// is not vacuously satisfied by an already-optimal path)...
+			assertTrue(weighted.cost() > optimum.cost() + 1e-9,
+					pace + ": the weight cost nothing here, so the bound is vacuous");
+			// ...and buys back a large slice of the search's expansions.
+			assertTrue(weighted.expanded() * 3 < optimum.expanded(), pace + ": the weight did not cut the expansions: "
+					+ weighted.expanded() + " against " + optimum.expanded());
+		}
 	}
 }

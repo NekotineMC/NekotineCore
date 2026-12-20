@@ -21,7 +21,12 @@ import java.util.Arrays;
  * and 1 for a full block). From there it may walk to any of the 8 neighbouring
  * columns on the same level, step one level up when the block above its head is
  * passable, or walk off an edge and land up to {@link #MAX_DROP} blocks lower.
- * A walk or a step from level y to ny rises
+ * The plate of an open trapdoor or iron door is {@link Cell#EDGE}, passable,
+ * and holds a body up on its top edge all the same (Story 7.16's decision): it
+ * walks along a row of leaves, steps up onto one and drops onto one, never
+ * through the face its plate is on. The rung of a ladder is the very box and
+ * none of this: a body hangs in it, it does not stand on it (see
+ * {@link #holds}). A walk or a step from level y to ny rises
  * {@code (ny - y) + low(target floor) - high(source floor)}: it is walked when
  * that rise and the target floor's {@code high - low} are within the search's
  * step height (walk cost, also for a step one level up), jumped when the rise
@@ -67,6 +72,60 @@ import java.util.Arrays;
  * feet up to y+1, and the landing column's levels it falls through.
  *
  * <p>
+ * Story 7.16 adds the parkour jumps, all hinted {@link PathMove#PARKOUR} and
+ * all measured by {@code ParkourReachIT}: the leap a player takes that no
+ * straight gap describes. Their reach is one model, the flight a body actually
+ * makes, and it is {@link ParkourReach}: the apex rises
+ * {@link ParkourReach#APEX} blocks over the floor it leaves, a ceiling over the
+ * take-off or a swept column caps it to that ceiling's bottom minus the body's
+ * height ({@link ParkourReach#BODY}), and the horizontal reach,
+ * {@link ParkourReach#REACH} at a walking body's
+ * {@link ParkourReach#WALK_REACH}, shrinks with the square root of the apex
+ * (flight time does), and a landing raised over the floor takes its rise off
+ * the flight too (Story 7.16's "R" refit, measured by {@code ParkourReachIT}'s
+ * ledge rows). A landing must sit below the apex by
+ * {@link ParkourReach#LANDING_MARGIN} and be reached with the body's box past
+ * its near face. A hop the search keeps is recorded in its path with the
+ * distance it charged and the apex it flew to, which is what {@code PathWalker}
+ * asks again at the pace its body walks: the two read the same law, never their
+ * own. Four kinds use it. A <em>diagonal gap</em> lands off both axes, 1 to 3
+ * cells on one and 1 to 2 on the other, over columns that are air at the body's
+ * feet and head, water at most in the row under them, and hold no floor at its
+ * level: the gap it flies. A <em>neo</em> is the same landing with one of those
+ * columns a full block, on the take-off's own row: the wall the body swings
+ * past, which the grid reads {@link Cell#SOLID} over the whole height the body
+ * passes (Story 7.16's review T13: {@link Cell#BLOCKED} is a hazard or no data,
+ * nothing to swing past). A pillar in the run's own file the body lands on top
+ * of rather than swings round, so it is no wall (Story 7.16's "R" refit). Both
+ * land on the take-off's level, and neither leaves a door, an edge cell or a
+ * column. A <em>climb jump</em> is a straight gap out of a climbable cell, to
+ * the same level or lower, over {@link #MAX_PARKOUR_GAP} columns rather than
+ * {@link #MAX_GAP}: the clamp on its speed costs it the widest gap, and the run
+ * it never had costs its reach too, which is
+ * {@link ParkourReach#CLIMB_EXIT_REACH} and not {@link ParkourReach#REACH}
+ * (Story 7.16's CLM rows, {@code hang-*}). A <em>head-hitter</em> is any of
+ * these under a ceiling: the block above the body's head needs no longer be air
+ * (a slab or a closed trapdoor leaves room for the body alone, and a plate that
+ * fills its cell, an open leaf or a door, caps it the same way, while a rung or
+ * a vine caps nothing and a wall, post or no data stops the arc), and the
+ * capped apex decides how far and how high the jump lands, so a low ceiling
+ * leaves a 1-block hop at {@link Pace#FASTEST} and nothing at all at
+ * {@link Pace#WALK}: no walking body cleared a capped jump. A gap column,
+ * straight or swept, may hold water in the row under the body: it flies over it
+ * and lands on the far side, or not at all (it never lands in water, water at
+ * its own feet or head or in the sky above them stops the arc, Story 7.16's
+ * review T6, and lava is no gap column). Faces are asked for as the body
+ * crosses them ({@link #entersFree}), never ahead of a landing it stops at,
+ * which is what lets it land under an open trapdoor leaf (a diagonal's landing
+ * asks its own two cells for plain air, as the walked diagonal does, Story
+ * 7.16's review T2); and the rule allows every swept cell at the feet levels
+ * the arc takes it through. A landing with nothing but a leaf under its feet is
+ * a landing by that leaf's edge alone: the edge facing the take-off along the
+ * hop's dominant axis, unless the ground beyond the landing is as high as its
+ * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
+ * Package A5).
+ *
+ * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
  * {@link Cell#OPEN} feet, and a {@link Cell#SOLID} head block whose lowest box
  * bottom ({@link CellGrid#bottom}) leaves at least
@@ -97,7 +156,8 @@ import java.util.Arrays;
  *
  * <p>
  * A body may also pass a post cell: a {@link Cell#SOLID} floor below with feet
- * and head each {@link Cell#OPEN} or {@link Cell#POST} (a fence or a wall, see
+ * and head each {@link Cell#OPEN} or {@link Cell#POST} (a fence, a wall, a
+ * glass pane, bars, an end rod, a lightning rod or a chain, see
  * {@link BlockModel}), one of them a post. Post cells are entered and left only
  * by straight post moves on the same level, costed a walk at the pace
  * ({@link #postCost()}): the target is a standable or post cell, both ends hold
@@ -128,14 +188,20 @@ import java.util.Arrays;
  * wall's top course, too low to stand in but high enough to stand on), the
  * climb goes one block further, to the feet above that floor. No diagonal walk,
  * step or jump leaves a column, and one enters a column diagonally only as a
- * jump from a standable cell into a foot with no floor under it, since the
- * shaft below it leaves no cell to walk to. And a body with no floor under it
- * leaves the column by climbing or by a drop, never by a gap jump: a player
- * steps off a rung the moment the fall beats sliding (Story 7.15's decision),
- * while the clamp that keeps its horizontal speed down in a climbable block
- * would cripple the leap. A column is entered through the side its press faces
- * look out of: crossing into a ladder's own leaf stays refused, while the wall
- * the leaf is against is free to press into (see {@link #crosses}).
+ * jump from a standable cell into a foot over a shaft: the cell under it is no
+ * place to walk from, neither a block the body stands on nor a cell a floor
+ * holds up (the leaf of an open trapdoor under the foot holds the body at the
+ * foot's own level, where the leap lands, and leaves no cell under it to walk
+ * to). And a body with no floor under it leaves the column by climbing or by a
+ * drop, never by a gap jump: a player steps off a rung the moment the fall
+ * beats sliding (Story 7.15's decision), while the clamp that keeps its
+ * horizontal speed down in a climbable block would cripple the leap. That clamp
+ * is why Story 7.16 measures the leap off a rung apart: a body does leave a
+ * column by a straight <em>climb jump</em>, hinted {@link PathMove#PARKOUR},
+ * onto the same level or a lower one within {@link #MAX_PARKOUR_GAP} columns
+ * (see its own paragraph above). A column is entered through the side its press
+ * faces look out of: crossing into a ladder's own leaf stays refused, while the
+ * wall the leaf is against is free to press into (see {@link #crosses}).
  *
  * <p>
  * A scaffolding block that stands on something (vanilla's {@code bottom=false})
@@ -165,22 +231,23 @@ import java.util.Arrays;
  *
  * <p>
  * Costs are travel times at the search's {@link Pace}, in walk units (walking
- * one block costs 1, as {@link PathRule#cost} assumes): every move costs its
- * walking cost scaled by walking speed over the pace's speed
- * ({@link #WALK_SPEED} over {@link #SPRINT_SPEED} at {@link Pace#SPRINT} and
- * {@link Pace#FASTEST}), a gap jump its horizontal distance at sprint-jump
- * speed ({@link #WALK_SPEED} over {@link #SPRINT_JUMP_SPEED} per block; at
- * {@link Pace#WALK}, 1 per block), a move into or out of a sneak cell its
- * walking cost at sneaking speed, at every pace ({@link #WALK_COST} over
- * {@link #SNEAK_SPEED}), and a climb its own speed at every pace: one block up
- * costs as much as {@link #WALK_SPEED} over {@link #CLIMB_UP_SPEED} blocks of
- * walking and one down as much as {@link #WALK_SPEED} over
- * {@link #CLIMB_DOWN_SPEED}, while entering a column beside the body costs a
- * walk, entering it from below or across a corner one jumped walk, and leaving
- * it at the top one climb (onto a floor one level higher, one climb and a
- * walk). A scaffolding column costs the same per level up or down, and its
- * walks in and out cost what a floor's do. The heuristic is the octile distance
- * times the cheapest per-block cost, so it never overestimates.
+ * one block costs 1, as {@link PathRule#cost} assumes): every move costs the
+ * ticks it takes, multiplied by {@link #TICK}. A walked move covers its planar
+ * distance at the pace's ground speed ({@link #WALK_SPEED},
+ * {@link #SPRINT_SPEED} or {@link #CHAIN_SPEED}); a jump costs its flight,
+ * measured by {@code
+ * ParkourReachIT} at {@link #HOP_TICKS} ticks level, {@link #RISE_TICKS} one
+ * block up, {@link #CAPPED_TICKS} under a ceiling that caps the apex, and
+ * longer the further it drops, whatever the pace — the arc, not the run, is
+ * what a jump spends. A leap out of a climbable column pays the
+ * {@link #CLIMB_RUN_UP_TICKS} its clamp costs it. Sneaking and climbing run at
+ * their own speed, the same at every pace: a body in a column is clamped,
+ * whatever keys it holds. The heuristic is the straight-line distance to the
+ * goal at the cheapest cost per block any of these moves reaches, so it never
+ * overestimates; the open set weights it by a stated factor (default
+ * {@link #WEIGHT}, a bounded weighted A*), which settles a node sooner at the
+ * price of a path provably no dearer than that factor times the cheapest (Story
+ * 7.16's PF-3).
  *
  * <h2>Determinism</h2>
  *
@@ -205,18 +272,7 @@ final class AStarSearch {
 
 	static final double DIAGONAL_COST = Math.sqrt(2);
 
-	static final double STEP_UP_COST = 2;
-
 	static final double DOOR_COST = 2;
-
-	/** A drop costs a walk plus this much per block of fall. */
-	static final double DROP_COST_PER_BLOCK = 0.5;
-
-	/** The widest gap a path may jump on the same level or lower, in blocks. */
-	static final int MAX_GAP = 3;
-
-	/** The widest gap a path may jump onto a block one level up, in blocks. */
-	static final int MAX_GAP_UP = 2;
 
 	/** A player's walking speed on flat ground, in blocks per tick. */
 	static final double WALK_SPEED = 0.2158;
@@ -225,10 +281,45 @@ final class AStarSearch {
 	static final double SPRINT_SPEED = 0.2806;
 
 	/**
-	 * A player's mean horizontal speed over a sprint-jump, in blocks per tick
-	 * (about 3.85 blocks per 12-tick jump).
+	 * A player's speed on flat ground with headroom once its sprint-jumps chain, in
+	 * blocks per tick: what {@link fr.nekotine.core.navigation.Pace#FASTEST} runs
+	 * at, measured over an 18-block lane by {@code ParkourReachIT}'s
+	 * {@code run-fastest} row. The chain needs 15 ticks to build up, where
+	 * sprinting alone needs 7.
 	 */
-	static final double SPRINT_JUMP_SPEED = 0.32;
+	static final double CHAIN_SPEED = 0.36;
+
+	/**
+	 * How far a chain-jumped stretch must run, in blocks, for a walked block to be
+	 * costed at {@link #CHAIN_SPEED}: the headroom a sprint-jump needs to chain,
+	 * which is {@link fr.nekotine.core.navigation.PathWalker}'s own reach of the
+	 * same name. The search mirrors the walker's drive condition — a straight, flat
+	 * run with headroom this far — rather than a body's path history (Story 7.16's
+	 * PF-2).
+	 */
+	static final double CHAIN_REACH = 5.0;
+
+	/**
+	 * The default how far the priority is inflated: the open set orders by
+	 * {@code g +
+	 * weight · h}, a bounded weighted A* (Story 7.16's PF-3). {@link #heuristic}
+	 * itself stays the unweighted, admissible octile bound — only the ordering is
+	 * weighted — so the search trades a little path cost for far fewer expansions
+	 * on hole-heavy maps where the admissible heuristic alone over-explores the
+	 * ellipse the cheap flights buy. Because {@code h} is admissible and consistent
+	 * off a capped arc and the goal is settled when it is popped, every path
+	 * returned is at most {@code weight} times the cheapest: the classic
+	 * suboptimality bound of weighted A*. Re-opening a cheaper node (PF-4a) is kept
+	 * and can only tighten that, never widen it: it drives a returned cost down
+	 * toward the true optimum where a ceiling-capped arc had made the first route
+	 * dearer, so the bound still holds with the weight on. This constant is the
+	 * weight a plain {@code search} uses; each {@link AStarSearch} carries its own
+	 * {@link #weight}, so a caller that wants another (a test computing an exact
+	 * reference path at 1) passes it to the weighted overload rather than mutating
+	 * shared state — searches run on several threads and a mutable static would
+	 * race.
+	 */
+	static final double WEIGHT = 1.2;
 
 	/** A player's sneaking speed, as a fraction of its walking speed. */
 	static final double SNEAK_SPEED = 0.3;
@@ -242,17 +333,88 @@ final class AStarSearch {
 	/** A player's speed sliding down a ladder or vine, in blocks per tick. */
 	static final double CLIMB_DOWN_SPEED = 0.15;
 
-	/** One block climbed up costs as much as walking this many blocks. */
-	static final double CLIMB_UP_COST = WALK_COST * WALK_SPEED / CLIMB_UP_SPEED;
+	/**
+	 * The cost of one tick of travel, in walk units: what a body walks in a tick at
+	 * {@link #WALK_SPEED}. Every move is costed as the ticks it takes, so its cost
+	 * is its time multiplied by this.
+	 */
+	static final double TICK = WALK_COST * WALK_SPEED;
 
 	/**
-	 * One block slid or climbed down costs as much as walking this many blocks.
+	 * Ticks a jump's flight lasts when it comes down where it left the ground: the
+	 * gap, flat, water, diagonal and neo rows of {@code ParkourReachIT} are all 11,
+	 * walking or sprinting, however far the arc carries the body.
 	 */
-	static final double CLIMB_DOWN_COST = WALK_COST * WALK_SPEED / CLIMB_DOWN_SPEED;
+	static final double HOP_TICKS = 11;
+
+	/**
+	 * Ticks a flight lasts that comes down one block above the floor it left: the
+	 * {@code step-up}, {@code rise-1-1}, {@code rise-1-2} and room-3 window rows,
+	 * at both paces.
+	 */
+	static final double RISE_TICKS = 8;
+
+	/**
+	 * The cost of a step up one level: a jump's whole flight is {@link #RISE_TICKS}
+	 * ticks, and the block it crossed is inside that flight, measured at both paces
+	 * by {@code ParkourReachIT}'s {@code step-up} and {@code rise-1-*} rows.
+	 */
+	static final double STEP_UP_COST = RISE_TICKS * TICK;
+
+	/**
+	 * Ticks the flight of a hop landing 1, 2 or 3 blocks below its take-off lasts:
+	 * {@code ParkourReachIT}'s {@code drop-1} to {@code drop-3} rows.
+	 */
+	static final double[] FALL_TICKS = {13, 14, 16};
+
+	/**
+	 * Ticks a body spends stepping off an edge and falling 1, 2 or 3 blocks without
+	 * a jump: {@code ParkourReachIT}'s walked-drop rows, timed from its last ground
+	 * tick to its landing tick, at both paces.
+	 */
+	static final double[] DROP_TICKS = {13, 15, 17};
+
+	/**
+	 * Ticks a hop whose apex a ceiling caps lasts: the head meets the ceiling on
+	 * the way up and the body comes down straight off it ({@code ParkourReachIT}'s
+	 * {@code ceil-2-1}, {@code secretariat} and {@code win-25} rows, all 3).
+	 */
+	static final double CAPPED_TICKS = 3;
+
+	/**
+	 * How far past its flight's ticks the leap out of a climbable column costs, in
+	 * ticks: the clamp on a body inside the block leaves the jump with no run, and
+	 * {@code ParkourReachIT}'s {@code climb-1} to {@code climb-3-fast} rows flew 13
+	 * where the same leap off the ground flies 11.
+	 */
+	static final double CLIMB_RUN_UP_TICKS = 2;
+
+	/** The widest gap a path may jump on the same level or lower, in blocks. */
+	static final int MAX_GAP = 3;
+
+	/** The widest gap a path may jump onto a block one level up, in blocks. */
+	static final int MAX_GAP_UP = 2;
+
+	/**
+	 * The widest gap a parkour jump clears, in columns: Story 7.16's
+	 * {@code ParkourReachIT} landed every 1 and 2 column gap it drove and fell in
+	 * the pit at 3, whether the landing was a level up or the body's own.
+	 */
+	static final int MAX_PARKOUR_GAP = 2;
+
+	/**
+	 * One block climbed up is a flight of {@code 1 / CLIMB_UP_SPEED} ticks at this
+	 * speed, at every pace: a body in a column is clamped, whatever keys it holds.
+	 */
+	static final double CLIMB_UP_COST = TICK / CLIMB_UP_SPEED;
+
+	/**
+	 * One block slid or climbed down, in walk units, at {@link #CLIMB_DOWN_SPEED}
+	 * blocks per tick.
+	 */
+	static final double CLIMB_DOWN_COST = TICK / CLIMB_DOWN_SPEED;
 
 	private static final int NO_LANDING = Integer.MIN_VALUE;
-
-	private static final double OCTILE = Math.sqrt(2) - 1;
 
 	/** Straight neighbours first, then diagonals: the fixed visiting order. */
 	private static final int[] DX = {0, 1, 0, -1, 1, 1, -1, -1};
@@ -287,9 +449,15 @@ final class AStarSearch {
 	/**
 	 * The outcome of a search: feet block positions, the start first, with the move
 	 * that reaches each one; how many nodes the search expanded and the cost of the
-	 * returned path (see {@link SearchStats}).
+	 * returned path (see {@link SearchStats}). For each node reached by a parkour
+	 * hop, {@link #hopCharged} carries what {@link ParkourReach} charged the flight
+	 * and {@link #hopApex} how high it rose, {@code 0} where the node has no such
+	 * hop: {@code PathWalker} asks the same law at the pace its body walks (Story
+	 * 7.16's review, W1). {@link #hopPlate} says what the hop left from, a full
+	 * block or the side of a leaf's plate it stood on (Story 7.16's review, W5).
 	 */
-	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, boolean reached, int expanded, double cost) {
+	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, double[] hopCharged, double[] hopApex, int[] hopPlate,
+			boolean reached, int expanded, double cost) {
 
 		int size() {
 			return xs.length;
@@ -305,16 +473,79 @@ final class AStarSearch {
 
 	private final PathRule rule;
 
-	/** Walking speed over the pace's speed: the factor of every walking cost. */
+	/**
+	 * The pace's speed along the ground, in blocks per tick: what a walked move
+	 * covers the body's planar distance at. For {@link Pace#FASTEST} this is the
+	 * plain sprint: only a block the body chain-jumps (see {@link #chainScale})
+	 * runs faster, and those are priced separately.
+	 */
+	private final double ground;
+
+	/** Walking speed over {@link #ground}: the cost of a block of ground travel. */
 	private final double scale;
 
-	/** The cost of each block a gap jump covers. */
-	private final double gapCostPerBlock;
+	/**
+	 * Whether this pace chain-jumps a straight stretch at {@link #CHAIN_SPEED}:
+	 * {@code true} only for {@link Pace#FASTEST}. A walked block costs
+	 * {@link #chainScale} where the stretch runs and {@link #scale} elsewhere.
+	 */
+	private final boolean chains;
+
+	/**
+	 * The cost of a block walked on a chain-jumped stretch: walking speed over
+	 * {@link #CHAIN_SPEED}. Equal to {@link #scale} at the paces that never chain.
+	 */
+	private final double chainScale;
+
+	/**
+	 * This pace's cheapest flight speed in octile-blocks per tick: its widest gap
+	 * jump, {@link #maxGap} columns plus the landing, over one
+	 * {@link #HOP_TICKS}-tick flight. The farthest move the pace offers, and the
+	 * floor of the heuristic.
+	 */
+	private final double hop;
 
 	/** The widest gap this search jumps. */
 	private final int maxGap;
 
-	/** The cheapest cost of a block of horizontal travel, for the heuristic. */
+	/**
+	 * The heuristic weight {@link #run} and {@link #relax} order the open set by:
+	 * {@code g + weight · h}. Fixed per search (a final field, never shared state)
+	 * so concurrent searches cannot affect one another; {@link #WEIGHT} is the
+	 * value a plain {@code search} passes, and the weighted overload passes another
+	 * (a test's exact reference path at 1).
+	 */
+	private final double weight;
+
+	/**
+	 * How far this pace's jump carries at its full apex, before a ceiling caps it:
+	 * {@link ParkourReach#REACH} or {@link ParkourReach#WALK_REACH}.
+	 */
+	private final double parkourReach;
+
+	/**
+	 * How far this pace's leap out of a climbable column carries at its full apex,
+	 * before a ceiling caps it: {@link ParkourReach#CLIMB_EXIT_REACH} or
+	 * {@link ParkourReach#CLIMB_EXIT_WALK_REACH}, measured with the same pace as
+	 * {@link #parkourReach} is (Story 7.16's CLM).
+	 */
+	private final double climbExitReach;
+
+	/**
+	 * Whether this pace's body clears a jump a ceiling caps: {@code ParkourReachIT}
+	 * landed every head-hitter it drove at a sprint and fell in none of them
+	 * walking.
+	 */
+	private final boolean jumpsUnderACeiling;
+
+	/**
+	 * The cost of a block of octile travel at the fastest per-block speed any of
+	 * this pace's moves reaches — its chained sprint-jump or its farthest flight,
+	 * whichever runs faster: the factor of the octile heuristic, which is therefore
+	 * never more than the time the way to the goal takes on an uncapped route. A
+	 * ceiling-capped flight is cheaper still and does break the bound there; the
+	 * search re-opens such nodes to keep the path optimal (Story 7.16's PF-4a).
+	 */
 	private final double cheapest;
 
 	private final IdTable table = new IdTable();
@@ -341,6 +572,26 @@ final class AStarSearch {
 
 	private byte[] flags = new byte[256];
 
+	/**
+	 * What the {@link PathMove#PARKOUR} hop into each node charged its arc
+	 * ({@link ParkourReach#charged}) and with what apex it flew: recorded beside
+	 * the relax that adopts the hop, so {@code PathWalker} replays the same hop at
+	 * its own pace (Story 7.16's review, W1). {@code 0} marks a node no parkour hop
+	 * was ever offered to.
+	 */
+	private double[] hopCharged = new double[256];
+
+	/** The apex of that same hop, in blocks over the floor it left. */
+	private double[] hopApex = new double[256];
+
+	/**
+	 * The take-off floor of that same hop, one of
+	 * {@link ParkourReach#TAKE_OFF_BLOCK} or its plate codes: a hop off a leaf's
+	 * plate leaves from the plate's band, and the walk seams it there (Story 7.16's
+	 * review, W5).
+	 */
+	private byte[] hopPlate = new byte[256];
+
 	private int[] heapIndex = new int[256];
 
 	private int[] heap = new int[256];
@@ -353,21 +604,53 @@ final class AStarSearch {
 
 	private int gz;
 
+	/**
+	 * Story 7.16's review T8: the 4×4 columns of the {@link #diagonalParkour}
+	 * direction being read, as bits {@code a * 4 + b}, of those whose row under the
+	 * body is air or water, which are all a diagonal hop can call void. -1 before
+	 * the direction has been read.
+	 */
+	private int sweptVoids = -1;
+
 	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight) {
+		this(grid, view, rule, pace, stepHeight, WEIGHT);
+	}
+
+	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight) {
+		this.weight = weight;
 		this.grid = new PassageGrid(grid, view, rule);
 		this.view = view;
 		this.rule = rule;
 		this.step = stepHeight;
 		if (pace == Pace.WALK) {
-			scale = 1;
-			gapCostPerBlock = 1;
+			ground = WALK_SPEED;
+			chains = false;
 			maxGap = 1;
+			parkourReach = ParkourReach.WALK_REACH;
+			climbExitReach = ParkourReach.CLIMB_EXIT_WALK_REACH;
+			jumpsUnderACeiling = false;
 		} else {
-			scale = WALK_SPEED / SPRINT_SPEED;
-			gapCostPerBlock = WALK_SPEED / SPRINT_JUMP_SPEED;
+			// Story 7.16's PF-2: FASTEST runs a walked block at the chained
+			// sprint-jump speed only where {@link fr.nekotine.core.navigation.PathWalker}
+			// would chain a jump across it — a straight, flat stretch with headroom
+			// (see {@link #chained}). Off such a stretch it costs plain sprinting, and
+			// SPRINT never chains, so this pace's ground speed is the sprint for both.
+			// The run-up a hop needs is the same 7 ticks at every pace, ParkourReachIT.
+			ground = SPRINT_SPEED;
+			chains = pace == Pace.FASTEST;
 			maxGap = MAX_GAP;
+			parkourReach = ParkourReach.REACH;
+			climbExitReach = ParkourReach.CLIMB_EXIT_REACH;
+			jumpsUnderACeiling = true;
 		}
-		cheapest = Math.min(scale, gapCostPerBlock);
+		scale = WALK_COST * WALK_SPEED / ground;
+		chainScale = WALK_COST * WALK_SPEED / CHAIN_SPEED;
+		// The farthest full flight is the widest gap jump: {@code maxGap} columns of
+		// void crossed onto the block past them, so {@code maxGap + 1} blocks of
+		// octile ground over {@link #HOP_TICKS} ticks — the pace's cheapest per-block
+		// move, which is faster still than any walked block.
+		hop = (maxGap + 1) / HOP_TICKS;
+		cheapest = WALK_COST * WALK_SPEED / Math.max(chains ? CHAIN_SPEED : ground, hop);
 	}
 
 	/**
@@ -415,8 +698,21 @@ final class AStarSearch {
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int sx, int sy,
 			int sz, int gx, int gy, int gz, int budget) {
+		return search(grid, view, rule, pace, stepHeight, WEIGHT, sx, sy, sz, gx, gy, gz, budget);
+	}
+
+	/**
+	 * {@link #search(CellGrid, BlockView, PathRule, Pace, double, int, int, int, int, int, int, int)}
+	 * at a chosen heuristic {@code weight} rather than the default {@link #WEIGHT}:
+	 * the open set orders by {@code g + weight · h}, so every path is within
+	 * {@code weight} of the cheapest. Package-private for a caller that wants an
+	 * exact reference path (weight 1) alongside the weighted one; the weight is
+	 * carried per search, never written to shared state.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
+			int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
 		check(budget, pace, stepHeight);
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight, weight);
 		var cells = search.grid;
 		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
 	}
@@ -476,7 +772,7 @@ final class AStarSearch {
 		int fx = (int) Math.floor(x);
 		int fy = (int) Math.floor(y);
 		int fz = (int) Math.floor(z);
-		if (grid.cell(fx, fy - 1, fz).floor()) {
+		if (holds(fx, fy - 1, fz)) {
 			return new int[]{fx, fy, fz};
 		}
 		double half = BlockModel.BODY_HALF_WIDTH;
@@ -526,24 +822,23 @@ final class AStarSearch {
 	private static int settle(CellGrid grid, int x, int y, int z) {
 		// A body whose feet or head is in a post cell over a floor (in the gap by a
 		// post) keeps that cell: a post move enters and leaves it.
-		if (grid.cell(x, y - 1, z).floor()
-				&& (grid.cell(x, y, z) == Cell.POST || grid.cell(x, y + 1, z) == Cell.POST)) {
+		if (holds(grid, x, y - 1, z) && (grid.cell(x, y, z) == Cell.POST || grid.cell(x, y + 1, z) == Cell.POST)) {
 			return y;
 		}
 		// A body in a climbable block with no floor below (a ladder or vine) slides
 		// to the foot of the column before the usual checks drop it further.
-		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && !grid.cell(x, y - 1, z).floor()) {
+		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && !holds(grid, x, y - 1, z)) {
 			y--;
 		}
 		if (!grid.cell(x, y, z).passable()) {
 			return grid.cell(x, y + 1, z).passable() && grid.cell(x, y + 2, z).passable() ? y + 1 : y;
 		}
-		if (!grid.cell(x, y - 1, z).floor()) {
+		if (!holds(grid, x, y - 1, z)) {
 			for (int drop = 1; drop <= MAX_DROP; drop++) {
 				if (!grid.cell(x, y - drop, z).passable()) {
 					break;
 				}
-				if (grid.cell(x, y - drop - 1, z).floor()) {
+				if (holds(grid, x, y - drop - 1, z)) {
 					return y - drop;
 				}
 			}
@@ -557,7 +852,7 @@ final class AStarSearch {
 		this.gz = gz;
 		int start = idOf(sx, sy, sz);
 		g[start] = 0;
-		f[start] = h[start];
+		f[start] = weight * h[start];
 		move[start] = (byte) PathMove.START.ordinal();
 		// The body is already there: the rule never removes the start.
 		flags[start] |= RULE_KNOWN | RULE_ALLOWED;
@@ -610,7 +905,9 @@ final class AStarSearch {
 		// other block (Story 7.15's decision: a player takes the drop when it is
 		// quicker than sliding). Vanilla clamps a body's horizontal speed while its
 		// feet stand in a climbable block, so no climb cell takes a gap jump: it
-		// would leap crippled and fall short.
+		// would leap crippled and fall short. Story 7.16 lets it take a parkour jump
+		// instead, measured off a ladder and shorter than a plain one by that clamp:
+		// 2 columns, not 3.
 		boolean climbing = climbCell(x, y, z);
 		boolean scaffolding = grid.cell(x, y, z) == Cell.SCAFFOLD;
 		if (climbing) {
@@ -662,8 +959,12 @@ final class AStarSearch {
 						: how == JUMPED && grid.cell(x, y + 2, z).passable() && grid.cell(nx, y + 2, nz).passable()
 								&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
 					boolean door = grid.cell(nx, y, nz) == Cell.DOOR;
-					double cost = (door ? DOOR_COST : WALK_COST) + (how == JUMPED ? STEP_UP_COST - WALK_COST : 0);
-					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost * scale);
+					double cost = door
+							? DOOR_COST * scale
+							: how == JUMPED
+									? STEP_UP_COST
+									: WALK_COST * (chained(x, y, z, nx - x, nz - z) ? chainScale : scale);
+					relax(current, nx, y, nz, door ? PathMove.DOOR : PathMove.WALK, cost);
 				}
 			} else if (sneakable(nx, y, nz)) {
 				sneakMove(current, x, y, z, i, top);
@@ -677,7 +978,12 @@ final class AStarSearch {
 				if (climbing) {
 					// The top exit: up and off the column, never a step up. By then the
 					// body stands past its leaf: only the levels above it are crossed.
-					if (grid.cell(x, y + 2, z).passable() && crosses(x, z, nx, nz, exit, entry, y + 1, y + 2)) {
+					// And it steps onto a floor block, never onto a plate's edge: a leaf
+					// is a floor a body walks along, drops onto and leaps into the rungs
+					// above, but a top exit drives the body off its rung into the cell's
+					// centre, where the air the plate stands at the edge of holds nothing.
+					if (grid.cell(nx, y, nz).floor() && grid.cell(x, y + 2, z).passable()
+							&& crosses(x, z, nx, nz, exit, entry, y + 1, y + 2)) {
 						relax(current, nx, y + 1, nz, PathMove.CLIMB, CLIMB_UP_COST);
 					}
 				} else {
@@ -685,7 +991,7 @@ final class AStarSearch {
 					if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
 							&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
 						relax(current, nx, y + 1, nz, PathMove.STEP_UP,
-								(how == WALKED ? WALK_COST : STEP_UP_COST) * scale);
+								how == WALKED ? WALK_COST * scale : STEP_UP_COST);
 					}
 				}
 			} else if (climbing && standable(nx, y + 2, nz) && grid.high(nx, y + 1, nz) <= step + EPSILON
@@ -705,10 +1011,9 @@ final class AStarSearch {
 						// through one, it only ever hands it to a climb move of that column.
 						break;
 					}
-					if (grid.cell(nx, y - drop - 1, nz).floor()) {
+					if (holds(nx, y - drop - 1, nz)) {
 						if (fallAllowed(nx, y, nz, drop)) {
-							relax(current, nx, y - drop, nz, PathMove.DROP,
-									(WALK_COST + drop * DROP_COST_PER_BLOCK) * scale);
+							relax(current, nx, y - drop, nz, PathMove.DROP, DROP_TICKS[drop - 1] * TICK);
 						}
 						break;
 					}
@@ -720,8 +1025,13 @@ final class AStarSearch {
 					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				relax(current, nx, y - 1, nz, PathMove.CLIMB, WALK_COST + CLIMB_DOWN_COST);
 			}
-			if (!climbing) {
+			if (climbing) {
+				// Out of a column, only a parkour jump: the plain one is refused above.
+				parkourJumps(current, x, y, z, DX[i], DZ[i], exit, entry, top, climbing);
+			} else {
 				gapJumps(current, x, y, z, DX[i], DZ[i]);
+				// And the head-hitter and the gap over water, which no plain gap allows.
+				parkourJumps(current, x, y, z, DX[i], DZ[i], exit, entry, top, climbing);
 			}
 		}
 		if (scaffolding || grid.cell(x, y + 1, z).faced()) {
@@ -741,12 +1051,14 @@ final class AStarSearch {
 				diagonalDrop(current, x, y, z, nx, nz);
 				continue;
 			}
-			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && !grid.cell(nx, y - 1, nz).floor()
+			if (climbCell(nx, y, nz) && !climbCell(nx, y - 1, nz) && hangsOverAShaft(nx, y - 1, nz)
 					&& jumpsIn(x, y, z, nx, nz, DX[i], DZ[i])) {
 				// Into a column's foot across a corner: the shaft under it leaves no cell
 				// to stand on, so the walk into it is never straight. A jumped diagonal
-				// into the rungs, and the only diagonal a column ever takes.
-				relax(current, nx, y, nz, PathMove.CLIMB, DIAGONAL_COST + (STEP_UP_COST - WALK_COST));
+				// into the rungs, and the only diagonal a column ever takes. The leaf the
+				// foot stands on (Story 7.16's open trapdoor) is a floor to it and no place
+				// to walk from, so the leap stays the way in.
+				relax(current, nx, y, nz, PathMove.CLIMB, STEP_UP_COST);
 				continue;
 			}
 			if (climbCell(nx, y, nz) || climbCell(nx, y + 1, nz)) {
@@ -757,10 +1069,11 @@ final class AStarSearch {
 				if (clear(nx, y, nz) && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z) && allowed(x, y, nz)) {
 					int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
 					if (how == WALKED) {
-						relax(current, nx, y, nz, PathMove.WALK, DIAGONAL_COST * scale);
+						relax(current, nx, y, nz, PathMove.WALK,
+								DIAGONAL_COST * (chained(x, y, z, nx - x, nz - z) ? chainScale : scale));
 					} else if (how == JUMPED && grid.cell(x, y + 2, z) == Cell.OPEN
 							&& grid.cell(nx, y + 2, nz) == Cell.OPEN && sidesOpen(x, z, nx, nz, y + 2, y + 2)) {
-						relax(current, nx, y, nz, PathMove.WALK, (DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
+						relax(current, nx, y, nz, PathMove.WALK, STEP_UP_COST);
 					}
 				}
 			} else if (standable(nx, y + 1, nz)) {
@@ -768,6 +1081,11 @@ final class AStarSearch {
 			} else {
 				diagonalDrop(current, x, y, z, nx, nz);
 			}
+		}
+		if (!dropsOnly) {
+			// The diagonal gap and the neo: the landings off both axes no walked
+			// diagonal reaches, over the columns the body sweeps between them.
+			diagonalParkour(current, x, y, z, top);
 		}
 	}
 
@@ -974,6 +1292,63 @@ final class AStarSearch {
 	}
 
 	/**
+	 * The band beside a landing's posts that a hop's body stops in (Story 7.16's
+	 * Package A6): the cell holds a post the flight runs into and the body comes to
+	 * rest on the take-off's side of it, the way the Story 7.18 walker then walks
+	 * it on. Only the landing is relaxed this way: a post in a gap column still
+	 * ends the arc, and a body never leaps out of a post cell (see
+	 * {@link #expand}).
+	 *
+	 * @param dx
+	 *            the hop's direction along x, {@code 0} for one along z
+	 * @param dz
+	 *            its direction along z, {@code 0} for one along x (a diagonal asks
+	 *            its dominant axis, the way a leaf's edge does)
+	 * @return the band, or {@code null} when the cell stands a body on its own,
+	 *         holds no post the flight runs into, or leaves the body no room its
+	 *         floor still holds
+	 */
+	private double[] postBand(int x, int y, int z, int dx, int dz) {
+		// Story 7.16's review T10: the floor must be a Cell.SOLID one, as postCell asks
+		// it, because the node this landing makes is a post node and only a post move
+		// leaves one. Over a leaf's edge, a scaffold or a slab's top the cell is no
+		// postCell at all, so expand never routes out of it: the hop lands in a dead
+		// end, and its straight walk goes through the fence the body stopped short of.
+		return postEnd(x, y, z) && grid.cell(x, y - 1, z) == Cell.SOLID && !climbCell(x, y, z)
+				? gapBand(x, y, z, dx, dz)
+				: null;
+	}
+
+	/**
+	 * @return the band the cell's own posts leave toward {@code (dx, dz)}, asked
+	 *         along the axis the hop travels: {@link BlockModel#postGap} names the
+	 *         move's axis and answers across it, so a flight along x asks it for x
+	 *         by moving along z
+	 */
+	private double[] gapBand(int x, int y, int z, int dx, int dz) {
+		var feet = grid.cell(x, y, z);
+		var head = grid.cell(x, y + 1, z);
+		if (feet != Cell.POST && head != Cell.POST) {
+			return null;
+		}
+		boolean alongX = dx != 0;
+		return BlockModel.postGap(feet == Cell.POST ? grid.footprint(x, y, z) : null,
+				head == Cell.POST ? grid.footprint(x, y + 1, z) : null, grid.footprint(x, y - 1, z), !alongX,
+				(alongX ? dx : dz) > 0 ? -1 : 1);
+	}
+
+	/**
+	 * @return whether the column a diagonal hop sweeps is a cell of the strip its
+	 *         landing stands in (Story 7.16's Package A6): the landing's own file,
+	 *         a post cell leaving the same band, so the body's box flies along the
+	 *         gap it walks on. A post across that gap is no strip, and no hop
+	 *         passes through it.
+	 */
+	private boolean fliesTheStrip(int x, int y, int z, int lx, int lz, int dx, int dz) {
+		return (dx != 0 ? x == lx : z == lz) && postCell(x, y, z) && gapBand(x, y, z, dx, dz) != null;
+	}
+
+	/**
 	 * @return the cost of a post move: a walk at the search's pace (the walker
 	 *         sprints or walks past posts)
 	 */
@@ -1042,6 +1417,18 @@ final class AStarSearch {
 	}
 
 	/**
+	 * Whether the cell under a column's foot leaves no place to stand, so the leap
+	 * across a corner is the only way into the rungs (Story 7.14): neither a block
+	 * the body walks up to, nor a cell a floor holds up. The top edge of a leaf
+	 * under the foot is no such place (Story 7.16's Hangar shaft): it holds the
+	 * body at the foot's own level, which is where the leap lands, and the shaft
+	 * under it leaves its cell nowhere to walk from.
+	 */
+	private boolean hangsOverAShaft(int x, int y, int z) {
+		return !grid.cell(x, y, z).floor() && !standable(x, y, z);
+	}
+
+	/**
 	 * A diagonal jump into a column's foot: the body leaves a standable cell on the
 	 * ground, so it needs room over its head, both side columns open from its feet
 	 * to above its head, the rule to allow them, and the two faces the diagonal
@@ -1070,8 +1457,7 @@ final class AStarSearch {
 				|| !sidesOpen(x, z, nx, nz, y, y + 2) || !sidesAllowed(x, z, nx, nz, y, y + 1)) {
 			return;
 		}
-		relax(current, nx, y + 1, nz, PathMove.STEP_UP,
-				(how == WALKED ? DIAGONAL_COST : DIAGONAL_COST + (STEP_UP_COST - WALK_COST)) * scale);
+		relax(current, nx, y + 1, nz, PathMove.STEP_UP, how == WALKED ? DIAGONAL_COST * scale : STEP_UP_COST);
 	}
 
 	/**
@@ -1094,19 +1480,42 @@ final class AStarSearch {
 		for (int drop = 1; drop <= MAX_DROP; drop++) {
 			if (grid.cell(nx, y - drop, nz) != Cell.OPEN || climbCell(nx, y - drop, nz)) {
 				// A column stops the fall, and it is asked for by name: a vine leaves its
-				// own cell OPEN and still holds a body, so the leaves of a column are
+				// own cell OPEN and still holds a body, so the rungs of a column are
 				// neither fallen through nor landed on, as the straight drop refuses them.
+				// An open trapdoor leaf does catch a fall (Story 7.16): its cell is the
+				// floor under a body's feet, never a level it falls through.
 				return;
 			}
-			if (grid.cell(nx, y - drop - 1, nz).floor()) {
+			if (holds(nx, y - drop - 1, nz)) {
 				if (sidesOpen(x, z, nx, nz, y - drop, y + 1) && sidesAllowed(x, z, nx, nz, y - drop, y)
 						&& fallAllowed(nx, y, nz, drop)) {
 					relax(current, nx, y - drop, nz, PathMove.DROP,
-							(DIAGONAL_COST + drop * DROP_COST_PER_BLOCK) * scale);
+							DROP_TICKS[drop - 1] * TICK + (DIAGONAL_COST - 1) * scale);
 				}
 				return;
 			}
 		}
+	}
+
+	/**
+	 * The cost of a hop's flight, in walk units: its ticks from {@code
+	 * ParkourReachIT}, whatever the pace — sprinting does not make a jump fly
+	 * longer, only land further. The ticks a standing body spends reaching speed
+	 * before its first move belong to that acceleration, walked or jumped, and the
+	 * walked ones are already folded into {@link #scale} (Story 7.16's P2).
+	 *
+	 * @param dy
+	 *            how far above the take-off the landing's feet stand, negative
+	 *            below
+	 * @param apex
+	 *            how high the flight rises there, capped by any ceiling over the
+	 *            arc
+	 */
+	private double hopCost(int dy, double apex) {
+		double ticks = dy < 0
+				? FALL_TICKS[Math.min(-dy, FALL_TICKS.length) - 1]
+				: apex < ParkourReach.APEX - EPSILON ? CAPPED_TICKS : dy == 0 ? HOP_TICKS : RISE_TICKS;
+		return ticks * TICK;
 	}
 
 	/**
@@ -1125,7 +1534,8 @@ final class AStarSearch {
 			int lx = x + (n + 1) * dx;
 			int lz = z + (n + 1) * dz;
 			int ly = landing(lx, y, lz);
-			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)) {
+			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)
+					|| !leafLanding(dx, dz, lx, ly, lz)) {
 				continue;
 			}
 			if (ly >= y && grid.low(lx, ly - 1, lz) > grid.high(x, y - 1, z) + EPSILON) {
@@ -1138,8 +1548,739 @@ final class AStarSearch {
 			if (!gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 				continue;
 			}
-			relax(current, lx, ly, lz, PathMove.GAP_JUMP, (n + 1) * gapCostPerBlock);
+			relax(current, lx, ly, lz, PathMove.GAP_JUMP, hopCost(ly - y, ParkourReach.APEX));
 		}
+	}
+
+	/**
+	 * The parkour gap jumps out of (x, y, z) along (dx, dz): the 1 to
+	 * {@link #MAX_PARKOUR_GAP} gap columns a plain {@link #gapJumps} does not
+	 * offer, hinted {@link PathMove#PARKOUR}. Three cases, all Story 7.16's: the
+	 * body leaves a climbable cell (whose leap a plain gap's check of its own cells
+	 * would not describe, and which is shorter: {@link #MAX_PARKOUR_GAP}, not
+	 * {@link #MAX_GAP}); a ceiling over the arc caps its apex, and the jump is then
+	 * as short and as low as that apex makes it (a head-hitter); or a gap column
+	 * holds water, over which the body flies and on whose far side it lands (one
+	 * that falls in is Story 7.17's). Faces are asked for as a body crosses them,
+	 * never ahead of a landing it stops at, and the rule allows every swept cell: a
+	 * landing on a leaf with no floor under it is kept to that leaf's edge by
+	 * {@link #leafLanding}, and one whose cell holds a post to the band that post
+	 * leaves toward the take-off by {@link #postBand}. {@code climbing} is the
+	 * {@link #expand} one: a leap out of a column is taken from a rung, not from a
+	 * standing body, and so cannot rise (Story 7.16's review T4, see
+	 * {@link #parkourLanding}).
+	 */
+	private void parkourJumps(int current, int x, int y, int z, int dx, int dz, int exit, int entry, double top,
+			boolean climbing) {
+		double floor = y - 1 + top;
+		double rise = arcRise(x, z, y, floor, true);
+		if (rise <= 0) {
+			return;
+		}
+		// The plate of a leaf under the body shifts where the hop can leave (Story
+		// 7.16's review, W5): the near edge's panel pulls the flight back, the far
+		// edge's and a side's leave it whole.
+		int plate = takeOffPlate(x, y, z, dx, dz);
+		double back = ParkourReach.takeOffBack(plate);
+		int px = x;
+		int pz = z;
+		for (int n = 1; n <= MAX_PARKOUR_GAP; n++) {
+			int gx = x + n * dx;
+			int gz = z + n * dz;
+			if (!entersFree(px, pz, gx, gz, exit, entry, y, y + 2)) {
+				return;
+			}
+			px = gx;
+			pz = gz;
+			rise = Math.min(rise, arcRise(gx, gz, y, floor, false));
+			if (rise <= 0) {
+				// The leaf, door, wall or column the arc ends on: no wider gap clears it.
+				return;
+			}
+			int lx = gx + dx;
+			int lz = gz + dz;
+			parkourLanding(current, x, y, z, dx, dz, n, lx, lz, landing(lx, y, lz), floor, rise, exit, entry, climbing,
+					plate, back);
+		}
+	}
+
+	/**
+	 * Which side of the take-off cell an open plate's panel stands against, seen
+	 * from the body hopping along ({@code dx}, {@code dz}): its leaf, if the floor
+	 * under the body is one (a {@link Cell#EDGE} no body climbs, the plate
+	 * {@link #holds} it on). The panel behind the body is the near one, which takes
+	 * the hop off {@link ParkourReach#NEAR_TAKE_OFF_BACK} blocks early; the one
+	 * ahead, or across the line, leaves the flight where a full block's is. A plain
+	 * floor, or a rung's own leaf (a climb's foot is its column, never a plate the
+	 * body springs from), is no plate at all.
+	 *
+	 * @param x
+	 *            the take-off's x
+	 * @param y
+	 *            the body's feet level
+	 * @param z
+	 *            the take-off's z
+	 * @param dx
+	 *            the hop's direction along x
+	 * @param dz
+	 *            its direction along z
+	 * @return one of {@link ParkourReach#TAKE_OFF_BLOCK},
+	 *         {@link ParkourReach#TAKE_OFF_FAR_PLATE},
+	 *         {@link ParkourReach#TAKE_OFF_NEAR_PLATE} or
+	 *         {@link ParkourReach#TAKE_OFF_SIDE_PLATE}
+	 */
+	private int takeOffPlate(int x, int y, int z, int dx, int dz) {
+		var floor = grid.cell(x, y - 1, z);
+		if (floor != Cell.EDGE || grid.climbable(x, y - 1, z)) {
+			return ParkourReach.TAKE_OFF_BLOCK;
+		}
+		int faces = grid.faces(x, y - 1, z);
+		int near = dx != 0 && dz != 0 ? BlockModel.face(-dx, 0) | BlockModel.face(0, -dz) : BlockModel.face(-dx, -dz);
+		int far = dx != 0 && dz != 0 ? BlockModel.face(dx, 0) | BlockModel.face(0, dz) : BlockModel.face(dx, dz);
+		if ((faces & near) != 0) {
+			return ParkourReach.TAKE_OFF_NEAR_PLATE;
+		}
+		if ((faces & far) != 0) {
+			return ParkourReach.TAKE_OFF_FAR_PLATE;
+		}
+		return ParkourReach.TAKE_OFF_SIDE_PLATE;
+	}
+
+	/**
+	 * Offers one parkour landing, if the arc reaches it: a floor to stand on (a
+	 * leaf's edge included, see {@link #floor}) with room for the body and no
+	 * column to hang in, or a post cell the body stops beside (see
+	 * {@link #postBand}), a level up only within the up-gap the jump clears
+	 * ({@link #MAX_GAP_UP}), the gap columns clear of a floor the body would fall
+	 * on and allowed by the rule, a landing below the take-off flown down a column
+	 * open from its own head up to the take-off's, and that column's ceiling
+	 * capping the arc as the swept ones do (Story 7.16's review T1), faces free
+	 * where the body crosses them ({@link #entersFree}, never the face ahead of the
+	 * cell it stops at), and a fall checked the way a drop's is. {@code climbing}
+	 * refuses the landing above the take-off: a leap out of a column is taken from
+	 * a rung, with no standing body to spring it, so it reaches level or lower only
+	 * (Story 7.16's review T4, and the matrix's Climb jump row), and it is charged
+	 * the hang table's carry rather than this pace's reach, by
+	 * {@link #climbExitCharge} (Story 7.16's CLM). {@code plate} and {@code back}
+	 * are the take-off's leaf-plate side and what it takes the flight back off,
+	 * {@link #takeOffPlate} (Story 7.16's review, W5).
+	 *
+	 * @param plate
+	 *            one of {@link ParkourReach#TAKE_OFF_BLOCK} and its codes
+	 * @param back
+	 *            the flight's extra charge, {@link ParkourReach#takeOffBack}
+	 */
+	private void parkourLanding(int current, int x, int y, int z, int dx, int dz, int n, int lx, int lz, int ly,
+			double floor, double rise, int exit, int entry, boolean climbing, int plate, double back) {
+		if (ly == NO_LANDING || ly > y && (n > MAX_GAP_UP || climbing) || !leafLanding(dx, dz, lx, ly, lz)) {
+			// A leaf with no floor under it is a landing by its edge alone (Story 7.16's
+			// Package A5, see leafLanding).
+			return;
+		}
+		double band = 0;
+		if (!parkourStand(lx, ly, lz)) {
+			// Story 7.16's Package A6: the landing may instead be a post cell the body
+			// stops short of, in the band its posts leave toward the take-off.
+			var gap = postBand(lx, ly, lz, dx, dz);
+			if (gap == null) {
+				return;
+			}
+			band = ParkourReach.bandOffset(gap, dx != 0 ? dx : dz);
+		}
+		if (ly < y && (!gapsClear(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
+			// The body falls past the gap columns: air or water all the way down, and
+			// a floor among them at its own level is a drop off the edge, not a gap.
+			return;
+		}
+		if (ly < y && !columnOpen(lx, lz, ly + 2, y + 1)) {
+			// Story 7.16's review T1: a lower landing is come down through, never landed
+			// in at once. Until its feet reach the landing, the body's head is at the
+			// take-off's own height, so everything between the landing's head and the
+			// take-off's is a wall it flies into head-first: a lintel, a lip, a cobweb.
+			// Story 7.4's gap asks the same column open over its flight, and a body
+			// dropped into a hole has no more room to turn than a jumped one.
+			return;
+		}
+		if (!entersFree(x + n * dx, z + n * dz, lx, lz, exit, entry, Math.min(y, ly), Math.max(y, ly) + 1)) {
+			return;
+		}
+		// The landing's own ceiling is the last word on the apex: it caps the arc where
+		// the body stands. And a landing one level up must not hang under an overhang
+		// lower than the one the flight passes: the body rises into it head-first,
+		// which
+		// is a stall, whereas a jump through a low tunnel lands on a step inside it
+		// (Story 7.16's Secretariat window, where both ceilings are the same slab).
+		double ceiling = ceilingRise(lx, lz, ly, floor);
+		if (ly < y) {
+			// And the ceiling over the flight down the landing column caps the arc the way
+			// every other swept column's does (Story 7.16's review T1): the body passes
+			// under it with all of ParkourReach.BODY, at the take-off's level, before it
+			// comes down to stand.
+			ceiling = Math.min(ceiling, ceilingRise(lx, lz, y, floor));
+		}
+		if (ly > y && ceiling + EPSILON < rise) {
+			return;
+		}
+		double apex = Math.min(rise, ceiling);
+		if (apex <= 0) {
+			return;
+		}
+		double charged;
+		if (climbing) {
+			// Story 7.16's CLM: out of a column the leap is the hang table's own, not
+			// this pace's floor-bound reach.
+			charged = climbExitCharge(lx, ly, lz, floor, apex, n + 1 + band + back);
+			if (charged < 0) {
+				return;
+			}
+		} else {
+			charged = ParkourReach.charged(n + 1 + band + back, false);
+			if (!parkourReaches(lx, ly, lz, floor, apex, n + 1 + band + back, false)) {
+				return;
+			}
+		}
+		if (!allowed(lx, ly, lz) || !gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1)
+				|| !fallAllowed(lx, y, lz, y - ly)) {
+			return;
+		}
+		relax(current, lx, ly, lz, PathMove.PARKOUR,
+				hopCost(ly - y, apex) + (climbing ? CLIMB_RUN_UP_TICKS * TICK : 0));
+		recordHop(current, lx, ly, lz, charged, apex, plate);
+	}
+
+	/**
+	 * What a leap out of a climbable column is charged, and whether it is charged
+	 * enough to land: {@link ParkourReach#climbExitCarry} of the climb exit's own
+	 * reach at this pace, its fall below the rung credited back (Story 7.16's CLM,
+	 * the {@code hang-*} rows of {@code ParkourReachIT}). The hop is then recorded
+	 * at the fraction of this pace's flat {@link #parkourReach} the hang law just
+	 * spent, which is the number {@code PathWalker} replays with
+	 * {@link ParkourReach#reaches} at shelf 0: the walk of the same pace refuses
+	 * exactly the leap this search refused, and makes exactly the one it offered,
+	 * with {@code PathWalker} knowing nothing of columns (Story 7.16's review, W1,
+	 * kept whole).
+	 *
+	 * @param travel
+	 *            the landing's cell distance from the column's, plus a post band's
+	 *            offset and what a plate takes off the take-off
+	 * @return what {@link #recordHop} keeps for the hop, or {@code -1} when the arc
+	 *         never reaches the landing
+	 */
+	private double climbExitCharge(int lx, int ly, int lz, double floor, double apex, double travel) {
+		double lip = (ly - 1) + grid.low(lx, ly - 1, lz);
+		if (!ParkourReach.lands(apex, lip, floor)) {
+			return -1;
+		}
+		double carry = ParkourReach.climbExitCarry(climbExitReach, apex, floor - lip);
+		double charged = ParkourReach.charged(travel, false);
+		if (charged > carry + EPSILON) {
+			return -1;
+		}
+		return charged * ParkourReach.carry(parkourReach, apex, 0) / carry;
+	}
+
+	/**
+	 * The diagonal parkour jumps out of (x, y, z) (Story 7.16): a landing off both
+	 * axes, over the columns the body sweeps between the two. The landing is 1 to 3
+	 * cells on each axis, never 3 on both, within the reach of a full apex, and on
+	 * the take-off's own level: a diagonal step up is a walked move or a straight
+	 * jump, never one of these. Every swept column is void from the body's feet to
+	 * above its head, and one of them must be: there has to be a gap to fly; or
+	 * ground as level as the take-off's own floor with air over it, which the
+	 * body's box flies past the same way. At most one column may be a wall, and
+	 * that only on the take-off's own row or file: it is the neo's pillar. Only a
+	 * line that swings no pillar, rides at most two columns of void beside its
+	 * ground and lands on ground the flight does not hang off may cut the
+	 * take-off's and landing's corners off its reach: the others rub the box on an
+	 * obstacle's face and cost the body's full offset, past what a walking body
+	 * reaches across. The strip the landing stands in is the one post column flown
+	 * along (Story 7.16's Package A6): it is ground beside the line, and the body
+	 * comes down in the same gap it walks on.
+	 */
+	private void diagonalParkour(int current, int x, int y, int z, double top) {
+		double floor = y - 1 + top;
+		double rise = arcRise(x, z, y, floor, true);
+		if (rise <= 0) {
+			return;
+		}
+		for (int i = 4; i < 8; i++) {
+			int sx = DX[i];
+			int sz = DZ[i];
+			if (leavesThroughABlockedFace(x, y, z, x + sx, z + sz)) {
+				continue;
+			}
+			// The mask is the direction's: its sixteen columns read once, shared by every
+			// (a, b) rectangle below (see {@link #sweptVoid}).
+			sweptVoids = -1;
+			int plate = takeOffPlate(x, y, z, sx, sz);
+			for (int a = 1; a <= 3; a++) {
+				for (int b = 1; b <= 3; b++) {
+					if (a <= 2 || b <= 2) {
+						diagonalHop(current, x, y, z, sx, sz, a, b, floor, rise, plate);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Story 7.16's review T8: the cheap geometry that decides a diagonal hop before
+	 * its sweep is read. A column is void only where the row under the body is air
+	 * or water ({@link #fliesOver}), so a swept rectangle with no such column holds
+	 * no gap to fly, and {@link #diagonalHop} would drop it at the end of a full
+	 * sweep: 196 columns of an open floor per expansion, each with its reads and
+	 * the rule slots its cells allocate. The direction's sixteen columns are read
+	 * once, on the first ask.
+	 *
+	 * @param x
+	 *            the take-off's x
+	 * @param y
+	 *            the body's feet level
+	 * @param z
+	 *            the take-off's z
+	 * @param sx
+	 *            the hop's direction along x
+	 * @param sz
+	 *            its direction along z
+	 * @param a
+	 *            the landing's cells along x
+	 * @param b
+	 *            its cells along z
+	 * @return whether any column between the two, the take-off's and the landing's
+	 *         own aside, is air or water under the body
+	 */
+	private boolean sweptVoid(int x, int y, int z, int sx, int sz, int a, int b) {
+		if (sweptVoids < 0) {
+			int mask = 0;
+			for (int i = 0; i < 4; i++) {
+				for (int j = 0; j < 4; j++) {
+					var under = grid.cell(x + i * sx, y - 1, z + j * sz);
+					if (under == Cell.OPEN || under == Cell.LIQUID) {
+						mask |= 1 << (i * 4 + j);
+					}
+				}
+			}
+			sweptVoids = mask;
+		}
+		for (int i = 0; i <= a; i++) {
+			for (int j = 0; j <= b; j++) {
+				if ((i != 0 || j != 0) && (i != a || j != b) && (sweptVoids & 1 << (i * 4 + j)) != 0) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * One diagonal parkour landing: the columns between the take-off and (a, b)
+	 * cells away on the axes (sx, sz), and the landing itself, which the body
+	 * stands in with both its cells in plain air unless they hold the post it stops
+	 * beside. Story 7.16's review T8 orders the checks by what they cost: the reach
+	 * and the landing's own cells, then the void mask, then the band the landing
+	 * stands in, and only then the sweep; its rule asks come once every column is
+	 * cleared, and at the two levels the body's feet pass (review T9, as
+	 * {@link #gapsAllowed} asks a straight gap's).
+	 */
+	private void diagonalHop(int current, int x, int y, int z, int sx, int sz, int a, int b, double floor,
+			double takeOffRise, int plate) {
+		double offset = Math.hypot(a, b) + ParkourReach.takeOffBack(plate);
+		if (ParkourReach.charged(offset, false) > parkourReach) {
+			return;
+		}
+		int lx = x + a * sx;
+		int lz = z + b * sz;
+		int hx = a >= b ? sx : 0;
+		int hz = b >= a ? sz : 0;
+		if (landing(lx, y, lz) != y || !leafLanding(hx, hz, lx, y, lz) || !sweptVoid(x, y, z, sx, sz, a, b)) {
+			// Same level only: the floor under the landing is the take-off's own. And
+			// never a column: a jump lands where a body stands, not in rungs to hang in.
+			// A landing on a leaf alone is kept to the leaf's near edge, the hop's
+			// dominant axis choosing it (Story 7.16's Package A5). And no void column in
+			// the swept rectangle is no gap to fly, so the sweep is not read at all
+			// (Story 7.16's review T8).
+			return;
+		}
+		double band = 0;
+		boolean strip = false;
+		if (!parkourStand(lx, y, lz)) {
+			// A landing beside a post is kept to the band its posts leave toward the
+			// take-off (Story 7.16's Package A6), asked for only once the cell proves no
+			// place to stand: a post is not passable, so the two never hold at once.
+			var gap = postBand(lx, y, lz, hx, hz);
+			if (gap == null) {
+				return;
+			}
+			band = ParkourReach.bandOffset(gap, hx != 0 ? hx : hz);
+			strip = true;
+		} else if (!clear(lx, y, lz)) {
+			// Story 7.16's review T2: the body comes down in the landing's own column, so
+			// the two cells it stands in must be plain air, as the walked diagonal of the
+			// very same corner asks them. A top-half trapdoor's leaf (or any other faced
+			// cell) over the landing's feet is a plate the hop would land through. A
+			// landing beside a post keeps its post: that is Package A6's band, and
+			// postEnd already leaves it nothing but air and posts.
+			return;
+		}
+		if (!allowed(lx, y, lz)) {
+			return;
+		}
+		double rise = takeOffRise;
+		int walls = 0;
+		int platforms = 0;
+		int voids = 0;
+		// The columns the sweep clears, to ask the rule about once the hop stands.
+		int swept = 0;
+		for (int i = 0; i <= a; i++) {
+			for (int j = 0; j <= b; j++) {
+				if (i == 0 && j == 0 || i == a && j == b) {
+					continue;
+				}
+				int cx = x + i * sx;
+				int cz = z + j * sz;
+				double column;
+				if (fliesOver(cx, cz, y)) {
+					if (climbCell(cx, y, cz)) {
+						// A column to fly through: no jump.
+						return;
+					}
+					voids++;
+					column = ceilingRise(cx, cz, y, floor);
+				} else if (airThrough(cx, cz, y) && holds(cx, y - 1, cz)
+						&& y - 1 + grid.low(cx, y - 1, cz) <= floor + EPSILON) {
+					// The platform beside the line: ground as level as the floor the jump
+					// leaves, with air over it, is flown over as the hole itself is. It
+					// is the body's box that makes the diagonal a jump, not its corners.
+					platforms++;
+					column = ceilingRise(cx, cz, y, floor);
+				} else if (neoPillar(cx, y, cz) && j == 0 && ++walls <= 1 && allowed(cx, y, cz)) {
+					// The wall pillar beside the line: a full block whose face the body's
+					// box swings past, the one blocked column a neo clears. A leaf, a
+					// door, a post: no jump passes through one (Story 7.15's rule). The
+					// pillar must stand on the take-off's own row: Story 7.16's "R" refit,
+					// measured in ParkourReachIT's T7, found a pillar in the file the run
+					// goes down is jumped onto, not swung, so only the side pillar is a
+					// wall the body clears.
+					continue;
+				} else if (strip && fliesTheStrip(cx, y, cz, lx, lz, hx, hz)) {
+					// The strip the body lands in: its posts stand along the flight, and the
+					// box flies the gap it will walk on, as the Secretariat's diagonal reaches
+					// its window (Story 7.16's Package A6). The ceiling over it still caps.
+					platforms++;
+					column = ceilingRise(cx, cz, y, floor);
+				} else {
+					return;
+				}
+				if (column <= 0) {
+					return;
+				}
+				rise = Math.min(rise, column);
+				swept |= 1 << (i * 4 + j);
+			}
+		}
+		if (voids == 0) {
+			// A corner is no jump: where nothing is void under the line, the body walks
+			// the diagonal, and a hop priced as a jump would be the cheaper lie. The mask
+			// only promised a column could be void; the sweep is what found none.
+			return;
+		}
+		boolean rubs = walls > 0 || platforms > 0
+				&& (voids > 2 || airOrWater(lx + sx, lz, y - 1, y + 1) || airOrWater(lx, lz + sz, y - 1, y + 1));
+		if (rubs) {
+			// The margin the reach check leaves a line belongs to a body flying a clear
+			// one: columns of void on both sides, or ground beside it that the flight runs
+			// along onto ground beyond its landing. A pillar swung past, a line over three
+			// columns of void, or a landing hanging over the gap it has just crossed rubs
+			// the body's box on the obstacle's own face: the hop then costs its offset
+			// entire, and only a sprinting body has reach that far.
+			if (offset - EPSILON > parkourReach) {
+				return;
+			}
+		}
+		double apex = Math.min(rise, ceilingRise(lx, lz, y, floor));
+		if (apex <= 0 || !parkourReaches(lx, y, lz, floor, apex, offset + band, true)) {
+			return;
+		}
+		// The rule is the last word, on a flight the map and the reach already allow
+		// (Story 7.16's review T8): only the columns the sweep cleared, at the two
+		// levels the body's feet pass, y and y+1, as {@link #gapsAllowed} asks a
+		// straight gap's (review T9: the block over the head is a ceiling the arc
+		// reads, no feet level a rule stands on).
+		for (int bits = swept; bits != 0; bits &= bits - 1) {
+			int bit = Integer.numberOfTrailingZeros(bits);
+			int cx = x + (bit >> 2) * sx;
+			int cz = z + (bit & 3) * sz;
+			if (!allowed(cx, y, cz) || !allowed(cx, y + 1, cz)) {
+				return;
+			}
+		}
+		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
+		// A rubbing line keeps none of the touch credit, the raw offset the rule above
+		// charged it with; a clear one is replayed on the travel the reach check read.
+		recordHop(current, lx, y, lz, rubs ? offset : ParkourReach.charged(offset + band, false), apex, plate);
+	}
+
+	/**
+	 * @return whether the column beside a neo's line is the pillar its body swings
+	 *         past: a wall of {@link Cell#SOLID} full cubes, the course it stands
+	 *         in, over the whole height the body passes. A plate's leaf, a door, a
+	 *         post: the body's box hits them, no jump swings past one, and
+	 *         {@link Cell#BLOCKED} is no pillar either (Story 7.16's review T13):
+	 *         the grid reads it for what it has no model of, a cobweb, fire, lava,
+	 *         powder snow, a cactus, a closed fence gate, a chunk with no data, and
+	 *         the box rubs a hazard or swings through what was never measured. A
+	 *         real full cube reads SOLID, so this only lets go of the blocks that
+	 *         were never walls to stand against.
+	 */
+	private boolean neoPillar(int x, int y, int z) {
+		return fullCube(x, y, z) && fullCube(x, y + 1, z);
+	}
+
+	/**
+	 * @return whether the cell is one whole block: nothing of it is a floor to
+	 *         stand on, and its collision fills the cell to its top face
+	 */
+	private boolean fullCube(int x, int y, int z) {
+		return grid.cell(x, y, z) == Cell.SOLID && grid.low(x, y, z) >= 1 - EPSILON && grid.bottom(x, y, z) <= EPSILON;
+	}
+
+	/**
+	 * @param takeOff
+	 *            whether this is the column the body leaves: its own cells are
+	 *            passable, not air (a body hangs in a climbable block, and one
+	 *            stands in a door's leaf), which is all a jump needs under it
+	 * @param floor
+	 *            the world y of the top of the floor it leaves
+	 * @return how far above that floor the jump's apex rises passing this column,
+	 *         or a negative number when the column stops the arc: not air at the
+	 *         body's feet and head, water only in the row under them, or a wall,
+	 *         hazard or unknown block above them. Anything solid above the head, a
+	 *         block or a plate, is a ceiling the body passes under with all
+	 *         {@link ParkourReach#BODY} blocks of itself, which caps the apex
+	 *         (Story 7.16's head-hitter); a rung, which collides with nothing, caps
+	 *         nothing; and a capped apex is a jump only a sprinting body makes.
+	 */
+	private double arcRise(int x, int z, int y, double floor, boolean takeOff) {
+		if (takeOff) {
+			// The body's own column: it stands (or hangs, or presses) in it, and the
+			// floor under its feet is what it leaves, not what it flies over. A door
+			// leaf and a plate are no take-off: a jump leaves air, water or a rung.
+			if (!takesOffFrom(x, y, z) || !takesOffFrom(x, y + 1, z)) {
+				return -1;
+			}
+		} else if (!fliesOver(x, z, y)) {
+			// The hole: air at the body's feet and head over air or water under them. A
+			// floor at its feet level, a leaf's edge included, is nothing to fly over,
+			// and a leaf, a door or a post in the arc is a block it hits. A vine leaves
+			// its cell air and is flown over as a plain gap flies over it (Story 7.4).
+			return -1;
+		}
+		return ceilingRise(x, z, y, floor);
+	}
+
+	/**
+	 * @return whether a parkour jump leaves this cell: air, water, or the rung of a
+	 *         column, which is the one block a body hangs in and leaps out of
+	 *         (Story 7.16's climb jump).
+	 */
+	private boolean takesOffFrom(int x, int y, int z) {
+		var cell = grid.cell(x, y, z);
+		return cell == Cell.OPEN || cell == Cell.LIQUID || cell.passable() && grid.climbable(x, y, z);
+	}
+
+	/**
+	 * The same as what {@link #arcRise} answers about the block above the body's
+	 * head, for a column the body only ever reaches at {@code level}: a landing
+	 * holds a floor under its feet, which is the jump's purpose and nothing to fly
+	 * over, so its walls are not asked for, only its ceiling.
+	 */
+	private double ceilingRise(int x, int z, int level, double floor) {
+		// What hangs above the head: a block a body rises past freely (air, and a rung
+		// of a ladder or vine, which holds no collision of its own), one that stops the
+		// arc (a wall, a post, water, no data), or the ceiling of a head-hitter, which
+		// the body passes under with all ParkourReach.BODY blocks of itself and so caps
+		// the apex. Story 7.16's review T6: water over the head is no free sky, the
+		// Decision lets a hop cross water only below the level it leaves.
+		int over = level + 2;
+		var ceiling = grid.cell(x, over, z);
+		if (ceiling == Cell.OPEN || ceiling == Cell.EDGE && grid.climbable(x, over, z)) {
+			return ParkourReach.APEX;
+		}
+		if (ceiling == Cell.BLOCKED || ceiling == Cell.POST || ceiling == Cell.LIQUID) {
+			return -1;
+		}
+		double cap = over + grid.bottom(x, over, z) - floor - ParkourReach.BODY;
+		if (cap < ParkourReach.APEX - EPSILON) {
+			// A capped apex is a head-hitter, and ParkourReachIT landed none of them at
+			// a walking pace: the body has no run to clear the ceiling with.
+			return jumpsUnderACeiling ? cap : -1;
+		}
+		return ParkourReach.APEX;
+	}
+
+	/**
+	 * Whether the arc of the hop to this landing reaches it and stands the body on
+	 * it: the one law of {@link ParkourReach}, which {@code PathWalker} replays
+	 * with the numbers {@link #recordHop} keeps (Story 7.16's review, W1). A capped
+	 * apex flies for less time, and reach grows with the square root of the apex
+	 * (flight time does), so the jump covers {@link ParkourReach#REACH} times that
+	 * factor at full height and less under a ceiling; a landing raised over the
+	 * floor takes its rise off the flight too, since the arc falls past the lip's
+	 * height before it can land (Story 7.16's "R" refit, {@code ParkourReachIT}'s
+	 * ledge rows); and the landing's top stays {@link ParkourReach#LANDING_MARGIN}
+	 * below the apex, the body landing on the way down (both measured by Story
+	 * 7.16's {@code ParkourReachIT}).
+	 *
+	 * @param travel
+	 *            the landing's cell distance from the take-off's, planar, plus what
+	 *            {@link ParkourReach#bandOffset} adds for a post band; a line that
+	 *            rubs an obstacle's face is refused for its raw offset above, which
+	 *            is where that stricter rule lives
+	 * @param diagonal
+	 *            whether this is a diagonal hop's landing, which the press seam's
+	 *            second word also judges (Story 7.16's SEAM): a capped arc flown
+	 *            onto a raised lip off both axes has only the ticks it really has
+	 *            to cross it, and a landing beyond them is one the walker grazes
+	 *            and falls
+	 * @return whether the arc reaches the landing and stands the body on it
+	 */
+	private boolean parkourReaches(int x, int y, int z, double floor, double apex, double travel, boolean diagonal) {
+		double lip = (y - 1) + grid.low(x, y - 1, z);
+		double shelf = ParkourReach.shelf(apex, lip, floor);
+		double charged = ParkourReach.charged(travel, false);
+		// ParkourReachIT's 0.70-headroom rows measured it from both ends: onto a lip
+		// half a block up 2 cells out the body lands (1.92 cells of carry), and the
+		// same
+		// jump aimed 3 cells out over a 2.5-deep void, or diagonally onto a window's
+		// (2,2) corner, falls short. A landing above the capped apex is clamped to it:
+		// the margin below refuses it, the way the flat law did.
+		return ParkourReach.lands(apex, lip, floor) && ParkourReach.reaches(parkourReach, apex, shelf, charged)
+		// Story 7.16's SEAM: a body flying a head-hitter's capped arc onto a raised
+		// lip spends its ticks, and it lets go of the ground only at the seam
+		// PathWalker presses at, not at the cell's centre the reach charges from. The
+		// square-root law reads that flight as a full apex's; this second word counts
+		// the ticks the capped arc really has and refuses what the walker could never
+		// fly - the Secretariat's (2,-1) window corner, where the arc grazes the sill
+		// and the body falls. A capped arc onto a lip half a block up is judged twice:
+		// seamReaches counts the ticks its flight has, and arcCoversLip asks how high
+		// it still is when the box reaches the lip - the corner misses its ledge by
+		// three hundredths, and only the height word takes that offer away. Both only
+		// ever take offers away, so the walk (which replays the looser law at shelf 0)
+		// still makes every hop the search keeps. A straight lip is left to the
+		// square-root law, which ParkourReachIT calibrated from the body's own
+		// measured landings (its sill-band row reaches 1.75 of that 1.92 and lands);
+		// the seam words are for the diagonal's corner, where the box rides the lip's
+		// edge and the arc has none of these ticks to spare.
+				&& (!diagonal || ParkourReach.seamReaches(parkourReach, apex, shelf, charged)
+						&& ParkourReach.arcCoversLip(parkourReach, apex, shelf, charged));
+	}
+
+	/**
+	 * Keeps a parkour hop's two numbers for {@code PathWalker}: what the flight was
+	 * charged and the apex it rose to, so the walk asks the same
+	 * {@link ParkourReach#reaches} at the pace its body walks now (Story 7.16's
+	 * review, W1). Call it right after the {@link #relax} that offers the hop: it
+	 * records only where that relax really adopted it, so a hop a cheaper one later
+	 * replaces never leaves its numbers behind.
+	 *
+	 * @param charged
+	 *            the distance the flight carries: {@link ParkourReach#charged} of
+	 *            the landing's travel, or the raw cell offset for a line that rubs
+	 *            an obstacle's face, which keeps none of the touch credit
+	 * @param apex
+	 *            how far above the floor the arc rose, which a ceiling caps
+	 * @param plate
+	 *            the take-off's leaf-plate side, {@link #takeOffPlate} (Story
+	 *            7.16's review, W5)
+	 */
+	private void recordHop(int current, int x, int y, int z, double charged, double apex, int plate) {
+		int id = idOf(x, y, z);
+		if (parent[id] == current && move[id] == PathMove.PARKOUR.ordinal()) {
+			hopCharged[id] = charged;
+			hopApex[id] = apex;
+			hopPlate[id] = (byte) plate;
+		}
+	}
+
+	/**
+	 * @return whether the column is air or water at every level from {@code from}
+	 *         to {@code to}: a body flies through air and over water, and through
+	 *         nothing else.
+	 */
+	private boolean airOrWater(int x, int z, int from, int to) {
+		for (int level = from; level <= to; level++) {
+			var cell = grid.cell(x, level, z);
+			if (cell != Cell.OPEN && cell != Cell.LIQUID) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether the column is plain air at both of the body's levels, feet
+	 *         and head: a hop flies through air, and Story 7.16's review T6 takes
+	 *         water out of the cells its body passes through, leaving it for the
+	 *         row under its feet alone (see {@link #fliesOver}).
+	 */
+	private boolean airThrough(int x, int z, int y) {
+		return grid.cell(x, y, z) == Cell.OPEN && grid.cell(x, y + 1, z) == Cell.OPEN;
+	}
+
+	/**
+	 * @return whether the body flies this column of the arc at the take-off's level
+	 *         {@code y}: air at its feet and head, air or water in the row under
+	 *         them (Story 7.16's review T6). The Decision of Story 7.16 lets a hop
+	 *         cross the water below the level it leaves, the Jardin's pond among
+	 *         them, and nothing else: a column wet at the body's own levels is a
+	 *         pool it swims out of, which is Story 7.17's, not a gap it flies over,
+	 *         and one whose row under the feet holds neither air nor water has a
+	 *         floor to spring from, so it is nothing to clear.
+	 */
+	private boolean fliesOver(int x, int z, int y) {
+		if (!airThrough(x, z, y)) {
+			return false;
+		}
+		var under = grid.cell(x, y - 1, z);
+		return under == Cell.OPEN || under == Cell.LIQUID;
+	}
+
+	/**
+	 * @return whether the n gap columns after (x, z) along (dx, dz) are air or
+	 *         water at every level from {@code from} to {@code to}
+	 */
+	private boolean gapsClear(int x, int z, int dx, int dz, int n, int from, int to) {
+		for (int k = 1; k <= n; k++) {
+			if (!airOrWater(x + k * dx, z + k * dz, from, to)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether a jump crosses free faces into the column (nx, nz) from (x,
+	 *         z) at every level from {@code from} to {@code to}: the source's
+	 *         {@code exit} face and the target's {@code entry} one. Unlike
+	 *         {@link #crosses} the face ahead of the body is not asked for: a
+	 *         jumping body lands in the column and stops there, so a leaf on its
+	 *         far edge is a trapdoor the body lands under rather than one its
+	 *         momentum carries it into (Story 7.16's Jardin bank). The levels asked
+	 *         for are the body's feet and head, so a landing one level up includes
+	 *         its own support cell: a leaf standing on the edge the body enters
+	 *         through refuses it head-on, and the near edge Story 7.16's Package A5
+	 *         accepts ({@link #leafLanding}) is that edge. The plain gap jump asks
+	 *         no landing face and judges its leaf by {@link #leafLanding} alone. No
+	 *         map case needs an up-landing on a leaf's near edge, and it is left
+	 *         refused.
+	 */
+	private boolean entersFree(int x, int z, int nx, int nz, int exit, int entry, int from, int to) {
+		for (int level = from; level <= to; level++) {
+			if ((grid.faces(x, level, z) & exit) != 0 || (grid.faces(nx, level, nz) & entry) != 0) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -1149,12 +2290,12 @@ final class AStarSearch {
 	 *         is open above it is left to the caller
 	 */
 	private int landing(int x, int y, int z) {
-		if (grid.cell(x, y, z).floor()) {
+		if (holds(x, y, z)) {
 			return y + 1;
 		}
 		for (int level = y - 1; level >= y - 1 - MAX_DROP; level--) {
 			var cell = grid.cell(x, level, z);
-			if (cell.floor()) {
+			if (holds(x, level, z)) {
 				return level + 1;
 			}
 			if (cell != Cell.OPEN) {
@@ -1192,14 +2333,14 @@ final class AStarSearch {
 
 	/**
 	 * @return whether one of the n gap columns after (x, z) along (dx, dz) has a
-	 *         floor (a {@link Cell#SOLID} or {@link Cell#SCAFFOLD} block, see
-	 *         {@link Cell#floor()}) at {@code level}: a body could stand in it at
-	 *         the landing level, so walking off the edge drops there and there is
-	 *         no gap to jump
+	 *         floor at {@code level}: a {@link Cell#SOLID} or {@link Cell#SCAFFOLD}
+	 *         block, or the edge of a leaf a body stands on (see {@link #holds}):
+	 *         it could stand there at the landing level, so walking off the edge
+	 *         drops there and there is no gap to jump
 	 */
 	private boolean gapHasFloor(int x, int z, int dx, int dz, int n, int level) {
 		for (int k = 1; k <= n; k++) {
-			if (grid.cell(x + k * dx, level, z + k * dz).floor()) {
+			if (holds(x + k * dx, level, z + k * dz)) {
 				return true;
 			}
 		}
@@ -1266,7 +2407,83 @@ final class AStarSearch {
 	}
 
 	private boolean standable(int x, int y, int z) {
-		return grid.cell(x, y - 1, z).floor() && grid.cell(x, y, z).passable() && grid.cell(x, y + 1, z).passable();
+		return holds(x, y - 1, z) && grid.cell(x, y, z).passable() && grid.cell(x, y + 1, z).passable();
+	}
+
+	/**
+	 * @return whether a parkour jump lands on the cell: a body stands there (see
+	 *         {@link #standable}), never in the rungs of a column, which a climb
+	 *         move enters and a landing never does, and never in a doorway, whose
+	 *         leaf a body squeezes through on a walk and takes off from on no jump.
+	 *         The cell of a plate is a landing all the same: a body stands in the
+	 *         air it leaves.
+	 */
+	private boolean parkourStand(int x, int y, int z) {
+		return standable(x, y, z) && !climbCell(x, y, z) && grid.cell(x, y, z) != Cell.DOOR
+				&& grid.cell(x, y + 1, z) != Cell.DOOR;
+	}
+
+	/**
+	 * Whether the block holds a body up: a {@link Cell#floor()}, or the plate of an
+	 * open trapdoor leaf, whose top edge one stands on and walks along (Story
+	 * 7.16's decision, which supersedes Story 7.15's reading of a leaf as no floor
+	 * wherever the two meet). Never the rung of a ladder or a vine: a body hangs in
+	 * those, it does not stand on them, and {@link BlockModel} gives them the same
+	 * box as a leaf.
+	 */
+	private boolean holds(int x, int y, int z) {
+		return holds(grid, x, y, z);
+	}
+
+	/** The same, for a grid that is not this search's (see {@link #settle}). */
+	private static boolean holds(CellGrid grid, int x, int y, int z) {
+		var cell = grid.cell(x, y, z);
+		return cell.floor() || cell == Cell.EDGE && !grid.climbable(x, y, z);
+	}
+
+	/**
+	 * Whether a hop's landing stands on the support it is given. A real floor under
+	 * its feet is one. The leaf of an open trapdoor with no floor below the body is
+	 * one only when it is nailed to the cell's edge the body came from, along the
+	 * axis the hop travels: standing on the leaf's top edge is what the jump
+	 * reaches, and it is the same reading as the one a body walks along a leaf row
+	 * with. On an equal diagonal, whose direction is as far on both axes, either of
+	 * the two near edges serves. A far or a side leaf is nothing to land on, the
+	 * body would hang over the gap it has just crossed: it is a landing only if the
+	 * cell just beyond it along that axis holds a real floor as high as the
+	 * landing's own feet, which catches the overshoot (Story 7.16's Jardin bank,
+	 * whose landing's leaf faces away from the pond and whose landing opens on
+	 * mycelium at the feet level). Callers have already asked {@link #holds}, so a
+	 * climb cell's rung, which holds nobody up, is never a support (Story 7.16's
+	 * Package A5).
+	 */
+	private boolean leafLanding(int dx, int dz, int lx, int ly, int lz) {
+		if (grid.cell(lx, ly - 1, lz).floor()) {
+			return true;
+		}
+		int near = dx != 0 && dz != 0 ? BlockModel.face(-dx, 0) | BlockModel.face(0, -dz) : BlockModel.face(-dx, -dz);
+		if ((grid.faces(lx, ly - 1, lz) & near) != 0) {
+			return true;
+		}
+		return caught(dx, dz, lx, ly, lz);
+	}
+
+	/**
+	 * @return whether the cell beyond {@code (lx, ly, lz)} along {@code (dx, dz)}
+	 *         (either of the two, on a diagonal) holds a real floor as high as the
+	 *         landing's feet: the ground the overshoot stands on (see
+	 *         {@link #leafLanding})
+	 */
+	private boolean caught(int dx, int dz, int lx, int ly, int lz) {
+		return dx != 0 && floored(lx + dx, ly, lz) || dz != 0 && floored(lx, ly, lz + dz);
+	}
+
+	/**
+	 * @return whether {@code (x, y - 1, z)} is a real floor whose top reaches
+	 *         {@code y}: ground a body stands on at that level
+	 */
+	private boolean floored(int x, int y, int z) {
+		return grid.cell(x, y - 1, z).floor() && y - 1 + grid.high(x, y - 1, z) + EPSILON >= y;
 	}
 
 	private boolean allowed(int x, int y, int z) {
@@ -1291,13 +2508,23 @@ final class AStarSearch {
 
 	private void relax(int current, int x, int y, int z, PathMove how, double cost) {
 		int id = idOf(x, y, z);
-		if ((flags[id] & CLOSED) != 0 || !allowed(id)) {
+		if (!allowed(id)) {
 			return;
 		}
 		double candidate = g[current] + cost + extra[id];
 		if (candidate < g[id]) {
+			// Story 7.16's PF-4a: a cheaper way has reached a node the search had
+			// already expanded. A ceiling-capped flight prices itself under the
+			// heuristic's floor, so the first path found to a node can be dearer than
+			// a later one; re-opening the node lets that better way propagate and its
+			// successors be relaxed again, rather than leaving the dearer one closed.
+			// With an admissible heuristic this branch never fires, so the reopen costs
+			// nothing where the search was already optimal. It is kept under the weight
+			// (PF-3): it can only drive the returned cost down, so the ≤ weight bound
+			// still holds and a capped arc's shortcut is not lost to the inflation.
+			flags[id] &= ~CLOSED;
 			g[id] = candidate;
-			f[id] = candidate + h[id];
+			f[id] = candidate + weight * h[id];
 			parent[id] = current;
 			move[id] = (byte) how.ordinal();
 			if (heapIndex[id] < 0) {
@@ -1316,13 +2543,64 @@ final class AStarSearch {
 	}
 
 	/**
-	 * Octile distance on the horizontal plane, at the cheapest cost per block: no
-	 * move costs less.
+	 * The horizontal distance on the octile metric — a straight block is one, a
+	 * diagonal {@link #DIAGONAL_COST} — at {@link #cheapest}, the fastest cost per
+	 * block any move of this pace reaches. No uncapped way to the goal costs less
+	 * time than this: a walk of the ground it needs costs at least its octile
+	 * distance at {@link #scale} or {@link #chainScale}, a full flight less but
+	 * never cheaper per octile-block than {@link #cheapest} (Story 7.16's PF-1).
+	 * The search re-opens a node a cheaper way reaches, which covers the one edge
+	 * that does break the bound, a flight a ceiling caps (Story 7.16's PF-4a). This
+	 * value itself is never weighted: the priority inflates it to
+	 * {@code g + weight ·
+	 * h}, where {@code weight} is the search's own factor (default
+	 * {@link #WEIGHT}), and because {@code h} is this admissible bound the weighted
+	 * search returns a path within {@code weight} of the cheapest. Keeping
+	 * {@code h} raw lets the admissibility test check it directly.
 	 */
 	private double heuristic(int x, int z) {
-		int dx = Math.abs(x - gx);
-		int dz = Math.abs(z - gz);
-		return (Math.max(dx, dz) + OCTILE * Math.min(dx, dz)) * cheapest;
+		double dx = Math.abs(x - gx);
+		double dz = Math.abs(z - gz);
+		return (Math.max(dx, dz) + (DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;
+	}
+
+	/**
+	 * Whether a walked block from (x, y, z) along (dx, dz) is run at the chained
+	 * sprint-jump speed: only {@link Pace#FASTEST} chains, and only along a
+	 * straight stretch the body would sprint-jump its whole length of — same floor
+	 * level, {@link #CHAIN_REACH} blocks clear ahead with room over the head for
+	 * the jump (feet, head and feet+2 open), no column or door to break the stride.
+	 * It is read from the ground the move sees, not the route taken to reach it:
+	 * the same test {@link fr.nekotine.core.navigation.PathWalker} drives its
+	 * sprint-jump by, given as a property of the move (Story 7.16's PF-2). A
+	 * diagonal needs both the cells its box sweeps beside it clear as well.
+	 */
+	private boolean chained(int x, int y, int z, int dx, int dz) {
+		if (!chains) {
+			return false;
+		}
+		int steps = (int) Math.ceil(CHAIN_REACH);
+		for (int s = 0; s < steps; s++) {
+			int nx = x + dx * s;
+			int nz = z + dz * s;
+			if (!chainedCell(nx, y, nz)) {
+				return false;
+			}
+			if (dx != 0 && dz != 0 && (!chainedCell(nx + dx, y, nz) || !chainedCell(nx, y, nz + dz))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @return whether (x, y, z) is a block of a chain-jumpable stretch: an open
+	 *         floor the body stands on with its head and the room a jump needs
+	 *         above it all clear air, so nothing breaks its stride along the way
+	 */
+	private boolean chainedCell(int x, int y, int z) {
+		return grid.cell(x, y, z) == Cell.OPEN && grid.cell(x, y + 1, z) == Cell.OPEN
+				&& grid.cell(x, y + 2, z) == Cell.OPEN && holds(x, y - 1, z);
 	}
 
 	private Result path(int last, boolean reached, int expanded) {
@@ -1334,6 +2612,9 @@ final class AStarSearch {
 		var py = new int[length];
 		var pz = new int[length];
 		var moves = new PathMove[length];
+		var charged = new double[length];
+		var apex = new double[length];
+		var plate = new int[length];
 		int i = length;
 		for (int id = last; id >= 0; id = parent[id]) {
 			i--;
@@ -1341,8 +2622,13 @@ final class AStarSearch {
 			py[i] = ys[id];
 			pz[i] = zs[id];
 			moves[i] = MOVES[move[id]];
+			if (moves[i] == PathMove.PARKOUR) {
+				charged[i] = hopCharged[id];
+				apex[i] = hopApex[id];
+				plate[i] = hopPlate[id];
+			}
 		}
-		return new Result(px, py, pz, moves, reached, expanded, g[last]);
+		return new Result(px, py, pz, moves, charged, apex, plate, reached, expanded, g[last]);
 	}
 
 	// Nodes
@@ -1365,6 +2651,9 @@ final class AStarSearch {
 		f[id] = Double.POSITIVE_INFINITY;
 		h[id] = heuristic(x, z);
 		parent[id] = -1;
+		hopCharged[id] = 0;
+		hopApex[id] = 0;
+		hopPlate[id] = 0;
 		heapIndex[id] = -1;
 		return id;
 	}
@@ -1381,6 +2670,9 @@ final class AStarSearch {
 		parent = Arrays.copyOf(parent, size);
 		move = Arrays.copyOf(move, size);
 		flags = Arrays.copyOf(flags, size);
+		hopCharged = Arrays.copyOf(hopCharged, size);
+		hopApex = Arrays.copyOf(hopApex, size);
+		hopPlate = Arrays.copyOf(hopPlate, size);
 		heapIndex = Arrays.copyOf(heapIndex, size);
 	}
 
