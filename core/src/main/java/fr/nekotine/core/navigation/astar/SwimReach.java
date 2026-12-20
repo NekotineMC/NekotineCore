@@ -246,6 +246,39 @@ public final class SwimReach {
 	public static final int AIR_GAIN_PER_TICK = 4;
 
 	/**
+	 * The most levels a body standing in water may rise to reach its column's
+	 * surface, and the climb a walk measures its breath against: the tighter of two
+	 * bounds. Package S3's water settle rule of the search leaves a column deeper
+	 * than it to the dry rules, so no path crosses it; package W3's breath guard
+	 * ({@code PathWalker.BREATH_GUARD}) counts the tallest climb a path can plan
+	 * with it.
+	 *
+	 * <p>
+	 * Half a breath of swim: a walked body holds jump and rises
+	 * {@link #RISE_WALK_SPEED} blocks a tick, and a head under loses
+	 * {@link #AIR_LOSS_PER_TICK} of its {@link #AIR_MAX} ticks of air a tick, so
+	 * one breath carries it {@code RISE_WALK_SPEED · AIR_MAX / AIR_LOSS_PER_TICK} =
+	 * 39 blocks. Half of that is kept, which is the margin a bank exit keeps for
+	 * the swim out: {@code PathWalker}'s exit bound is
+	 * {@code AIR_MAX / AIR_LOSS_PER_TICK / 2} = 150 ticks, and 150 of this rise is
+	 * 19 blocks — a body that spent half its breath reaching the surface keeps the
+	 * other half to breathe on.
+	 *
+	 * <p>
+	 * And the reach of the world the search reads: a default finder sees only
+	 * {@link AStarPathFinder#DEFAULT_MARGIN} (16) blocks above the higher of the
+	 * start and goal (see {@link AStarPathFinder#find}), and a surface cell's head
+	 * stands one block above its feet, so a rise of more than 15 levels could never
+	 * see its surface: the cap below is that, the tighter of the two. It assumes
+	 * the default finder; one built with a smaller {@code margin} reads less of the
+	 * world, so the surface it can reach shrinks to match — a rise that would land
+	 * above that finder's shorter snapshot sees its cells as blocked (never a
+	 * surface) and is left unreachable, never routed to a half-read pool.
+	 */
+	public static final int MAX_RISE = Math.min((int) (RISE_WALK_SPEED * AIR_MAX / AIR_LOSS_PER_TICK / 2),
+			AStarPathFinder.DEFAULT_MARGIN - 1);
+
+	/**
 	 * How far below a bank's track point the walker dips its feet before it rides
 	 * the wall kick up (Story 7.17's Package W0b), measured by package M1c on the
 	 * walked bank rows: {@code PathWalker.exitDrive} ends the sink at the bank

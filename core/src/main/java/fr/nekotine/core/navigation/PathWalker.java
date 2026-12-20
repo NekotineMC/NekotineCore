@@ -71,11 +71,37 @@ import org.bukkit.inventory.EquipmentSlot;
  * face and onto the bank, retrying a rise that gains nothing, ending the walk
  * STUCK after as many failed tries as {@link SwimReach#EXIT_TRIES} counts or
  * once the manoeuvre outlasts {@link #EXIT_TICKS} armed ticks, and handing the
- * drive back the moment the body stands dry or finds a climb (Story 7.17's
- * Package W0b). Beyond that the walker does no more for water: it never closes
- * doors, teleports or sets velocity; on a climbable block standing above the
- * next point of its own path it releases its keys and the body slides down
- * until it first lands: the body's own physics move it.
+ * drive back the moment the body stands dry, finds a climb, or is flung past
+ * {@link #OFF_PATH_DISTANCE} from its own track (Story 7.17's Package W0b). And
+ * a body whose breath runs out under the surface - eyes under it with no more
+ * than {@link #BREATH_GUARD} ticks of air left, the breath the tallest rise a
+ * path plans costs to swim - is driven for its head instead of its walk: the
+ * tick holds jump and gives up sprint over whatever the drive had chosen, and a
+ * dip still sinking is turned into its rise on that tick, so the body climbs to
+ * breathe rather than finish a sink it has no breath for (Story 7.17's Package
+ * W3). A body that reports {@link Body#FULL_AIR} whatever happens - the dry
+ * answer of {@link Body}, which a body tracking no breath gives - is never
+ * guarded: it keeps W0's hold and W0b's bounds, which end the walk on their
+ * own. Beyond that the walker does no more for water: it never closes doors,
+ * teleports or sets velocity; on a climbable block standing above the next
+ * point of its own path it releases its keys and the body slides down until it
+ * first lands: the body's own physics move it.
+ *
+ * <p>
+ * Water is where a body most easily leaves its walk without noticing, and a
+ * walker walking to a goal takes the leaving itself as the signal to search
+ * again: a body that stands - or floats, since Package W2's bob stands in place
+ * of the ground - further than {@link #OFF_PATH_DISTANCE} blocks from the
+ * stretch of track it is driving is somewhere else than its path says, and the
+ * walker asks its finder afresh from where the body actually is, once per
+ * straying. Until that search lands the old path is neither driven nor counted
+ * against the stuck delay - a distance watchdog would else report STUCK on the
+ * very fall, push or teleport the search was asked to answer - and the body
+ * coasts with its keys released, W0's held jump kept while the water stands
+ * deep enough to swim. A search that fails leaves the walk with a track the
+ * body is not on, and ends it {@link WalkStatus#STUCK} like a failed first one;
+ * an armed bank exit is no shelter either, and disarms before a body flung past
+ * the distance (Story 7.17's Package W3, review W3).
  *
  * <h2>Pace</h2>
  *
@@ -364,7 +390,10 @@ import org.bukkit.inventory.EquipmentSlot;
  * no neutral tick and without restarting its stuck delay. While a newer goal is
  * being searched, the end of the old path is neither an arrival nor stuck. A
  * failed search keeps the old path, or reports {@link WalkStatus#STUCK} when
- * there is none.
+ * there is none - save the one asked because the body strayed off its track,
+ * which ends the walk however the path is held: the path it would keep is the
+ * stray the search was asked to answer (Story 7.17's Package W3, see Tick
+ * above).
  *
  * <p>
  * The same world and inputs give the same walk. Main thread only:
@@ -466,6 +495,48 @@ public final class PathWalker {
 	private static final int EXIT_TICKS = SwimReach.AIR_MAX / SwimReach.AIR_LOSS_PER_TICK / 2;
 
 	/**
+	 * How much slack {@link #BREATH_GUARD} adds to the bare climb it covers (Story
+	 * 7.17's Package W3), in ticks. A body told to rise is not rising at
+	 * {@link SwimReach#RISE_WALK_SPEED} on the tick it is told: it comes out of a
+	 * dip of {@link SwimReach#EXIT_DIP} through the pose and the surface bob, and
+	 * the meter drains a tick only while the head stays under, so the clock and the
+	 * climb never start together. Fifteen: a tenth of {@link SwimReach#AIR_MAX},
+	 * two blocks of this rise. Provisional, like {@link SwimReach#EXIT_DIP}, until
+	 * package W4's swim rows re-pin it against a measured drown.
+	 */
+	private static final int BREATH_GUARD_MARGIN = 15;
+
+	/**
+	 * The air, in ticks, at which a body under water is driven for its head and not
+	 * for its walk: it holds jump and gives up sprint, whatever else the tick had
+	 * chosen, and a bank dip still sinking turns into its rise at once (Story
+	 * 7.17's Package W3, see {@link #breathless()}).
+	 *
+	 * <p>
+	 * What the tallest climb a path plans costs to swim, plus
+	 * {@link #BREATH_GUARD_MARGIN}. That climb is {@link SwimReach#MAX_RISE} levels
+	 * - 15, the tighter of half a breath of rise and the reach of the world a
+	 * default finder reads, derived there - which a walked body's held jump crosses
+	 * at {@link SwimReach#RISE_WALK_SPEED}, 0.131 of a block a tick: 15 / 0.131 =
+	 * 114.5, 115 ticks, and the meter loses {@link SwimReach#AIR_LOSS_PER_TICK} a
+	 * tick, so 130 with the margin. A body under water with less left cannot also
+	 * make the climb its walk is asking of it and must be sent up on its own; with
+	 * more it keeps its drive, its bank exit, and their bounds -
+	 * {@link #EXIT_TICKS} of 150 armed ticks, and
+	 * {@link SwimReach#AIR_GAIN_PER_TICK} refills four times faster than the drain
+	 * once the head clears.
+	 *
+	 * <p>
+	 * The read is the body's own: {@link Body#isUnderWater()} and
+	 * {@link Body#getRemainingAir()}. {@link Body}'s defaults answer dry and at
+	 * {@link Body#FULL_AIR}, so a body that tracks no breath is never guarded here
+	 * - it keeps W0's hold and W0b's exit, which end the walk STUCK on
+	 * {@link #EXIT_TICKS} or {@link SwimReach#EXIT_TRIES} whatever the meter says.
+	 */
+	public static final int BREATH_GUARD = (int) Math.ceil(SwimReach.MAX_RISE / SwimReach.RISE_WALK_SPEED)
+			+ BREATH_GUARD_MARGIN;
+
+	/**
 	 * How many rise ticks without a gain of {@link #EXIT_RISE_GAIN} call a rise
 	 * failed (Story 7.17's Package W0b): a rise that does not sustain the measured
 	 * climb within six ticks is failed. M1b measured the rise at about a
@@ -503,6 +574,33 @@ public final class PathWalker {
 
 	/** How far the goal must move from the last searched goal to search again. */
 	public static final double RESEARCH_DISTANCE = 1;
+
+	/**
+	 * How far, in blocks, the body may stand from the stretch of track it is
+	 * driving before the walk is taken for a stray, and a walker that walks to a
+	 * goal searches again from where the body actually is (Story 7.17's Package W3,
+	 * see {@link #offPath} and {@link #distanceToTrack}, which is what this
+	 * measures).
+	 *
+	 * <p>
+	 * Four, one past the deepest drop a path plans at all: the search caps a stride
+	 * at 3 blocks down (its {@code AStarSearch.MAX_DROP}), and the arc a body flies
+	 * off such an edge, or off a leaf's plate whose seam the flight from carries
+	 * the body some three and a half blocks, lands wide of the straight chord
+	 * between the two points - up to about two blocks wide for a walked drop, more
+	 * for a body with speed on it. A knockback of the size the integration rows
+	 * push with, a sprint run settling against a wall its line turns, a bob on a
+	 * surface float, and the few tenths a refused leap leaves the body short of its
+	 * take-off all stay inside four. Beyond it stands ground no planned step of
+	 * this path reaches: a fall off the walk's own edge, a swept-away swimmer, a
+	 * teleport - the Vi6 bot left walking the shore of a pond it had been dropped
+	 * into, and reporting STUCK for it.
+	 *
+	 * <p>
+	 * Wide on purpose: a false stray costs a search and a tick of coasting, where a
+	 * missed one costs the walk.
+	 */
+	public static final double OFF_PATH_DISTANCE = 4;
 
 	/**
 	 * How many path points past the current one the walker looks at for a straight
@@ -1129,6 +1227,16 @@ public final class PathWalker {
 	private Landed pending;
 
 	/**
+	 * Whether a search is running because the body strayed off its track: one per
+	 * straying, set once that search has actually started - a finder that throws
+	 * synchronously sets nothing - and held until the search lands and its path is
+	 * adopted, or the walk is given up (Story 7.17's Package W3, see
+	 * {@link #offPath}). While it is set the track the walker holds drives nothing
+	 * and counts nothing toward the stuck delay.
+	 */
+	private boolean offPathPending;
+
+	/**
 	 * Whether the body has stood on the ground since this walk started: a walk that
 	 * starts up a climbable column slides down it until the first such tick.
 	 */
@@ -1294,8 +1402,19 @@ public final class PathWalker {
 		if (pending != null && !midFlight) {
 			var result = pending;
 			pending = null;
-			if (!take(result, location) && track == null) {
-				return finish(WalkStatus.STUCK);
+			// Whether this is the answer to a stray: the walk the body was on is not the
+			// one it stands in, so a search that brings nothing back leaves the walker
+			// holding a track it cannot walk, and the walk ends as a failed first search
+			// does (Story 7.17's Package W3).
+			boolean strayed = offPathPending;
+			if (!take(result, location)) {
+				if (track == null || strayed) {
+					return finish(WalkStatus.STUCK);
+				}
+			} else if (strayed) {
+				// The track the body stands on, at last: the watchdog starts on a fresh
+				// budget, as it does when the bank exit hands its body back.
+				stall = 0;
 			}
 		}
 		if (track == null) {
@@ -1362,6 +1481,30 @@ public final class PathWalker {
 			return finish(WalkStatus.STUCK);
 		}
 		if (exit != Exit.KEYS) {
+			if (offPathPending) {
+				// Story 7.17's Package W3: the body left its track and the search that
+				// would bring it back runs. The track it holds drives nothing and is
+				// counted for nothing toward the stuck delay: a distance watchdog would
+				// report STUCK on exactly the fall, push or teleport this search was asked
+				// to answer, which is the bot standing in its pond. The wait is bounded by
+				// the finder rather than by ticks: AStarPathFinder spends its node budget
+				// and then completes the future one way or the other, and the answer lands
+				// on the take above (review W3).
+				strayKeys(location);
+				return status;
+			}
+			if (offPath(location)) {
+				// Past the furthest deviation a walk of this path explains: ask once, from
+				// where the body stands, for a walk that reaches the goal from there. The
+				// old path is kept until the new one lands. The flag is set after the ask
+				// rather than before it: a finder that throws out of find synchronously
+				// leaves no coast behind on a search that never started, only this tick's
+				// throw, and the next tick reads the straying afresh (review W3).
+				search();
+				offPathPending = true;
+				strayKeys(location);
+				return status;
+			}
 			boolean advanced = cursor > furthest;
 			if (advanced) {
 				furthest = cursor;
@@ -2380,6 +2523,7 @@ public final class PathWalker {
 		exitRising = false;
 		exitTicks = 0;
 		exitTries = 0;
+		offPathPending = false;
 		previous = null;
 	}
 
@@ -2424,6 +2568,7 @@ public final class PathWalker {
 		trackGoal = null;
 		searching = false;
 		pending = null;
+		offPathPending = false;
 		previous = null;
 	}
 
@@ -2464,6 +2609,94 @@ public final class PathWalker {
 		if (searchedGoal == null || distance(goal, searchedGoal) >= RESEARCH_DISTANCE) {
 			search();
 		}
+	}
+
+	/**
+	 * Whether the body has left the walk it was given, and a walker that owns a
+	 * finder must search again from where the body stands (Story 7.17's Package
+	 * W3).
+	 *
+	 * <p>
+	 * Only a walk to a goal is asked: a followed path comes from the caller, who
+	 * holds the finder, and the walker has nothing to re-search with. Never while a
+	 * search is in flight or a result waits to be adopted - one per straying, and
+	 * the episode is the {@link #offPathPending} flag this question refuses to
+	 * re-ask. Never in the air: a body off the ground is flying the leap, drop or
+	 * push it was driven to, and where it comes down is where it reads itself - the
+	 * same gate {@link #searchIfMoved} asks of a gap, with Package W2's float
+	 * standing in place of the ground it never finds. Past that, the measure is
+	 * {@link #distanceToTrack(location)} against {@link #OFF_PATH_DISTANCE}.
+	 */
+	private boolean offPath(Location location) {
+		if (goal == null || finder == null || searching || pending != null) {
+			return false;
+		}
+		return (body.isOnGround() || afloat(location)) && distanceToTrack(location) > OFF_PATH_DISTANCE;
+	}
+
+	/**
+	 * How far the body stands from the stretch of track it is driving: every point
+	 * from the first the current lines replaced, or the point before the cursor
+	 * where the body walks the path itself, to the path's last point (Story 7.17's
+	 * Package W3).
+	 *
+	 * <p>
+	 * The cursor is where the walker aims the body, and a line taken across an open
+	 * room carries it a dozen points past the body on the tick it is taken; the
+	 * flight of a gap or a parkour hop comes down beyond it too. Measured to the
+	 * cursor's own segment alone, either would read as a stray the walk has no
+	 * reason to answer, so the measure is the whole stretch ahead of the body's
+	 * anchor: a body anywhere along it, however far the cursor has run, is still on
+	 * its walk, and one beside it, under it or behind it by
+	 * {@link #OFF_PATH_DISTANCE} is not.
+	 *
+	 * <p>
+	 * The ends of each segment are the aims {@link #distanceTo} drives to, at the
+	 * points' feet levels, and the body is measured to them in the round: a fall
+	 * under the track, a drift over it and a push beside it are all the same stray.
+	 */
+	private double distanceToTrack(Location location) {
+		int anchor = Math.max(line == null ? cursor - 1 : lineStart, 0);
+		int last = track.size() - 1;
+		if (anchor >= last) {
+			return distanceToSegment(last, last, location);
+		}
+		double distance = Double.POSITIVE_INFINITY;
+		for (int i = anchor; i < last; i++) {
+			distance = Math.min(distance, distanceToSegment(i, i + 1, location));
+		}
+		return distance;
+	}
+
+	/**
+	 * How far the body stands from the segment between two points of the track,
+	 * which is its distance to the further point when the two are one and the same.
+	 */
+	private double distanceToSegment(int from, int to, Location location) {
+		double x0 = track.ax()[from];
+		double y0 = track.ys()[from];
+		double z0 = track.az()[from];
+		double ux = track.ax()[to] - x0;
+		double uy = track.ys()[to] - y0;
+		double uz = track.az()[to] - z0;
+		double length = ux * ux + uy * uy + uz * uz;
+		double along = length == 0
+				? 0
+				: Math.clamp(((location.getX() - x0) * ux + (location.getY() - y0) * uy + (location.getZ() - z0) * uz)
+						/ length, 0, 1);
+		double dx = x0 + along * ux - location.getX();
+		double dy = y0 + along * uy - location.getY();
+		double dz = z0 + along * uz - location.getZ();
+		return Math.sqrt(dx * dx + dy * dy + dz * dz);
+	}
+
+	/**
+	 * The keys of a tick spent off its track with a re-search running: the write of
+	 * the wait for a first path, neutral keys with W0's held jump kept while the
+	 * water stands at the body deep enough to swim (Story 7.17's Package W3).
+	 */
+	private void strayKeys(Location location) {
+		writeMovement(null, false, swimsUp(location), false, false, false);
 	}
 
 	/**
@@ -2752,7 +2985,14 @@ public final class PathWalker {
 		// their own keys; shallow water, where a held key would only bunny-hop the
 		// body over a wet floor, holds nothing.
 		boolean wading = climb == Climb.NONE && !sneak && !intoClimb && air == Brake.RUN && swimsUp(location);
-		writeMovement(yaw, forward, jump || wading, movement != Movement.WALK, sneak, air == Brake.BRAKE);
+		// Story 7.17's Package W3: a body whose breath runs out under water is
+		// driven for its head. The jump that lifts it is held over every branch's
+		// write, and the sprint given up: a run's key is a horizontal one, and the
+		// climb is what the breath is short of. The heading and the forward key stay
+		// the walk's own, so a gasping body still goes where it was going, up.
+		boolean gasping = breathless();
+		writeMovement(yaw, forward, jump || wading || gasping, gasping ? false : movement != Movement.WALK, sneak,
+				air == Brake.BRAKE);
 		// From the eye to the point's eye level: flat ahead, up toward a step.
 		double dy = track.ys()[cursor] - location.getY();
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
@@ -3402,6 +3642,18 @@ public final class PathWalker {
 	}
 
 	/**
+	 * Whether the body's breath runs out with its eyes under the water (Story
+	 * 7.17's Package W3): what {@link #BREATH_GUARD} counts, read off the body. The
+	 * guard is the breath alone - a body at full air, or one swimming with its head
+	 * dry, keeps the drive it was given - and {@link Body}'s defaults report a dry
+	 * body with a whole tank, so an implementation that reads no breath is never
+	 * guarded.
+	 */
+	private boolean breathless() {
+		return body.isUnderWater() && body.getRemainingAir() <= BREATH_GUARD;
+	}
+
+	/**
 	 * How far above a body's feet the water's top must stand for the body to count
 	 * as floating there (see {@link #afloat}). Package M1c measured a body bobbing
 	 * on a source's cell with its feet between 0.228 and 0.368 above the block's
@@ -3495,19 +3747,30 @@ public final class PathWalker {
 	 * armed ticks, which ends it STUCK on its own. Once armed the exit is held
 	 * through its phases - the final breach carries the feet out of the water,
 	 * where no swim rule would see it - and hands the walk back when the cursor
-	 * passes the bank point or the body leaves the state that armed it: stood on
+	 * passes the bank point, the body leaves the state that armed it (stood on
 	 * ground the water does not cover, or set to a climb the walk would rather
-	 * take.
+	 * take), or the body stands past {@link #OFF_PATH_DISTANCE} from its own track,
+	 * flung off into water elsewhere: that exit disarms as the hand-back does and
+	 * the tick falls through to the stray's re-search (Story 7.17's Package W3,
+	 * review W3). A body whose breath runs out mid-dip skips the rest of the sink
+	 * and rises on that tick (Story 7.17's Package W3, see {@link #breathless()}),
+	 * and the rise it begins is no failed try; the manoeuvre keeps its own bounds -
+	 * {@link #EXIT_TICKS} armed ticks, {@link SwimReach#EXIT_TRIES} failed rises -
+	 * whatever the meter says.
 	 */
 	private Exit exitDrive(Location location, boolean onGround, Climb climb) {
 		if (exitBank < 0) {
 			if (!armExit(location, climb)) {
 				return Exit.NONE;
 			}
-		} else if (cursor > exitBank || climb != Climb.NONE || onGround && !swimsUp(location)) {
-			// The body reached the bank point, found a climb, or stands where no
-			// swim rule would have armed this: the exit hands back the tick. A body
-			// stood on a floor under water swimsUp-deep keeps the exit: the arm of
+		} else if (cursor > exitBank || climb != Climb.NONE || onGround && !swimsUp(location)
+				|| distanceToTrack(location) > OFF_PATH_DISTANCE) {
+			// The body reached the bank point, found a climb, stands where no
+			// swim rule would have armed this, or stands further from its track than
+			// OFF_PATH_DISTANCE: water flung across the room is not the bank this exit
+			// was armed at, and the tick falls through to the stray's re-search rather
+			// than drowning on the old wall (Story 7.17's Package W3, review W3). A
+			// body stood on a floor under water swimsUp-deep keeps the exit: the arm of
 			// Story 7.17's Package W2 reads the float too, but this test asks the
 			// swim alone, and the float's own state has no ground to stand on.
 			exitBank = -1;
@@ -3537,9 +3800,11 @@ public final class PathWalker {
 			}
 			// The rise failed: this tick dips again.
 			exitRising = false;
-		} else if (feet <= track.ys()[bank] - SwimReach.EXIT_DIP || onGround) {
-			// The dip has depth under the bank's top, or the floor stopped it under
-			// the gate a kick needs: the rise starts on this tick.
+		} else if (breathless() || feet <= track.ys()[bank] - SwimReach.EXIT_DIP || onGround) {
+			// The dip has depth under the bank's top, the floor stopped it under the gate
+			// a kick needs, or the breath ran out before any of that (Story 7.17's Package
+			// W3): the rise starts on this tick. A dip cut short this way is no failed try
+			// - the rise begins with its stall and its best read fresh.
 			exitRising = true;
 			exitBest = feet;
 			exitStall = 0;
