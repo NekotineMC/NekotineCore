@@ -3,11 +3,12 @@ package fr.nekotine.core.navigation.astar;
 /**
  * What a body driven by the real {@link fr.nekotine.core.navigation.PathWalker}
  * does in water, measured before the search or the walker learn to swim (Story
- * 7.17, package M1). Every number is what a {@code SwimReachIT} row measured: a
- * live bot following a test-built path of points under the shipped walker, over
- * static source water on the {@code BotMovementIT} platform (a 3-deep pool:
- * water layers 200..202 over a stone floor, surface at world y 203.0), three
- * rounds each at {@link fr.nekotine.core.navigation.Pace#WALK} and
+ * 7.17, package M1, re-measured under the W0 walker in M1b). Every number is
+ * what a {@code SwimReachIT} row measured: a live bot following a test-built
+ * path of points under the shipped walker, over static source water on a test
+ * platform (a 3-deep pool: water layers 200..202 over a stone floor, surface at
+ * world y 203.0), three rounds each at
+ * {@link fr.nekotine.core.navigation.Pace#WALK} and
  * {@link fr.nekotine.core.navigation.Pace#FASTEST}. Nothing drove the keys by
  * hand; the rows are what the walker on its own commands and the server's own
  * physics does, and every constant below is asserted in the test against its
@@ -15,164 +16,202 @@ package fr.nekotine.core.navigation.astar;
  *
  * <p>
  * Feet levels are offsets above the bottom of the pool's top water block
- * (202.0), so the water's surface stands at exactly {@code +1.0} and a body on
- * the pool floor at {@code -2.0}. Speeds are blocks per tick. The measurements
- * run at the harness's free-running tick rate, which is the pace the numbers
- * are stated in: game time, not wall time.
+ * (202.0), so the water's surface line stands at exactly {@code +1.0} and a
+ * body on the pool floor at {@code -2.0}. Speeds and rates are blocks per tick
+ * — game time, never wall time. Each number was read under a stated window
+ * rule, given here and restated per constant; the rounds of a deterministic row
+ * came out bit-identical, so the spread a tolerance must cover is
+ * round-to-round zero, and the tolerances in the test are measurement
+ * resolution, not noise. The exception is the bank-climb rows, whose outcome
+ * depends on where in the water's idle bob the walker takes over: those three
+ * rounds deliberately start at three different sink phases instead of repeating
+ * one, and what each phase does is stated on {@link #BANK_RISE_MAX}.
  * </p>
  *
  * <p>
- * The headline is that the walker does not swim — the <em>body</em> swims, and
- * only when the walker holds sprint with its head under: a walking bot in a
- * deep pool sinks to the floor and crawls there ({@link #CRAWL_SPEED}) until it
- * drowns, while a sprinting bot rises through the water in the server's swim
- * pose and can climb out ({@link #RISE_PER_TICK}, {@link #BANK_RISE}). A bot
- * already floating with its head dry never enters the pose, glides the surface
- * without ever needing air, and never climbs a bank at all. The same walk speed
- * comes out of both poses ({@link #SWIM_SPEED}); which pose a body is in
- * decides what it can reach and whether it is drowning while it gets there. See
- * {@code SwimReachIT}'s report ({@code build/reports/swim-reach.md} by default)
- * for the per-row spreads and per-tick traces behind every number.
+ * The headline since W0 (the walker holds the jump key in deep water) is that
+ * <em>nothing sinks or crawls any more</em>: a walked bot taps jump at the
+ * surface and glides head-dry ({@link #SURFACE_SPEED}), and from the pool floor
+ * it holds jump and rises {@link #RISE_WALK_SPEED} a tick until it floats. A
+ * sprinted bot presses jump once, rides the server's swim pose from the floor
+ * ({@link #RISE_PER_TICK}), and at the surface cruises dry-headed
+ * ({@link #SWIM_SPEED}). Banks are the divider: <em>no</em> walked bot climbed
+ * <em>any</em> bank, and a sprinted bot climbs only up to
+ * {@link #BANK_RISE_MAX} — and, from a surface float, only from the earliest of
+ * the three bob phases measured. A fall into deep water from land now pins the
+ * walker at the pool edge forever instead of swimming across: a drop point
+ * counts as reached only when the body lands on it, and a held-jump body in a
+ * pool never lands.
+ * </p>
+ *
+ * <p>
+ * The M1 numbers that W0 invalidated are <em>removed</em>, not re-pinned:
+ * {@code SINK_PER_TICK} (a bot under walker control no longer sinks through
+ * standing water anywhere — without a walker its body sinks 0.05 a tick to the
+ * floor, but that is idle physics, not reachable walker behavior),
+ * {@code CRAWL_SPEED} (the walked bot that used to crawl the pool floor at
+ * 0.010 a tick now rises out of it), and {@code JUMP_HOP_IN_WATER} (the walk
+ * key now holds instead of tapping in deep water, and holding is what
+ * {@link #RISE_WALK_SPEED} measures). A constant a walker can never produce is
+ * not a fact about the walker. One M1 measurement debt is <em>still
+ * unmeasured</em> here: the de-pose transition — what a body in the swim pose
+ * does when sprint releases mid-pool. No row lets go of the key underwater, so
+ * no number in this class describes that case.
+ * </p>
+ *
+ * <p>
+ * See {@code SwimReachIT}'s report (written to
+ * {@code bots-test-host/build/it-server/build/reports/swim-reach.md}, kept as
+ * {@code build/swim-reach-m1b.md}) for the per-row tables, per-tick traces and
+ * the removed-and-added constants note behind every number.
  * </p>
  */
 public final class SwimReach {
 
 	/**
-	 * How far a sprinting body carries forward a tick across deep water, in blocks,
-	 * whichever surface pose it is in: {@code RISE/FASTEST} crossed open water at
-	 * 0.177 with the server in the swim pose and {@code SURFACE/FASTEST} (and
-	 * {@code SINK/FASTEST}, the same walk) at 0.184 head-dry with the pose never
-	 * engaged. A walking bot never gets to swim: it gets {@link #CRAWL_SPEED}.
+	 * How far a sprinting body carries forward a tick across pool water, in blocks,
+	 * whichever pose it rides: the surface float measured 0.195 head-dry with the
+	 * swim pose never engaged, and the from-floor rows ({@code RISE},
+	 * {@code RISE_HALF}, {@code RISE_2} at {@code Pace.FASTEST}) the same 0.195 in
+	 * pose — window: fastest sustained 20-tick run of forward distance over wet
+	 * samples inside the pool, identical to three decimals in all three rounds of
+	 * each row. A walking body moves {@link #SURFACE_SPEED} or
+	 * {@link #RISE_WALK_SPEED} instead.
 	 */
-	public static final double SWIM_SPEED = 0.18;
+	public static final double SWIM_SPEED = 0.195;
 
 	/**
-	 * How far a walking body carries a tick once it is in water deeper than one
-	 * block, in blocks: {@code SURFACE/WALK} sank off the surface and then measured
-	 * 0.010 along the pool floor, stuck bobbing a block in from the edge. The same
-	 * body walked through water one block deep goes {@link #WADE_SPEED}; a search
-	 * that lets a {@code Pace.WALK} path cross a deep pool is a search that strands
-	 * the bot under it.
+	 * The same forward crossing at {@code Pace.WALK}, in blocks a tick: every
+	 * walked wet row — the surface float and all three floor-rise rows alike —
+	 * measured exactly 0.098 under the same 20-tick window. The walk pace moves at
+	 * one speed in water and it is this one, sinking is gone: a walked bot holds or
+	 * taps jump and drifts forward while it does.
 	 */
-	public static final double CRAWL_SPEED = 0.01;
+	public static final double SURFACE_SPEED = 0.098;
 
 	/**
 	 * How far a walking body carries a tick through water one block deep over its
-	 * own floor, in blocks: {@code WADE/WALK} measured 0.100 along the lane, feet
-	 * on the floor the whole way, the swim pose never engaging (a standing bot's
-	 * head stays dry in 1-deep water). {@code WADE/FASTEST} is
-	 * {@link #WADE_FAST_SPEED} instead.
+	 * own floor, in blocks: {@code WADE/WALK} measured 0.108 between wet ticks
+	 * (same 20-tick window) with feet on the floor and the swim pose never engaging
+	 * — a standing bot's head stays dry in 1-deep water. The same lane at
+	 * {@code Pace.FASTEST} is {@link #WADE_FAST_SPEED}.
 	 */
-	public static final double WADE_SPEED = 0.10;
+	public static final double WADE_SPEED = 0.108;
 
 	/**
-	 * The same 1-deep lane at {@code Pace.FASTEST}, in blocks a tick:
-	 * {@code WADE/FASTEST} measured 0.208 between its first and last wet tick — the
-	 * sprint-jump stride the walker already flies on land carries on skimming the
-	 * water's skin, feet off the floor between hops, head dry, the pose again never
-	 * engaging. Not a swim speed: the land hop, slowed a little by touching water.
+	 * The 1-deep lane at {@code Pace.FASTEST}, blocks a tick: {@code
+	 * WADE/FASTEST} measured 0.217 skimming it — the land sprint-jump stride the
+	 * walker already flies on land, slowed a little by touching water, feet between
+	 * touches off the floor, head dry, pose never engaging. Not a swim speed;
+	 * {@link #SWIM_SPEED} is the pose's number, and this beats it.
 	 */
-	public static final double WADE_FAST_SPEED = 0.21;
+	public static final double WADE_FAST_SPEED = 0.217;
 
 	/**
-	 * How fast a walking body's feet sink through standing water, in blocks a tick:
-	 * {@code SINK/WALK} fell from its surface spawn bob to the pool floor at 0.025,
-	 * some 95 ticks to cross its own height. At {@code FASTEST} the same row never
-	 * sank at all (zero floor touches, {@link #SWIM_SPEED} along the surface),
-	 * which is why there is no sprint sink rate.
+	 * How fast a sprinting body's feet rise through standing water, in blocks a
+	 * tick: the three from-floor rows ({@code RISE}, {@code RISE_HALF}, {@code
+	 * RISE_2}) all measured exactly 0.134 at {@code Pace.FASTEST} — window: fastest
+	 * sustained 20-tick run of feet rise over wet samples. The row's jump key is
+	 * one hold of 66–67 ticks from spawn; it, not the pose, is the common driver,
+	 * since the walked rows never enter the pose and still rise
+	 * {@link #RISE_WALK_SPEED}. A rise with the key <em>released</em> was measured
+	 * by no row.
 	 */
-	public static final double SINK_PER_TICK = 0.025;
+	public static final double RISE_PER_TICK = 0.134;
 
 	/**
-	 * How fast a sprinting body rises from the pool floor to its cruise band, in
-	 * blocks a tick: {@code RISE/FASTEST} took its longest unbroken climb at 0.120,
-	 * from the floor to just under the surface line — with <em>no jump press at
-	 * all</em>, the swim drive alone lifts the body. A walked bot pressing jump
-	 * ({@code RISE/WALK}) rises {@link #JUMP_HOP_IN_WATER} and no more.
+	 * The {@code Pace.WALK} rise, blocks a tick: 0.131, measured identically by all
+	 * three floor rows while the walker holds jump (its longest dry-floor hold: 17
+	 * ticks). Within a hundredth of a sprint's {@link #RISE_PER_TICK} — the held
+	 * jump, not the pose, is what lifts a walked bot, and it lifts almost as well;
+	 * what the walk pace loses is the breach: a walked rise tops out in the float
+	 * band ({@link #FLOAT_LOW}) and never reaches a bank top.
 	 */
-	public static final double RISE_PER_TICK = 0.12;
+	public static final double RISE_WALK_SPEED = 0.131;
 
 	/**
-	 * How far above the pool floor a held jump key lifts a bot standing in 3-deep
-	 * water, in blocks: {@code RISE/WALK}'s jump presses (23 of them, one every ~11
-	 * ticks) arced at most 0.077 — a bob, not a jump. In deep water the walker's
-	 * jump key buys a walking bot nothing, and a sprinting bot never presses it:
-	 * {@code RISE/FASTEST} crossed the whole pool and climbed its bank on the
-	 * forward and sprint keys alone.
-	 */
-	public static final double JUMP_HOP_IN_WATER = 0.08;
-
-	/**
-	 * The vertical kick a swimming body gets a tick when its box is pressed against
-	 * a wall face in water: {@code RISE/FASTEST}'s breach ticks rose exactly 0.300,
-	 * twice in a row, at the third decimal, and no in-water tick of any row rose
-	 * more. This is how a bank's face is climbed — tick after tick of kick against
-	 * the wall, no jump key involved — and a body pinned below bank top minus two
-	 * kicks never gets the chain started: the {@code BANK_*} rows spawned on the
-	 * surface stuck at their float band forever instead.
+	 * The fastest one tick any wet ungrounded body rose anywhere in any row, in
+	 * blocks: 0.300 exactly, read from {@code RISE_2/FASTEST}'s wall ride and the
+	 * bank rows' climb ticks — window: single-tick feet deltas over wet, ungrounded
+	 * samples only, so a dry sprint hop cannot read as water speed. This is how a
+	 * bank's face is climbed: tick after tick of kick against the wall, jump key or
+	 * no jump key. The kick is vanilla's {@code jumpOutOfFluid}, and it fires only
+	 * when its step-up probe is free — feet at or above bank top minus 0.6, not
+	 * minus this kick. The measured gate straddles exactly: the bank round riding
+	 * the wall at 0.418 climbed, the rounds at 0.368 and 0.318 rode their whole
+	 * watches without ever kicking ({@link #BANK_RISE_MAX}). Against a +2.0 bank
+	 * even the kick chain fails: the round that rode it kicked every 12 ticks and
+	 * never climbed.
 	 */
 	public static final double STEP_KICK = 0.3;
 
 	/**
-	 * The feet level, off the top water block's bottom, a body <em>in the swim
-	 * pose</em> cruises at: {@code RISE/FASTEST} held 0.00 to 0.04 through the open
-	 * pool. The pose sits the body one block lower than a head-dry float
-	 * ({@link #FLOAT_HIGH}), which is what puts its head under and starts the air
-	 * meter on {@link #AIR_LOSS_PER_TICK} — a surface crossing that reaches a bank
-	 * is a race against {@link #AIR_MAX} from there.
+	 * The bottom edge of the surface float band, feet offset above the top water
+	 * block's bottom: {@code SURFACE/WALK} (and the twin surface rows {@code
+	 * BANK_*}/WALK) rode their lowest tick at exactly 0.228 and never below it
+	 * across {@code SURFACE/WALK}'s 113-tick run and the bank rows' 200-tick
+	 * watches — window: min and max feet over a whole round. The walked float sits
+	 * the body <em>at</em> this edge, tapping jump once per bob (14 taps in 113
+	 * ticks, no hold longer than a tick).
 	 */
-	public static final double FLOAT_LOW = 0.0;
+	public static final double FLOAT_LOW = 0.228;
 
 	/**
-	 * The middle of the band a head-dry float bobs in, same reference: every
-	 * unposed {@code SURFACE}-style row rode its feet between {@code +0.1} and
-	 * {@code +0.4} of the top water block's bottom — the level is not
-	 * round-reproducible (one round settles near 0.12, its twin near 0.24 and stays
-	 * there), so the constant states the middle of the band, not a line. A search
-	 * may count on the body staying inside the band and breathing (air stays at
-	 * {@link #AIR_MAX}), never on where in the band it sits: the pose never engages
-	 * there, so such a body neither rises to a bank nor sinks away from it. The two
-	 * floats are the two poses, a quarter-block apart at their middles, and which
-	 * of them a body got into decides the whole row: the {@code BREATH/FASTEST} bot
-	 * pinned to a wall <em>in pose</em> drowns at this same height.
+	 * The top edge of the same band: {@code SURFACE/FASTEST} rode to exactly 0.368
+	 * and never above, and so did each never-climbed {@code BANK_*} round — those
+	 * wall-rides read 0.368 or 0.318 depending on their sink phase, never higher.
+	 * The band is the whole story of a dry-head float — feet between 0.228 and
+	 * 0.368 of the top water block, head dry, air at {@link #AIR_MAX} forever, the
+	 * swim pose never engaging, and from inside the band <em>no bank is climbable
+	 * except at the earliest bob phase</em> ({@link #BANK_RISE_MAX}). Each pace
+	 * rides one edge: walked at the bottom, sprinted at the top. The edges are
+	 * bit-reproducible across rounds when the start phase is pinned (the gates
+	 * below); un-pinned starts settle anywhere between them, so a search may count
+	 * on the band, never on where in it.
 	 */
-	public static final double FLOAT_HIGH = 0.25;
+	public static final double FLOAT_HIGH = 0.368;
 
 	/**
-	 * The highest bank, in blocks above the top water block's bottom, anything got
-	 * out of: {@code RISE/FASTEST} climbed — through, from below, in pose — the
-	 * bank whose stand top is exactly {@code +1.0}, the water's own surface line,
-	 * and stood at 203.0. Neither the {@code +1.5} slab nor the {@code +2.0} block
-	 * was stood on by any row, and no bank of any height was ever climbed from the
-	 * {@link #FLOAT_HIGH} float: two {@link #STEP_KICK}s from there miss the
-	 * {@code +1.0} top, which is why every {@code BANK_*} row stuck at the wall
-	 * while the row that came at it from under the water arrived.
+	 * The highest bank top, in feet offsets above the top water block's bottom,
+	 * anything stood on — stood exactly as the test computes it: five consecutive
+	 * grounded samples in the row's wall column, {@code z} within half a block of
+	 * its wall (one arc overshoot on the climb does not count; the same rule prints
+	 * the wade rows' pool-floor stands at −2.0, which are not bank stands). From
+	 * the pool floor, a sprinted rise stood on the +1.0 and +1.5 banks in
+	 * <em>every</em> round and pinned at 1.719 under the +2.0 bank and never got
+	 * out. From the surface float the answer splits by bob phase: at the
+	 * top-of-sink start the sprinted float climbed +1.0 and +1.5 and stood, from
+	 * one tick later in the sink it <em>never</em> climbed any bank — the wall ride
+	 * sits under the probe gate described on {@link #STEP_KICK} — and no phase, and
+	 * no pace, and no approach ever climbed +2.0. Nothing at {@code Pace.WALK}
+	 * stood on any bank from anywhere. The climbable ceiling is therefore 1.5, and
+	 * the search must treat even 1.0 and 1.5 as phase-luck from a float: guaranteed
+	 * only when it can start the rise from the floor.
 	 */
-	public static final double BANK_RISE = 1.0;
+	public static final double BANK_RISE_MAX = 1.5;
 
 	/**
 	 * The bot's whole breath, in ticks of air: no row ever read
-	 * {@code getRemainingAir()} above 300, and a head-dry row never left it (max
-	 * 300 exactly, {@code SURFACE/FASTEST}).
+	 * {@code getRemainingAir()} above 300, and every head-dry row sat at exactly
+	 * 300 for its whole watch.
 	 */
 	public static final int AIR_MAX = 300;
 
 	/**
-	 * What the air meter loses a tick with the head under: the {@code BREATH} rows
-	 * counted 1.00 a tick down, exactly, at both paces — and at both the meter
-	 * simply walks to zero at that rate while the body sits in its cruise band,
-	 * {@code BREATH/WALK} down to the middle 20s inside its watch. Health never
-	 * moved: no row drowned to damage inside its watch budget, so the air number is
-	 * the clock, not the hazard.
+	 * What the air meter loses a tick with the head under: every deep row's drain
+	 * measured exactly 1.00 a tick, integer-steady at both paces — window: largest
+	 * single-tick air drop over a round. No row ran out inside its watch, but the
+	 * arithmetic stands: a head pinned under for {@link #AIR_MAX} ticks drowns, and
+	 * {@code BREATH/WALK}'s 121-tick hold at a ceiling is half that clock spent.
 	 */
 	public static final int AIR_LOSS_PER_TICK = 1;
 
 	/**
-	 * What the air meter climbs back a tick once the head is clear:
-	 * {@code RISE/FASTEST} refilled from its breach in steps of exactly 4 a tick,
-	 * integer-steady until the cap rounds its last step (the whole run-rate
-	 * measures 3.9–4.0 a tick). Three times the drain, and the only way any row
-	 * ever got air back.
+	 * What the air meter climbs back a tick once the head clears: every refill step
+	 * measured exactly 4 a tick at both paces, integer-steady until the cap rounds
+	 * the last step. Four times the drain — a body that surfaces at all refills
+	 * faster than it emptied, and that is why no measured row can be forced to
+	 * drown by travel time alone, only by being pinned under.
 	 */
 	public static final int AIR_GAIN_PER_TICK = 4;
 
