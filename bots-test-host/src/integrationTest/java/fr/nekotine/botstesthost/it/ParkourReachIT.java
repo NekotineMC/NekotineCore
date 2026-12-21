@@ -10,10 +10,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotTickEvent;
+import fr.nekotine.core.navigation.HintedPathResult;
+import fr.nekotine.core.navigation.Pace;
+import fr.nekotine.core.navigation.PathMove;
+import fr.nekotine.core.navigation.PathWalker;
+import fr.nekotine.core.navigation.astar.BlockModel;
+import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -27,8 +34,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
@@ -95,6 +104,31 @@ import org.junit.jupiter.api.Test;
  * of the column, so they credit a block of run the walker never gets; the
  * {@code hang-*} rows carry is measured from the column's centre and face over
  * the whole leap, and go to {@code build/reports/parkour-reach-hang.md}.
+ * </p>
+ *
+ * <p>
+ * The fourth suite (M1, Story 7.23) is not a raw drive: it hands the real
+ * {@code PathWalker} a hand-built hinted path onto a near plate — the hedge's
+ * landing shape, an open trapdoor panel nailed to the cell face the hop comes
+ * from, air beyond it and a floor two below. It measures where the FASTEST
+ * flight comes down along the plate's thin axis, past the band's far edge or
+ * not, for the adjacent diagonal the map's hedge hops and the straight gap's
+ * sibling, capped by a hedge roof and under open sky, off a full block and off
+ * a carpet, at every approach phase. Its table and per-tick CSV go to
+ * {@code build/reports/parkour-reach-near-plate.md}: the brake ends every hop
+ * on its plate. No hop falls, but the deepest come-down rides 0.0471 past the
+ * band's far edge onto the panel's lip, still standing on 0.0029 of raw overlap
+ * where the grip rule would refuse it. A diagonal's press saturates near 0.45
+ * because {@code lineUpYaw} pulls its aligned run-up onto the seam's line
+ * before the stride's worth, so its phases sweep the press 0.30..0.45, a
+ * straight's 0.31..0.56. The {@code NEAR_LAND_*} constants of
+ * {@code ParkourReach} pin the worst come-down; a cross-axis entry carries
+ * further yet — the spec's W1 hedge trace, 0.074 past, on the floor. The
+ * table's status column carries a finding for W2 rather than an assertion: both
+ * open-diagonal families at phase 16 stand inside the band but across the
+ * panel's south edge, the walker does not count that as arriving, steps back to
+ * the take-off and re-leaps (WALKING at sample end; trace in the CSV,
+ * near-diag-open-*-phase16).
  * </p>
  */
 class ParkourReachIT {
@@ -1102,6 +1136,657 @@ class ParkourReachIT {
 		Files.writeString(reports.resolve("parkour-reach-leaf.md"), table);
 		System.out.println("LEAF " + table);
 		System.out.println("LEAF wrote " + reports.resolve("parkour-reach-leaf.md").toAbsolutePath());
+	}
+
+	// Story 7.23's M1: a FASTEST hop onto a NEAR plate. The course is the Jardin
+	// hedge's landing shape - an open spruce trapdoor nailed to the face of the
+	// landing cell the hop comes from (its panel x 0.8125..1, the band it stands
+	// its aim on 0.5625..1.25, aim 0.90625), air beyond the panel, and a floor two
+	// below it: that floor is where a miss comes down. Unlike every other suite of
+	// this class, the bot is driven by the real PathWalker, over a hand-built
+	// hinted path (no search: S1 will change what the search offers, and these
+	// rows must outlive that). The table and per-tick CSV go to
+	// build/reports/parkour-reach-near-plate.md.
+	//
+	// What the flown hops measured, once the come-down is sampled at a rest height
+	// (the first grounded tick standing at the plate's top or the floor's, not the
+	// touchdown transient) and read physically: the brake ends every FASTEST
+	// come-down on the panel - the deepest rides 0.0471 past the band's far edge
+	// onto the lip, stood there on 0.0029 of raw overlap the grip rule refuses, and
+	// none falls (NEAR_LAND_CARRY 0.05). The diagonals press 0.30..0.45 and no
+	// finer: lineUpYaw pulls an aligned run-up onto the seam's line before the
+	// stride's worth is spent, so the press saturates there; straights sweep
+	// 0.31..0.56. W2's finding, recorded not asserted: both open-diagonal families
+	// at phase 16 (6 runs) come down inside the band but across the cell's south
+	// edge (z 0.02), the walker does not count that as arriving, steps back to the
+	// take-off and re-leaps - status WALKING at sample end, visible in the table's
+	// status column.
+
+	/** The feet level of the course's platforms at the plate's top. */
+	private static final int NEAR_PLATE_Y = FEET_Y + 2;
+
+	/** The band of the near plate across x, and its aim: see the block above. */
+	private static final double NEAR_BAND_LO = 0.5625;
+	private static final double NEAR_BAND_HI = 1.25;
+	private static final double NEAR_AIM = 0.90625;
+
+	/**
+	 * Diagonal approach phases: the spawn slides along the runway by 1/80 of a cell
+	 * — a stride's worth would be 0.2456, but the measured press saturates at 0.46
+	 * (the line-up holds the body on its line well before the seam), so these
+	 * phases sweep the press 0.30..0.46 as far as this course lets; the cross-lane
+	 * and across-runway slides were probed and barely moved it.
+	 */
+	private static final int NEAR_DIAG_PHASES = 24;
+
+	/** Straight approach phases: the spawn slides ALONG the runway, a fortieth. */
+	private static final int NEAR_STRAIGHT_PHASES = 11;
+
+	/** How far the phase slides slide the spawn, along, or the lane across. */
+	private static final double NEAR_PHASE_STEP = 0.025;
+
+	/** Diagonal slide step: 1/80 of a cell, half a stride across the phases. */
+	private static final double NEAR_DIAG_STEP = 0.0125;
+
+	/** One FASTEST stride, in blocks a tick: the press window the phases sweep. */
+	private static final double NEAR_STRIDE = 0.2456;
+
+	/** The map's bot step height, as {@code PathWalkerIT}'s hedge rows give it. */
+	private static final double NEAR_STEP_HEIGHT = 1.1;
+
+	/**
+	 * Ticks the bot stands on the runway before the walker takes it: the hedge's.
+	 */
+	private static final int NEAR_SETTLE = 10;
+
+	/** Ticks sampled after the body comes down, to see what the brake left. */
+	private static final int NEAR_AFTER_DOWN = 8;
+
+	/** Ticks a run is watched at most: the hop is long over well inside. */
+	private static final int NEAR_WATCH = 90;
+
+	/**
+	 * One measured hop: the landing is one cell off both axes (the hedge's adjacent
+	 * diagonal) or two cells straight over one void column (the same plate met
+	 * along an axis, the shape {@code leafLanding} is asked about on gaps); the arc
+	 * is capped by a hedge roof or open; the take-off is a full block flush with
+	 * the plate top or the same with a moss carpet on it, as the hedge has; and the
+	 * run-up starts at {@code phase} steps along the runway — 1/80 of a cell for a
+	 * diagonal, 1/40 for a straight.
+	 */
+	private record NearCase(String name, boolean diag, boolean capped, boolean carpet, int phase) {
+
+		/** The take-off cell's x: the diagonal is adjacent, the gap one out. */
+		int takeOffX() {
+			return diag ? 1 : 2;
+		}
+
+		/** The run's row: the diagonal leaves the landing one cell of z. */
+		int runZ() {
+			return diag ? 1 : 0;
+		}
+
+		/** How far east of the grid's first cell the run-up starts: phases slide. */
+		double offset() {
+			return phase * (diag ? NEAR_DIAG_STEP : NEAR_PHASE_STEP);
+		}
+	}
+
+	/**
+	 * What one run left: the outcome at the come-down — the first tick back on the
+	 * ground whose y the next tick keeps, the body standing at rest ({@code plate}
+	 * on the panel, {@code floor} the two-below floor past the band, {@code short}
+	 * the same floor short of it, {@code else} nowhere either) — the take-off's
+	 * past at the press, the flight's and brake's ticks, where the centre came
+	 * down, its distance past the band's far edge and past the aim (positive is
+	 * beyond), the deepest past of any tick of the flight and settle, the
+	 * come-down's own ticks: the westmost centre, lowest y, and the least overlap
+	 * of the body's box with the panel's face, and the ticks it ran.
+	 */
+	private record NearRun(NearCase aCase, int round, String outcome, double pressPast, int airTicks, int brakeTicks,
+			double downX, double downY, double downZ, double pastBand, double pastAim, double maxPastBand,
+			double postMinX, double postMinY, double minOverlap, int ticks, String lastStatus, int fails,
+			double healthBefore, double healthAfter, List<String> trace) {
+
+		@Override
+		public String toString() {
+			return ("%s round %d -> %s at (%s, %s, %s), past band %s, aim %s, max %s, post %s/%s, overlap %s, "
+					+ "press %s, air %d, brake %d").formatted(aCase.name(), round, outcome, fmt(downX), fmt(downY),
+							fmt(downZ), fmt(pastBand), fmt(pastAim), fmt(maxPastBand), fmt(postMinX), fmt(postMinY),
+							fmt(minOverlap), fmt(pressPast), airTicks, brakeTicks);
+		}
+	}
+
+	/**
+	 * A hand-built hinted path: {@code hopAt} is the PARKOUR point, else all walk.
+	 */
+	private record Hop(List<Location> points, int hopAt, double charged, double apex,
+			int takeOff) implements HintedPathResult {
+
+		@Override
+		public PathMove getMove(int index) {
+			if (index == 0) {
+				return PathMove.START;
+			}
+			return index == hopAt ? PathMove.PARKOUR : PathMove.WALK;
+		}
+
+		@Override
+		public double parkourCharged(int index) {
+			return index == hopAt ? charged : 0;
+		}
+
+		@Override
+		public double parkourApex(int index) {
+			return index == hopAt ? apex : 0;
+		}
+
+		@Override
+		public int parkourTakeOff(int index) {
+			return index == hopAt ? takeOff : 0;
+		}
+
+		@Override
+		public List<Location> getPoints() {
+			return points.stream().map(Location::clone).toList();
+		}
+
+		@Override
+		public int getNextPointIndex() {
+			return 0;
+		}
+
+		@Override
+		public Location getNextPoint() {
+			return points.getFirst().clone();
+		}
+
+		@Override
+		public Location getFinalPoint() {
+			return points.getLast().clone();
+		}
+
+		@Override
+		public boolean canReachFinalPoint() {
+			return true;
+		}
+	}
+
+	/**
+	 * M1: how far past a near plate's band a FASTEST hop comes down, measured with
+	 * the real {@code PathWalker} following a hand-built hinted path.
+	 *
+	 * <p>
+	 * Each row builds the course (take-off column, five-cell runway along -x, the
+	 * landing cell with its east-nailed open trapdoor plate over its bottom-half
+	 * twin, the floor two below, and for the capped rows a closed top-half trapdoor
+	 * roof over the take-off's column, one cell either side - the hedge's roof at
+	 * 186 13 102..104, underside 0.95 of apex room off the carpet), the hinted path
+	 * (runway points, the take-off, then the landing as {@link PathMove#PARKOUR}
+	 * with the charge and apex the search would record for that hop:
+	 * {@link ParkourReach#charged} of the cell travel, and the ceiling's cap), and
+	 * the bot settled 10 ticks on the runway at the row's phase, walked at
+	 * {@link Pace#FASTEST} with the map's 1.1 step height. The sample ends 8 ticks
+	 * after the body comes down. Every row runs {@link #REPEATS} rounds; the
+	 * outcome, the come-down and its past are read off the first tick back on the
+	 * ground, the past along the plate's thin axis from the band's far edge and the
+	 * aim.
+	 * </p>
+	 */
+	@Test
+	void measureNearPlateLandingOvershoot() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var runs = new ArrayList<NearRun>();
+		try {
+			for (int round = 1; round <= REPEATS; round++) {
+				for (var aCase : nearCases()) {
+					runs.add(nearRun(roster, structure, aCase, round));
+				}
+			}
+		} finally {
+			cleanUp(roster);
+			clear(structure);
+			nearReport(runs);
+		}
+		// Every row flew its hop from the seam and came down where the course reads:
+		// never refused, never failed a move, never hurt.
+		for (var r : runs) {
+			assertTrue(r.pressPast() >= ParkourReach.GAP_TAKEOFF - 0.001, "row " + r.aCase().name() + " round "
+					+ r.round() + " left at past " + fmt(r.pressPast()) + ", before the seam");
+			assertTrue(r.airTicks() > 0, "row " + r.aCase().name() + " round " + r.round() + " never flew: " + r);
+			assertTrue(!"else".equals(r.outcome()) && !"none".equals(r.outcome()),
+					"row " + r.aCase().name() + " round " + r.round() + " came down elsewhere: " + r);
+			assertEquals(0, r.fails(), "row " + r.aCase().name() + " round " + r.round() + " failed a move");
+			assertEquals(r.healthBefore(), r.healthAfter(), 1e-3,
+					"row " + r.aCase().name() + " round " + r.round() + " lost health");
+		}
+		// The run-up's press keeps its seam: no later than one stride past it and a
+		// small margin, and every row-family's phases sweep that window.
+		for (var r : runs) {
+			assertTrue(r.pressPast() <= ParkourReach.GAP_TAKEOFF + NEAR_STRIDE + 0.05,
+					"row " + r.aCase().name() + " round " + r.round() + " pressed " + fmt(r.pressPast())
+							+ " past the take-off: over the seam plus a stride and margin");
+		}
+		var byFamily = runs.stream().collect(Collectors.groupingBy(
+				r -> r.aCase().name().replaceFirst("-phase\\d+$", ""), LinkedHashMap::new, Collectors.toList()));
+		for (var family : byFamily.entrySet()) {
+			var presses = family.getValue().stream().mapToDouble(NearRun::pressPast).summaryStatistics();
+			// The diagonals press 0.30..0.46 no finer: lineUpYaw pulls an aligned
+			// run-up onto the seam's line well before it, so the press saturates near
+			// one tick past the stride's start. Straights, with no line-up to cross,
+			// sweep the stride itself.
+			var bar = family.getKey().contains("-diag-") ? 0.15 : 0.22;
+			assertTrue(presses.getMax() - presses.getMin() >= bar, "family " + family.getKey() + " presses span "
+					+ fmt(presses.getMax() - presses.getMin()) + ", under " + bar + ": the phases do not sweep it");
+		}
+		// M1's finding, pinned as the NEAR_LAND_* laws: the real walker's brake
+		// brings every one of these aligned-run-up hops down on its plate; no tick of
+		// the flight and its settle carries past the band by more than the law; the
+		// come-down never rides further than NEAR_LAND_SHORT of the aim; and the
+		// settled ticks never leave the panel's reach or its height.
+		for (var r : runs) {
+			assertEquals("plate", r.outcome(),
+					"row " + r.aCase().name() + " round " + r.round() + " came down off the plate: " + r);
+			assertTrue(r.maxPastBand() <= ParkourReach.NEAR_LAND_CARRY,
+					"row " + r.aCase().name() + " round " + r.round() + " carried " + fmt(r.maxPastBand())
+							+ " past the band's far edge, past law " + ParkourReach.NEAR_LAND_CARRY);
+			assertTrue(r.pastAim() >= -ParkourReach.NEAR_LAND_SHORT,
+					"row " + r.aCase().name() + " round " + r.round() + " came down " + fmt(-r.pastAim())
+							+ " short of the aim, over law " + ParkourReach.NEAR_LAND_SHORT);
+			assertTrue(r.postMinX() >= 0.8125 - BlockModel.BODY_HALF_WIDTH,
+					"row " + r.aCase().name() + " round " + r.round() + " slid west of the panel's standable face "
+							+ "after the come-down: centre " + fmt(r.postMinX()));
+			assertTrue(r.postMinY() >= r.downY() - 0.05,
+					"row " + r.aCase().name() + " round " + r.round()
+							+ " dropped off its come-down height after touchdown: y " + fmt(r.postMinY()) + " vs "
+							+ fmt(r.downY()));
+		}
+	}
+
+	/**
+	 * @return the eight hop shapes — diagonal and straight gap, capped and open,
+	 *         block and carpet — diagonals at {@link #NEAR_DIAG_PHASES} crosswise
+	 *         phases, straights at {@link #NEAR_STRAIGHT_PHASES} longitudinal ones
+	 */
+	private static List<NearCase> nearCases() {
+		var cases = new ArrayList<NearCase>();
+		for (var diag : new boolean[]{true, false}) {
+			for (var capped : new boolean[]{true, false}) {
+				for (var carpet : new boolean[]{false, true}) {
+					for (int phase = 0; phase < (diag ? NEAR_DIAG_PHASES : NEAR_STRAIGHT_PHASES); phase++) {
+						var name = "near-%s-%s-%s-phase%d".formatted(diag ? "diag" : "straight",
+								capped ? "capped" : "open", carpet ? "carpet" : "block", phase);
+						cases.add(new NearCase(name, diag, capped, carpet, phase));
+					}
+				}
+			}
+		}
+		return cases;
+	}
+
+	/**
+	 * One run: build the course, hand the walker its path, settle, drive, and read
+	 * the hop off the tick-by-tick sample.
+	 */
+	private static NearRun nearRun(BotRoster roster, Structure structure, NearCase aCase, int round) throws Exception {
+		var z = aCase.runZ();
+		var takeOff = aCase.takeOffX();
+		var events = new MoveEvents(NAME);
+		Bot bot = null;
+		NearDrive drive = null;
+		try {
+			var from = PaperServer.onMain(() -> {
+				structure.clear();
+				nearPlateCourse(structure, aCase);
+				return new Location(structure.world, structure.cx + takeOff + 4.5 + aCase.offset(),
+						aCase.carpet() ? NEAR_PLATE_Y + 0.0625 : NEAR_PLATE_Y, structure.cz + z + 0.5);
+			});
+			register(events);
+			bot = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, from);
+				spawned.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(NEAR_STEP_HEIGHT);
+				return spawned;
+			});
+			PaperServer.awaitTicks(NEAR_SETTLE);
+			var walked = bot;
+			var started = PaperServer.onMain(() -> {
+				var walker = new PathWalker(walked.body());
+				walker.setPace(Pace.FASTEST);
+				walker.follow(nearPath(structure, aCase));
+				var d = new NearDrive(walked, walker, aCase, round, structure);
+				Bukkit.getPluginManager().registerEvents(d, PaperServer.plugin());
+				return d;
+			});
+			drive = started;
+			PaperServer.awaitUntil(started::done, NEAR_WATCH + 40);
+			var watchedBot = bot;
+			var done = PaperServer.onMain(() -> started.result(watchedBot, events.fails.size()));
+			System.out.println("NEARPLATE " + done + ", status " + done.lastStatus() + ", ticks " + done.ticks());
+			return done;
+		} finally {
+			var runner = bot;
+			var listener = drive;
+			PaperServer.onMain(() -> {
+				HandlerList.unregisterAll(events);
+				if (listener != null) {
+					HandlerList.unregisterAll(listener);
+				}
+				if (runner != null) {
+					roster.remove(runner);
+				}
+				return null;
+			});
+		}
+	}
+
+	/**
+	 * The course: a floor two below the whole box (a miss falls onto it), the
+	 * take-off column and its runway with their tops at the plate's own level, the
+	 * landing's east-nailed open trapdoor over its bottom-half twin, and the roof
+	 * over the take-off's column where the row is capped. The centre column is the
+	 * landing cell.
+	 */
+	private static void nearPlateCourse(Structure structure, NearCase aCase) {
+		var z = aCase.runZ();
+		var takeOff = aCase.takeOffX();
+		box(structure, -10, FLOOR_Y, -10, 10, FLOOR_Y, 10, DECK);
+		box(structure, takeOff, FEET_Y, z, takeOff + 5, FEET_Y + 1, z, DECK);
+		if (aCase.carpet()) {
+			box(structure, takeOff, NEAR_PLATE_Y, z, takeOff + 5, NEAR_PLATE_Y, z, Material.MOSS_CARPET);
+		}
+		plate(structure, 0, NEAR_PLATE_Y - 1, TrapDoor.Half.TOP);
+		plate(structure, 0, NEAR_PLATE_Y - 2, TrapDoor.Half.BOTTOM);
+		if (aCase.capped()) {
+			// The roof must reach where the arc tops out: the take-off's column for the
+			// adjacent diagonal (the hedge's own roof at 186 13 102..104), and the void
+			// column too for the 2-cell gap, whose apex passes there.
+			for (int dx = aCase.diag() ? takeOff : 1; dx <= takeOff; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					plate(structure, dx, FEET_Y + 4, dz, TrapDoor.Half.TOP, BlockFace.NORTH, false);
+				}
+			}
+		}
+	}
+
+	/**
+	 * One west-facing open spruce plate at the cell's east face, the twin shape.
+	 */
+	private static void plate(Structure structure, int dx, int y, TrapDoor.Half half) {
+		plate(structure, dx, y, 0, half, BlockFace.WEST, true);
+	}
+
+	/**
+	 * One spruce trapdoor: facing puts its open panel on the opposite face, the
+	 * half its level within the cell; closed (the roof) it stands flat.
+	 */
+	private static void plate(Structure structure, int dx, int y, int dz, TrapDoor.Half half, BlockFace facing,
+			boolean open) {
+		var d = (TrapDoor) Material.SPRUCE_TRAPDOOR.createBlockData();
+		d.setFacing(facing);
+		d.setHalf(half);
+		d.setOpen(open);
+		placeData(structure, dx, y, dz, d);
+	}
+
+	/**
+	 * The hinted path: the runway's five cells walked, the landing as a parkour hop
+	 * charged and capped as {@code AStarSearch} would record it for this shape (the
+	 * take-off is a full block or its carpet, never a plate, so no back-off).
+	 */
+	private static Hop nearPath(Structure structure, NearCase aCase) {
+		var z = aCase.runZ();
+		var takeOff = aCase.takeOffX();
+		var points = new ArrayList<Location>();
+		for (int dx = takeOff + 4; dx >= takeOff; dx--) {
+			points.add(new Location(structure.world, structure.cx + dx + 0.5, NEAR_PLATE_Y, structure.cz + z + 0.5));
+		}
+		points.add(new Location(structure.world, structure.cx + 0.5, NEAR_PLATE_Y, structure.cz + 0.5));
+		var feet = aCase.carpet() ? NEAR_PLATE_Y + 0.0625 : NEAR_PLATE_Y;
+		var apex = aCase.capped()
+				? Math.min(ParkourReach.APEX, FEET_Y + 4 + 0.8125 - feet - ParkourReach.BODY)
+				: ParkourReach.APEX;
+		return new Hop(points, points.size() - 1, ParkourReach.charged(Math.hypot(takeOff, z), false), apex,
+				ParkourReach.TAKE_OFF_BLOCK);
+	}
+
+	/**
+	 * Ticks the walker from one bot's event, as {@code PathWalkerIT}'s drive does,
+	 * and keeps the flight: the first tick off the ground past the take-off's
+	 * centre, the first tick back on it, the first grounded tick standing at a rest
+	 * height (the plate's top or the floor's), and the keys the walk held between.
+	 */
+	private static final class NearDrive implements Listener {
+
+		final Bot bot;
+		final PathWalker walker;
+		final NearCase aCase;
+		final int round;
+		final double originX;
+		final double originZ;
+		final double centreX;
+		final double centreZ;
+		final double ux;
+		final double uz;
+		/** Per tick: {x, y, z, past, jump, backward, forward, grounded}. */
+		final List<double[]> samples = new ArrayList<>();
+		final List<String> trace = new ArrayList<>();
+		int ticks;
+		int off = -1;
+		int down = -1;
+		int rest = -1;
+		String lastStatus = "-";
+		double healthBefore;
+		volatile boolean finished;
+
+		NearDrive(Bot bot, PathWalker walker, NearCase aCase, int round, Structure structure) {
+			this.bot = bot;
+			this.walker = walker;
+			this.aCase = aCase;
+			this.round = round;
+			this.originX = structure.cx;
+			this.originZ = structure.cz;
+			this.healthBefore = bot.player().getHealth();
+			this.centreX = aCase.takeOffX() + 0.5;
+			this.centreZ = aCase.runZ() + 0.5;
+			var dx = NEAR_AIM - centreX;
+			var dz = 0.5 - centreZ;
+			var n = Math.hypot(dx, dz);
+			this.ux = dx / n;
+			this.uz = dz / n;
+		}
+
+		@EventHandler
+		public void onTick(BotTickEvent event) {
+			if (event.getBot() != bot || finished) {
+				return;
+			}
+			ticks++;
+			var here = bot.player().getLocation();
+			var grounded = bot.player().isOnGround();
+			var x = here.getX() - originX;
+			var z = here.getZ() - originZ;
+			var past = (x - centreX) * ux + (z - centreZ) * uz;
+			var jump = bot.isJump();
+			var back = bot.isBackward();
+			var forward = bot.isForward();
+			if (off < 0 && !grounded && past > 0.05) {
+				// The hop's flight: the body left the ground past the take-off's centre.
+				off = ticks;
+			} else if (off > 0 && down < 0 && grounded) {
+				down = ticks;
+			} else if (off < 0 && down < 0 && grounded && x < 1.0 && here.getY() >= NEAR_PLATE_Y - 0.05) {
+				// No flight recorded before the body stands on the plate's cell: the
+				// stride came down there (a walk-over, never a hop's fall).
+				down = ticks;
+			}
+			var status = walker.tick();
+			lastStatus = status.name();
+			samples.add(new double[]{x, here.getY(), z, past, jump ? 1 : 0, back ? 1 : 0, forward ? 1 : 0,
+					grounded ? 1 : 0});
+			trace.add("%s,%d,%d,%.4f,%.4f,%.4f,%s,%s,%s,%s,%.4f,%s".formatted(aCase.name(), round, ticks, x,
+					here.getY(), z, grounded, jump, forward, back, past, lastStatus));
+			if (off > 0 && rest < 0 && grounded && ticks > off) {
+				// The come-down proper: the first grounded tick standing at a rest
+				// height - the plate's top or the floor's - not the touchdown's
+				// sinking transient, and not a later escape onto other ground.
+				if (Math.abs(here.getY() - NEAR_PLATE_Y) < 0.002 || Math.abs(here.getY() - (FLOOR_Y + 1)) < 0.002) {
+					rest = ticks;
+				}
+			}
+			if (rest > 0 && ticks >= rest + NEAR_AFTER_DOWN || ticks >= NEAR_WATCH) {
+				finished = true;
+			}
+		}
+
+		boolean done() {
+			return finished;
+		}
+
+		/**
+		 * Reads the run: where it left the ground and where it came down to rest, what
+		 * the brake held, the past along the plate's thin axis at the come-down and at
+		 * the deepest tick of the whole flight-and-settle, and what the ticks after the
+		 * come-down left: the deepest centre west and the lowest y.
+		 */
+		NearRun result(Bot runner, int fails) {
+			var pressPast = off > 1 ? samples.get(off - 2)[3] : Double.NaN;
+			var air = off > 0 && down > 0 ? down - off : 0;
+			var brake = 0;
+			var maxPast = -Double.MAX_VALUE;
+			var postMinX = Double.MAX_VALUE;
+			var postMinY = Double.MAX_VALUE;
+			if (off > 0 && down > 0) {
+				for (int t = off; t <= down; t++) {
+					if (samples.get(t - 1)[5] > 0.5) {
+						brake++;
+					}
+				}
+				for (int t = off; t <= ticks; t++) {
+					var s = samples.get(t - 1);
+					maxPast = Math.max(maxPast, NEAR_BAND_LO - s[0]);
+					if (rest > 0 && t >= rest) {
+						postMinX = Math.min(postMinX, s[0]);
+						postMinY = Math.min(postMinY, s[1]);
+					}
+				}
+			}
+			var comeDown = rest > 0 ? rest : down;
+			var at = comeDown > 0 ? samples.get(comeDown - 1) : samples.getLast();
+			var downX = at[0];
+			var outcome = comeDown <= 0 ? "none" : classify(at, postMinY);
+			return new NearRun(aCase, round, outcome, pressPast, air, brake, downX, at[1], at[2], NEAR_BAND_LO - downX,
+					NEAR_AIM - downX, maxPast == -Double.MAX_VALUE ? Double.NaN : maxPast,
+					postMinX == Double.MAX_VALUE ? Double.NaN : postMinX,
+					postMinY == Double.MAX_VALUE ? Double.NaN : postMinY,
+					postMinX == Double.MAX_VALUE ? Double.NaN : postMinX + BlockModel.BODY_HALF_WIDTH - 0.8125, ticks,
+					lastStatus, fails, healthBefore, runner.player().getHealth(), List.copyOf(trace));
+		}
+
+		/**
+		 * The come-down's verdict, read physically: {@code plate} when the body reaches
+		 * the plate's rest height and no settled tick drops below it — the server holds
+		 * a body whose box merely overlaps the panel, whatever {@code BlockModel}'s
+		 * grip demands — its centre kept within the cell's reach (x 0.5125..1.25,
+		 * across z) so an escape east onto the take-off's own ground is not called a
+		 * landing. A drop below rest height is the floor miss: {@code floor} past the
+		 * band's far edge, {@code short} this side of it, {@code else} anywhere else.
+		 */
+		private String classify(double[] at, double postMinY) {
+			var y = at[1];
+			var x = at[0];
+			var z = at[2];
+			if (y >= NEAR_PLATE_Y - 0.05 && (postMinY == Double.MAX_VALUE || postMinY >= y - 0.05) && x >= 0.5125 - 1e-9
+					&& x <= NEAR_BAND_HI && z >= -BlockModel.BODY_HALF_WIDTH && z <= 1 + BlockModel.BODY_HALF_WIDTH) {
+				return "plate";
+			}
+			if (y <= FEET_Y + 0.25 || postMinY <= FEET_Y + 0.25) {
+				return x < NEAR_BAND_LO ? "floor" : "short";
+			}
+			return "else";
+		}
+	}
+
+	/**
+	 * Writes the near-plate table and its per-tick CSV beside the reach reports.
+	 */
+	private static void nearReport(List<NearRun> runs) throws IOException {
+		var table = new StringBuilder(
+				"""
+						# FASTEST hops onto a near plate (measured by ParkourReachIT M1, Story 7.23)
+
+						The real `PathWalker` over a hand-built hinted path, not a raw drive. The
+						centre column is the landing cell: an open spruce trapdoor panel nailed to
+						its east face (x 0.8125..1, the band it stands 0.5625..1.25, aim 0.90625)
+						over its bottom-half twin, air beyond, and the course floor at feet `FEET_Y`
+						two below the plate top (`NEAR_PLATE_Y`): that floor is where a miss comes
+						down. `diag` rows hop the adjacent diagonal (1,1), the Jardin hedge's own
+						shape; `straight` rows the 2-cell gap over one void column. `capped` rows
+						stand a closed top-half trapdoor roof over the take-off's column (underside
+						`FEET_Y`+4.8125: 0.95 of apex room off the carpet, 1.0125 off the block -
+						the hedge's 186 13 102..104); `open` rows none. The take-off is a full
+						block (flush with the plate top), or the same topped by a moss
+						carpet (+0.0625, as on the hedge). Twenty-four diagonal phases and
+						eleven straight ones slide the spawn along the runway by 1/80 and 1/40
+						of a cell; the diagonal press saturates at 0.46 (the line-up holds the
+						body on its line early), so diagonals sweep the press 0.30..0.46 this
+						course allows, straights the fuller 0.31..0.56. The
+						hop carries the charge and apex the search would record; the bot settles 10
+						ticks, walked at FASTEST at the map's 1.1 step height, sampled 8 ticks past
+						the come-down.
+
+						`press` is the past at the take-off's last grounded tick; `air`/`brake` the
+						flight's ticks and those the backward key was held; `down` the first
+						grounded tick standing at a rest height - the plate's top or the
+						floor's; `past
+						band` and `past aim` are the centre's distance beyond the band's far edge
+						(0.5625) and the aim (0.90625) along the plate's thin axis, positive past
+						it; `max past` the deepest past of any tick of the flight and settle;
+						`post x`/`post y` the westmost centre and lowest y from the come-down on;
+						`overlap` the box's reach past the panel's face (post x + 0.3 − 0.8125)
+						at that westmost post tick. Each row ran 3 rounds (min / median / max,
+						ticks never wall clock); coordinates are relative to the landing cell.
+						`plate` = the body stands at the plate's rest height and no settled tick
+						drops below it — the server holds a box that merely overlaps the panel,
+						whatever `BlockModel`'s grip demands; a drop below rest height is the
+						miss: `floor` past the band's far edge, `short` this side of it, `else`
+						anywhere else. Per tick: parkour-reach-near-plate.csv.
+
+						| row | outcomes | status | on panel (rounds) | press | air | brake | down x | down y | past band | past aim | max past | post x | post y | overlap | ticks |
+						|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+						""");
+		for (var aCase : nearCases()) {
+			var group = runs.stream().filter(r -> r.aCase().equals(aCase)).toList();
+			var plate = group.stream().filter(r -> "plate".equals(r.outcome())).count();
+			var elsec = group.stream().filter(r -> "else".equals(r.outcome()) || "none".equals(r.outcome())).count();
+			table.append("| ").append(aCase.name()).append(" | ")
+					.append(group.stream().map(NearRun::outcome).collect(Collectors.joining("/"))).append(" | ")
+					.append(group.stream().map(NearRun::lastStatus).distinct().collect(Collectors.joining("/")))
+					.append(" | ").append(elsec > 0 ? "ELSEWHERE" : plate + " of " + group.size()).append(" | ")
+					.append(triple(group.stream().map(NearRun::pressPast).toList())).append(" | ")
+					.append(tripleI(group.stream().map(NearRun::airTicks).toList())).append(" | ")
+					.append(tripleI(group.stream().map(NearRun::brakeTicks).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::downX).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::downY).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::pastBand).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::pastAim).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::maxPastBand).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::postMinX).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::postMinY).toList())).append(" | ")
+					.append(triple(group.stream().map(NearRun::minOverlap).toList())).append(" | ")
+					.append(tripleI(group.stream().map(NearRun::ticks).toList())).append(" |\n");
+		}
+		var reports = Path.of("build/reports");
+		Files.createDirectories(reports);
+		Files.writeString(reports.resolve("parkour-reach-near-plate.md"), table);
+		var trace = new StringBuilder("row,round,tick,x,y,z,onGround,jump,forward,backward,past,status\n");
+		for (var r : runs) {
+			for (var line : r.trace()) {
+				trace.append(line).append('\n');
+			}
+		}
+		Files.writeString(reports.resolve("parkour-reach-near-plate.csv"), trace);
+		System.out.println("NEARPLATE wrote " + reports.resolve("parkour-reach-near-plate.md").toAbsolutePath());
 	}
 
 	/**
