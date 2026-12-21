@@ -68,22 +68,35 @@ import org.junit.jupiter.api.Test;
  * Every {@code Pace.WALK} bank row arms the exit at the face, and every row
  * whose bank stands within {@link SwimReach#BANK_RISE_MAX} - the +1.0 banks,
  * the +1.5 slab from both starts, the tunnel and the pond - is stood on and
- * then ARRIVED by one held rise inside 13 to 58 ticks: the plain +1.0 bank
- * costs the dip to the point's gate, 53 to 58 arm-to-stand ticks, while the
- * slab's point stands a level higher and opens that gate as the body arrives,
- * so its climb runs 13 to 15 ticks with no dip phase at all, and the pond floor
- * shortening the dip a block still climbs in 26. A sprinted round reaches its
- * bank riding the rise its approach held instead: only the full +1.0 wall
+ * then ARRIVED by one held rise inside 12 to 58 ticks: the plain +1.0 bank
+ * costs the dip to the point's gate, 54 to 58 arm-to-stand ticks ({@code RISE}
+ * 57, {@code BANK_1} 54 to 58, {@code BREATH} 58), while the slab's point
+ * stands a level higher and opens that gate as the body arrives, so its climb
+ * runs 12 to 14 ticks with no dip phase at all, and the pond floor shortening
+ * the dip a block still climbs in 28. These are the numbers since W2, whose
+ * float arms the exit a little earlier than M1c's swim-only arm did (M1c read
+ * 53 to 58, 13 to 15 and 26). A sprinted round from the pool floor reaches its
+ * bank riding the rise its approach held instead: the full +1.0 wall
  * ({@code RISE}) passes through the arm state at the face without the exit
- * making one try before the body is over; the slab breach and every float,
- * tunnel and pond start never arm at all, so M1b's sprint climbs stay momentum,
- * not exit. Phase luck survives the corrected points: a sprinted surface float
- * crosses the +1.5 slab in the earliest of the three measured phases only -
- * round 1 of three stands and arrives, the other two ride the wall and end
- * STUCK - and the unreachable {@code +2.0} bank defeats both paces: the walked
- * exit spends exactly three rises at the face and ends STUCK at the end of the
- * third, the sprinted body never arms and the shipped stall budget ends its
- * walk.
+ * making one try before the body is over, and the slab breach, the tunnel and
+ * the pond never arm at all, so M1b's sprint climbs from the floor stay
+ * momentum, not exit.
+ * </p>
+ *
+ * <p>
+ * <b>Since Story 7.17's Package W2</b> the walker arms the exit on a float as
+ * well as on a swim ({@code PathWalker.armExit}: {@code swimsUp || afloat}),
+ * and {@link #exitMetrics} reads the arm the same way (Package W4a re-pinned
+ * the rows that moved). The phase luck of M1c is gone: a sprinted surface float
+ * arms at the face in every phase, and every round of the +1.0 and +1.5 float
+ * rows arrives - the earliest phase still breaching on momentum with no try,
+ * the other two rising (after a dip at +1.0) as a walked body does, the +1.0
+ * ones in 60 and 62 arm-to-stand ticks. The unreachable {@code +2.0} bank still
+ * defeats both paces, now the same way: the exit spends exactly three rises at
+ * the face and ends STUCK at the end of the third, the sprinted body included,
+ * where at M1c it never armed and the shipped stall budget ended its walk. And
+ * the {@code FALL_IN} body, whose float now counts as landed on the drop point,
+ * swims on across the pool and arrives.
  * </p>
  *
  * <p>
@@ -199,11 +212,12 @@ class SwimReachIT {
 	 * The feet level W0's depth test turns on at in a standing pose: {@code
 	 * PathWalker.swimsUp} holds the jump key while the water above the feet stands
 	 * past four tenths of the feet-to-eye distance, so with the eyes 1.62 over the
-	 * feet the feet must sit at or under this level. It is also the only level at
-	 * which the W0b exit can arm, because arming asks the same question - which is
-	 * what {@link #exitMetrics} reads as "the exit never armed". The rows read the
-	 * test per sample with the sample's own eye height, since a swim or sneak pose
-	 * carries the eyes lower and moves the level with it.
+	 * feet the feet must sit at or under this level. It is also the level under
+	 * which the W0b exit arms on a swim, because arming asks the same question;
+	 * since Story 7.17's Package W2 a float ({@link #afloat}) arms it too, and
+	 * {@link #exitMetrics} reads both. The rows read the test per sample with the
+	 * sample's own eye height, since a swim or sneak pose carries the eyes lower
+	 * and moves the level with it.
 	 */
 	private static final double SWIM_DEPTH_Y = FLUID_TOP - 0.4 * EYE;
 
@@ -299,10 +313,9 @@ class SwimReachIT {
 		/**
 		 * Whether the row walks at a bank at all: its walker runs on the shipped
 		 * {@link PathWalker#DEFAULT_STUCK_TICKS}, so the run proves the W0b exit
-		 * completes on a production walker. The rows here are exactly the ones that arm
-		 * (or, for the sprinted {@code RISE_2}/{@code BANK_2}, must not arm) the
-		 * dip-and-rise; the float watchers {@code SURFACE} and {@code FALL_IN} and the
-		 * lane row {@code WADE} are not, and keep the long budget.
+		 * completes on a production walker. The rows here are exactly the ones that may
+		 * arm the dip-and-rise; the float watchers {@code SURFACE} and {@code FALL_IN}
+		 * and the lane row {@code WADE} are not, and keep the long budget.
 		 */
 		boolean bankRow() {
 			return bankTop() > 0.0;
@@ -404,11 +417,20 @@ class SwimReachIT {
 	 * branch.
 	 */
 	private static void assertClimbed(String key, List<Map<String, Double>> m, double bankTop) {
+		assertClimbed(key, m, bankTop, SwimReach.EXIT_STAND_TICKS);
+	}
+
+	/**
+	 * {@link #assertClimbed(String, List, double)} with its own arm-to-stand
+	 * budget, for the sprinted float climbs that outrun
+	 * {@link SwimReach#EXIT_STAND_TICKS} (Story 7.17's Package W4a).
+	 */
+	private static void assertClimbed(String key, List<Map<String, Double>> m, double bankTop, double standTicks) {
 		for (var mm : m) {
 			assertTrue(mm.get("armed") > 0.0, key + " round: the body never armed the exit at the bank's face");
 			assertTrue(!Double.isNaN(mm.get("stand-tick")), key + " round: the bank was never stood on");
 			assertClose(bankTop, mm.get("stand-y"), 0.001, () -> key + " round: stood elsewhere than the bank's top");
-			assertTrue(mm.get("exit-ticks") <= SwimReach.EXIT_STAND_TICKS,
+			assertTrue(mm.get("exit-ticks") <= standTicks,
 					key + " round: the climb outlasted the exit's arm-to-stand budget");
 			assertTrue(mm.get("rises") <= SwimReach.EXIT_TRIES - 1,
 					key + " round: the climb needed the exit's whole budget of tries");
@@ -531,29 +553,39 @@ class SwimReachIT {
 								key + ": a failed rise dipped again instead of re-pressing");
 						assertTrue(mm.get("peak-y") < bankTop, key + ": a +2.0 rise reached the bank top");
 						// The whole failure costs less than a fifth of a breath: the
-						// exit's dips never take the head under at this bank (measured
-						// exit-air 293 at RISE_2, 300 at BANK_2/WALK's shorter tries).
+						// exit's dips never take the head under for long at this bank
+						// (W4a: measured exit-air 300 at RISE_2/WALK, 293 at M1c; 293 to
+						// 300 at BANK_2/WALK, 300 at M1c).
 						assertTrue(mm.get("exit-air") > SwimReach.AIR_MAX - 60.0,
 								key + ": the failed climb spent the walk's breath margin");
 					}
-					assertEquals("stuck-mid", outcomeWord(runs),
+					// W4a re-pin: stuck-mid at M1c, stuck-float since W2 (the afloat arm). The
+					// third try now ends with the feet back in the float band, not under it.
+					assertEquals("stuck-float", outcomeWord(runs),
 							key + ": the walked +2.0 failure changed: " + outcomeWord(runs));
 				} else {
 					// Sprinted at the +2.0 face the body arrives riding its surface bob, with its
-					// feet over the level the walker's water test - the one the exit arms on -
-					// needs. The exit never arms, so nothing suspends the walker's stall
-					// watchdog, and the shipped budget ends the walk at the wall. The climb
-					// fails for a second reason at this bank: not by running out of tries.
+					// feet over the level W0's swim test needs, but afloat: since Story 7.17's
+					// Package W2 the float arms the exit too, so the sprinted body spends the
+					// exit's tries against the face as the walked one does and ends STUCK on
+					// them. W4a re-pin: at M1c the exit never armed here (armed 0) and the
+					// shipped stall budget ended the walk riding the wall (stuck-bank); now it
+					// arms (t78), dips once, makes three rises and ends stuck-mid.
 					for (var mm : m) {
-						assertEquals(0.0, mm.get("armed"), 0.0, key + ": the sprinted rise armed at the +2.0 face");
+						assertTrue(mm.get("armed") > 0.0, key + ": the sprinted rise never armed at the +2.0 face");
 						assertTrue(Double.isNaN(mm.get("stand-tick")), key + ": a +2.0 bank was sprinted");
+						assertTrue(mm.get("rises") >= SwimReach.EXIT_TRIES,
+								key + ": the exit gave up before spending its tries");
 						assertTrue(mm.get("pinned-y") > SwimReach.BANK_RISE_MAX,
 								key + ": the sprinted rise did not ride the wall over the climbable ceiling");
 						assertTrue(mm.get("pinned-y") < bankTop, key + ": the sprinted rise reached the +2.0 top");
+						assertTrue(mm.get("peak-y") < bankTop, key + ": a +2.0 rise reached the bank top");
 						assertTrue(mm.get("air-min") > 250.0, key + ": the wall ride nearly went under");
+						assertTrue(mm.get("exit-air") > SwimReach.AIR_MAX - 60.0,
+								key + ": the failed climb spent the walk's breath margin");
 					}
-					assertEquals("stuck-bank", outcomeWord(runs),
-							key + ": the sprinted +2.0 walk did not end stuck at the wall: " + outcomeWord(runs));
+					assertEquals("stuck-mid", outcomeWord(runs), key
+							+ ": the sprinted +2.0 walk did not end stuck on the exit's tries: " + outcomeWord(runs));
 				}
 			}
 			case BANK_1, BANK_HALF, BANK_2 -> {
@@ -563,46 +595,82 @@ class SwimReachIT {
 					var round = key + " round " + (i + 1);
 					assertTrue(mm.get("touch-tick") > 0.0, round + ": the float never reached the bank wall");
 					var stood = !Double.isNaN(mm.get("stand-tick"));
-					if (stood && pace == Pace.WALK && bankTop <= SwimReach.BANK_RISE_MAX) {
-						// The bob took its feet under the arm level at the face, the exit armed,
-						// dipped to its gate (or found it open, at the slab's higher point),
-						// and one rise stood it on the bank. The walk then finishes.
-						assertClimbed(round, List.of(mm), bankTop);
+					// Story 7.17's Package W2 arms the exit on a float as well as on a swim
+					// (PathWalker.armExit: swimsUp || afloat), so every round of every phase
+					// now arms at the face, at both paces (W4a re-pin: the sprinted rounds read
+					// armed 0 at M1c).
+					assertTrue(mm.get("armed") > 0.0, round + ": the float never armed the exit at the bank's face");
+					if (stood && (pace == Pace.WALK || mm.get("rises") >= 1.0)) {
+						// The exit armed, dipped to its gate (or found it open, at the slab's
+						// higher point), and one rise stood the body on the bank. The walk then
+						// finishes. W4a re-pin: the sprinted BANK_1 and BANK_HALF rounds 2 and 3
+						// were STUCK riding the wall unarmed at M1c (outcome stuck-float); W2's
+						// afloat arm climbs them now.
+						if (pace == Pace.WALK) {
+							assertClimbed(round, List.of(mm), bankTop);
+						} else {
+							// Measured (W4a): the sprinted BANK_1 rounds 2 and 3 took 62 and 60
+							// arm-to-stand ticks, 2 over SwimReach.EXIT_STAND_TICKS (60) at phase 2.
+							// Their kick, gate, dip and low match the walked rounds'; the extra ticks
+							// come before the dip, after an earlier arm (t67, against the walked
+							// t119). Hypothesis only: the sprinted body reaches the face sooner and
+							// floats there longer before the dip starts. Pinned here as measured
+							// until a later package raises EXIT_STAND_TICKS.
+							assertClimbed(round, List.of(mm), bankTop, SwimReach.EXIT_STAND_TICKS + 2);
+						}
 						assertEquals("arrived", run.statusWord(),
 								round + ": a climbed bank walk did not end ARRIVED: " + run.statusWord());
 					} else if (stood) {
-						// A sprinted stand at a surface float is the same wall-ride breach the
-						// RISE rows show: speed takes the body over the edge, the exit does
-						// not. That is the earliest phase's round - and it arrives.
+						// A sprinted stand at the earliest phase is the same wall-ride breach the
+						// RISE rows show: speed takes the body over the edge, the exit does not.
+						// It passes through the arm state at the face without the exit making a
+						// try (W4a re-pin: armed 0 at M1c, armed with 0 rises since W2). Walked
+						// rounds never come here: every walked stand is the exit's climb above.
+						assertEquals(Pace.FASTEST, pace, round + ": a walked stand skipped the exit's climb");
 						assertEquals(bankTop, mm.get("stand-y"), 0.001, round + ": stood elsewhere");
-						assertEquals(0.0, mm.get("armed"), 0.0, round + ": the sprinted float climb armed the exit");
+						assertEquals(0.0, mm.get("rises"), 0.0, round + ": a breached float climb made an exit try");
 						assertEquals("arrived", run.statusWord(),
 								round + ": a breached bank walk did not end ARRIVED: " + run.statusWord());
-					} else if (pace == Pace.WALK && bankTop > SwimReach.BANK_RISE_MAX) {
+					} else if (bankTop > SwimReach.BANK_RISE_MAX) {
 						// The +2.0 bank from a float: the exit arms and spends its whole budget
 						// of tries against the face, as the RISE_2 walk does, and STUCKs there.
-						assertTrue(mm.get("armed") > 0.0, round + ": the walk never armed at the +2.0 face");
+						// W4a re-pin: at FASTEST these rounds rode the wall unarmed at M1c and the
+						// stall budget ended them (stuck-bank / stuck-float); since W2 they arm
+						// and end on the exit's tries like the walked ones (stuck-mid).
 						assertTrue(mm.get("rises") >= SwimReach.EXIT_TRIES, round + ": the exit gave up early");
 						assertTrue(mm.get("peak-y") < bankTop, round + ": a +2.0 rise reached the bank top");
+						assertTrue(mm.get("exit-air") > SwimReach.AIR_MAX - 60.0,
+								round + ": the failed climb spent the walk's breath margin");
 						assertEquals("stuck", run.statusWord(),
 								round + ": the +2.0 exit did not end STUCK: " + run.statusWord());
 					} else {
-						// The rounds that ride the wall inside the bob band, over the arm level:
-						// the exit never arms there, which is M1b's finding kept - the climb from
-						// a surface float is phase luck - and the shipped stall budget ends the
-						// walk at the wall.
-						assertEquals(0.0, mm.get("armed"), 0.0, round + ": armed and missed");
-						assertTrue(mm.get("pinned-y") < bankTop,
-								round + ": an unclimbed round rode the wall over the bank top");
-						assertTrue(mm.get("peak-y") < bankTop, round + ": an unstood climb got to bank top anyway");
-						assertEquals("stuck", run.statusWord(),
-								round + ": an unarmed wall-ride did not end STUCK: " + run.statusWord());
+						// M1c's unarmed wall-ride rounds (the sprinted BANK_1 and BANK_HALF phases
+						// 2 and 3) no longer exist since W2: every float arms at the face.
+						org.junit.jupiter.api.Assertions.fail(round + ": a float round under the climbable ceiling "
+								+ "neither stood nor failed on the exit's tries: " + run.outcome());
 					}
 				}
-				assertEquals(0.0, metric(m, "swim-ticks"), 0.0, key + ": the swim pose engaged at the surface");
+				if (bankTop <= SwimReach.BANK_RISE_MAX) {
+					assertEquals(0.0, metric(m, "swim-ticks"), 0.0, key + ": the swim pose engaged at the surface");
+				} else {
+					// W4a re-pin: 0 at M1c. The +2.0 tries take the eyes under with sprint held
+					// on the rise, so the swim pose engages for a few ticks: measured 7 and 8
+					// at WALK phases 1 and 2 (0 at phase 3), 8 in every FASTEST round, since W2.
+					for (var mm : m) {
+						if (pace == Pace.WALK) {
+							assertTrue(mm.get("swim-ticks") <= 8.0, key + ": the +2.0 tries swam longer than measured");
+						} else {
+							assertEquals(8.0, mm.get("swim-ticks"), 0.0, key + ": the sprinted +2.0 swim pose moved");
+						}
+					}
+				}
+				// W4a re-pins (old -> new, W2's afloat arm): WALK +2.0 stuck-float ->
+				// stuck-mid+stuck-float (phases 1 and 2 now end their third try under the
+				// float band); FASTEST +1.0/+1.5 arrived-bank+stuck-float -> arrived-bank
+				// (every phase climbs); FASTEST +2.0 stuck-bank+stuck-float -> stuck-mid.
 				var word = pace == Pace.WALK
-						? bankTop <= SwimReach.BANK_RISE_MAX ? "arrived-bank" : "stuck-float"
-						: bankTop <= SwimReach.BANK_RISE_MAX ? "arrived-bank+stuck-float" : "stuck-bank+stuck-float";
+						? bankTop <= SwimReach.BANK_RISE_MAX ? "arrived-bank" : "stuck-mid+stuck-float"
+						: bankTop <= SwimReach.BANK_RISE_MAX ? "arrived-bank" : "stuck-mid";
 				assertEquals(word, outcomeWord(runs), key + ": the bank-float outcome changed: " + outcomeWord(runs));
 			}
 			case POND_1 -> {
@@ -666,15 +734,20 @@ class SwimReachIT {
 						key + ": the tunnel bank outcome changed: " + outcomeWord(runs));
 			}
 			case FALL_IN -> {
-				// The body dips, the held jump brings it back up, and the walker
-				// then never takes the drop point: a drop point only counts as
-				// reached once the body lands on it, and a floating body never
-				// lands in the pool. The row watches out at the water's edge,
-				// forward held, the far bank unwalked — see the report's trace.
-				assertEquals("watched-float", outcomeWord(runs),
+				// The body dips, the held jump brings it back up, and since Story
+				// 7.17's Package W2 the float counts as landed on the drop point
+				// (PathWalker.afloat in reached and arrived), so the walk swims on
+				// across the pool at the pace's surface speed and ARRIVES floating
+				// at its last point - see the report's trace. W4a re-pins: the
+				// outcome was watched-float at M1c (the body never landed, so the
+				// drop point was never taken and the row watched out at the water's
+				// edge), and post-speed was under 0.01; it now measures
+				// SURFACE_SPEED walked and SWIM_SPEED sprinted.
+				assertEquals("arrived-float", outcomeWord(runs),
 						key + ": the fall-in walk changed: " + outcomeWord(runs));
 				assertEquals(1.0, metric(m, "resurfaced"), 0.0, key + ": the body never came back up after its dip");
-				assertTrue(metric(m, "post-speed") < 0.01, key + ": the pinned bot still crossed the pool");
+				assertMetric(pace == Pace.WALK ? SwimReach.SURFACE_SPEED : SwimReach.SWIM_SPEED, m, "post-speed", 0.001,
+						key);
 				assertTrue(metric(m, "dip-low") > -1.5, key + ": the dip reached the pool floor");
 				assertEquals(300.0, metric(m, "air-min"), 0.0, key + ": the dip put the head under");
 				assertTrue(Double.isNaN(metric(m, "stand-tick")), key + ": the fallen bot stood in the pool");
@@ -1068,14 +1141,15 @@ class SwimReachIT {
 	/**
 	 * The per-round numbers of the W0b dip-and-rise, written into {@code m}. The
 	 * window opens on the first tick the body stands against the bank's face
-	 * ({@link #FACE_CONTACT}) deep enough for the walker's own water test to hold
-	 * ({@link #swimsUp}): that is the state {@code PathWalker.armExit} arms the
-	 * exit in, and a round that never reaches it is a round the exit never armed.
-	 * The walker keeps its exit flags to itself, so this is a reading back of that
-	 * state from the trace, not a number the walker reports. Inside the window the
-	 * walker is the only writer of the jump key, and it holds that key on a rise
-	 * and releases it on the dip before it (see {@code PathWalker.exitKeys}), so
-	 * the manoeuvre's own rhythm is readable from the keys:
+	 * ({@link #FACE_CONTACT}) either deep enough for the walker's own water test to
+	 * hold ({@link #swimsUp}) or floating ({@link #afloat}, Story 7.17's Package
+	 * W2): that is the state {@code PathWalker.armExit} arms the exit in, and a
+	 * round that never reaches it is a round the exit never armed. The walker keeps
+	 * its exit flags to itself, so this is a reading back of that state from the
+	 * trace, not a number the walker reports. Inside the window the walker is the
+	 * only writer of the jump key, and it holds that key on a rise and releases it
+	 * on the dip before it (see {@code PathWalker.exitKeys}), so the manoeuvre's
+	 * own rhythm is readable from the keys:
 	 *
 	 * <ul>
 	 * <li>{@code arm-tick}, {@code stand-tick} and {@code exit-ticks}: what one
@@ -1107,7 +1181,7 @@ class SwimReachIT {
 		var face = r.wallZ() - FACE_CONTACT;
 		int arm = -1;
 		for (int i = 1; i < s.size() && arm < 0; i++) {
-			if (s.get(i).z() >= face && swimsUp(s.get(i))) {
+			if (s.get(i).z() >= face && (swimsUp(s.get(i)) || afloat(s.get(i)))) {
 				arm = i;
 			}
 		}
@@ -1213,6 +1287,27 @@ class SwimReachIT {
 	 */
 	private static boolean swimsUp(Sample x) {
 		return FLUID_TOP - x.y() > 0.4 * (x.eye() - x.y());
+	}
+
+	/**
+	 * The float depth of {@code PathWalker.afloat}: the water's top this far or
+	 * more above the feet. A copy, because {@code PathWalker.AFLOAT_DEPTH} is
+	 * private; keep it in step with that constant (Story 7.17's Package W2).
+	 */
+	private static final double AFLOAT_DEPTH = 0.45;
+
+	/**
+	 * Whether the walker's float test holds on this sample, as {@code
+	 * PathWalker.afloat} reads it (Story 7.17's Package W2): off the ground, the
+	 * feet cell wet, and the water's top ({@link #FLUID_TOP}) {@link #AFLOAT_DEPTH}
+	 * or more above the feet. The wet cell needs no read of its own here: at the
+	 * bank's face of every row the depth test puts the feet in the top water block
+	 * or lower, and every such cell in front of a bank is water. Since W2
+	 * {@code PathWalker.armExit} arms on {@code swimsUp || afloat}, and so does
+	 * {@link #exitMetrics}' window.
+	 */
+	private static boolean afloat(Sample x) {
+		return !x.onGround() && FLUID_TOP - x.y() >= AFLOAT_DEPTH;
 	}
 
 	/**
@@ -1403,8 +1498,10 @@ class SwimReachIT {
 		}
 		md.append("\n## The bank exit, round by round\n\n");
 		md.append("`armed` is whether the body ever sat at the bank's face with its feet deep enough for the "
-				+ "walker's own water test to hold - the state the dip-and-rise arms in, read back from the trace "
-				+ "because the walker keeps its exit flags to itself (the standing-pose level is " + fmt(SWIM_DEPTH_Y)
+				+ "walker's own water test to hold, or floating there (off the ground with the water's top "
+				+ AFLOAT_DEPTH + " or more over its feet, Package W2's afloat) - the state the dip-and-rise arms in, "
+				+ "read back from the trace because the walker keeps its exit flags to itself (the standing-pose "
+				+ "level is " + fmt(SWIM_DEPTH_Y)
 				+ ", and the rows score the test per tick with the tick's own eye). Inside that window the exit is "
 				+ "the only writer of the jump key and it holds the key on a rise, so `rises` are its tries; a "
 				+ "`dip` is an unheld gap of at least 2 ticks that sinks the feet by 0.15 or more before a rise - "
@@ -1465,10 +1562,12 @@ class SwimReachIT {
 		md.append("Added by W0b, now pinned on the numbers this run measured (shipped stall budget, exit "
 				+ "read per round from the key rhythm):\n\n");
 		md.append("- `EXIT_STAND_TICKS` 60 — new constant, provisional no longer: the slowest climbed "
-				+ "walked bank took 58 arm-to-stand ticks (`BREATH`), the +1.0 rows 53-54, the pond 26 and "
-				+ "the slab 13-15 (its higher point opens the dip gate on arrival, so it skips the dip), "
-				+ "so 60 is the measured bound with two ticks to spare; the sprint rounds stand without an "
-				+ "exit try at all and never reach it.\n");
+				+ "walked bank took 58 arm-to-stand ticks (`BREATH`, and `BANK_1` phase 1), `BANK_1` 54-58, "
+				+ "`RISE` 57, the pond 28 and the slab 12-14 (its higher point opens the dip gate on arrival, "
+				+ "so it skips the dip), so 60 bounds every walked climb with two ticks to spare (numbers "
+				+ "since W2's float arm, see the W4a section). The sprinted floor rounds stand without an "
+				+ "exit try; the sprinted `BANK_1` float rounds 2 and 3 climb on one rise each in 62 and 60 "
+				+ "ticks, 2 over the constant at phase 2.\n");
 		md.append("- `EXIT_TRIES` 3 — kept, provisional gone: every climbed bank row stood on its first "
 				+ "rise (a margin of two tries), and the walked `+2.0` rounds spent exactly three rises and "
 				+ "ended STUCK at the end of the third, which is the walker's own count. Between failed "
@@ -1516,6 +1615,22 @@ class SwimReachIT {
 		md.append("Unchanged from M1b, and asserted on the shipped stall budget instead of the 600-tick "
 				+ "watch: `SWIM_SPEED`, `SURFACE_SPEED`, `WADE_SPEED`, `WADE_FAST_SPEED`, `RISE_PER_TICK`, "
 				+ "`RISE_WALK_SPEED`, `FLOAT_LOW`, `FLOAT_HIGH`.\n");
+		md.append("\n## Re-pinned since W2 (Story 7.17 W4a)\n\n");
+		md.append("W2 arms the bank exit on `swimsUp || afloat` and counts a float as landed in `reached` and "
+				+ "`arrived`; the arm window above reads the same rule. What moved against M1c, all improvements "
+				+ "or reclassifications (no row lost a stand, an arrival or health):\n\n");
+		md.append("- `FALL_IN` watched-float to arrived-float at both paces: the float takes the drop point and "
+				+ "the walk swims on (post-dip speed 0.098 walked, 0.195 sprinted, was under 0.01).\n");
+		md.append("- `BANK_1`/`BANK_HALF` FASTEST arrived-bank+stuck-float to arrived-bank: every phase arms; "
+				+ "phase 1 still breaches with no try, phases 2 and 3 rise once (after a dip at +1.0; `BANK_1` 62 and 60 "
+				+ "arm-to-stand ticks, 2 over `EXIT_STAND_TICKS` at phase 2).\n");
+		md.append("- `RISE_2`/`BANK_2` FASTEST stuck-bank(+stuck-float) to stuck-mid: the sprinted +2.0 rounds "
+				+ "arm and end on the exit's three tries instead of the stall budget.\n");
+		md.append("- `RISE_2` WALK stuck-mid to stuck-float and `BANK_2` WALK stuck-float to "
+				+ "stuck-mid+stuck-float: same three failed tries, ending at another depth; `BANK_2` phases 1 "
+				+ "and 2 take the eyes under for 11 ticks (air 295 and 293, swim pose 7 and 8 ticks).\n");
+		md.append("- The breath guard (W3) never fires here: no row's air drops to `BREATH_GUARD`. The goal "
+				+ "re-searches (W3, W3b) never fire either: the rows `follow()` a path, with no goal.\n");
 		md.append("\n## Jump episodes\n\n");
 		md.append("| row/pace | round | gates | presses | held-ticks | max hold | holds >= 5 ticks | swim pose"
 				+ " | air-min | outcome |\n");
