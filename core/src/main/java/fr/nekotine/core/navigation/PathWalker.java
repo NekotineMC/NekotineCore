@@ -1833,16 +1833,18 @@ public final class PathWalker {
 		var alongX = new boolean[n];
 		var gapLo = new double[n];
 		var gapHi = new double[n];
+		var plateLo = new double[n];
+		var plateHi = new double[n];
 		var unflyable = new boolean[n];
 		for (int i = 0; i < n; i++) {
 			ax[i] = xs[i] + 0.5;
 			az[i] = zs[i] + 0.5;
 		}
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
-		aimLeaves(blocks, world, xs, ys, zs, aimed, leaves, alongX, gapLo, gapHi);
+		aimLeaves(blocks, world, xs, ys, zs, aimed, leaves, alongX, gapLo, gapHi, plateLo, plateHi);
 		aimPosts(blocks, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi, unflyable);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
-		var seams = seamTakeOffs(xs, zs, ax, az, parkour, leaves, alongX, gapLo, gapHi);
+		var seams = seamTakeOffs(xs, zs, ax, az, parkour, leaves, alongX, plateLo, plateHi);
 		// The aims are written first: a neo is detected along the line the body
 		// actually flies, which is the landing's aim, not its cell centre (a post or
 		// leaf landing shifts that aim, and a wall the centre line alone meets is no
@@ -2377,7 +2379,18 @@ public final class PathWalker {
 	 * still overlaps the plate by at least {@link BlockModel#FLOOR_OVERLAP} block,
 	 * the range {@link BlockModel#postGap} takes from a floor, on the axis of the
 	 * face the plate stands against, and reached only inside that band. The other
-	 * axis keeps the block centre. A cell the rule overrides, a climbable
+	 * axis keeps the block centre. That band is then clipped against the two
+	 * columns standing beside the plate along the axis it runs across, the way
+	 * {@link #aimPosts} narrows a band past a post (Story 7.23's R1: the hedge's
+	 * leaves beside the plate stop the body and its step height lifts it onto the
+	 * carpet above them): a neighbour {@link #boundsTheBand bounds the band} at
+	 * {@link BlockModel#BODY_HALF_WIDTH} from the face of its box toward the plate,
+	 * the centre kept off it as a post's is. A column the body walks through, and a
+	 * rise high enough to hold the body but not to leave the point's level - a half
+	 * slab - leave the band free; a band clipped to nothing keeps the plate's own.
+	 * The clip narrows only where a body may stand: a plate a hop leaves from still
+	 * seams from the plate's own band, which this writes beside the clipped one for
+	 * {@link #seamTakeOffs} to read. A cell the rule overrides, a climbable
 	 * {@link Kind#EDGE} block (a ladder or vine, which holds no body) and a plate
 	 * as thin along one axis as along the other leave the point unaimed, at the
 	 * block centre. {@link #aimPosts} runs after this: it intersects a leaf point's
@@ -2386,7 +2399,7 @@ public final class PathWalker {
 	 * how a hop knows to brake for the plate it comes down on (see {@link #drive}).
 	 */
 	private void aimLeaves(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] aimed,
-			boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi) {
+			boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, double[] plateLo, double[] plateHi) {
 		for (int i = 0; i < xs.length; i++) {
 			var floor = blocks.shape(xs[i], ys[i] - 1, zs[i]);
 			if (floor.reading().kind() != Kind.EDGE || clearance.climbable(world, xs[i], ys[i] - 1, zs[i])) {
@@ -2405,11 +2418,77 @@ public final class PathWalker {
 			aimed[i] = true;
 			leaves[i] = true;
 			alongX[i] = along;
-			gapLo[i] = base + (along ? plate.minZ() : plate.minX()) - BlockModel.BODY_HALF_WIDTH
+			// The plate's own band: the clip below narrows where a body may stand, and
+			// the seam of a hop off the plate reads where the panel ends.
+			plateLo[i] = base + (along ? plate.minZ() : plate.minX()) - BlockModel.BODY_HALF_WIDTH
 					+ BlockModel.FLOOR_OVERLAP;
-			gapHi[i] = base + (along ? plate.maxZ() : plate.maxX()) + BlockModel.BODY_HALF_WIDTH
+			plateHi[i] = base + (along ? plate.maxZ() : plate.maxX()) + BlockModel.BODY_HALF_WIDTH
 					- BlockModel.FLOOR_OVERLAP;
+			gapLo[i] = plateLo[i];
+			gapHi[i] = plateHi[i];
+			double lo = gapLo[i];
+			double hi = gapHi[i];
+			// The columns beside the plate, along the axis the band runs across: each of
+			// the two cells the body standing on the plate fills, its feet and its head,
+			// holds the centre off its face as a post's band is held (Story 7.23's R1:
+			// the leaves at 186 10 103 stop the box on the plate's face at x 187, so the
+			// room that is really there begins 0.3 past it).
+			for (int off = -1; off <= 1; off += 2) {
+				int nx = along ? xs[i] : xs[i] + off;
+				int nz = along ? zs[i] + off : zs[i];
+				for (int dy = 0; dy <= 1; dy++) {
+					var column = blocks.shape(nx, ys[i] + dy, nz);
+					if (!boundsTheBand(column.reading(), ys[i] + dy, ys[i])) {
+						continue;
+					}
+					var box = column.footprint();
+					// The face the body meets: the column's end toward the plate.
+					double face = along
+							? off < 0 ? nz + box.maxZ() : nz + box.minZ()
+							: off < 0 ? nx + box.maxX() : nx + box.minX();
+					if (off < 0) {
+						lo = Math.max(lo, face + BlockModel.BODY_HALF_WIDTH);
+					} else {
+						hi = Math.min(hi, face - BlockModel.BODY_HALF_WIDTH);
+					}
+				}
+			}
+			// A band the clip empties is a stand the search offers and no body holds:
+			// that cell is not this story's to build (spec 7-23's Boundaries leave it as
+			// deferred work), so the plate's own band stays as it was written. It cannot
+			// empty while every neighbour's boxes stay inside its own cell: the column
+			// on the low side bounds the centre at the plate's cell face at most, that
+			// on the high side a cell further at least, and the band of a panel as thin
+			// as a trapdoor's 3/16 runs past both.
+			if (hi > lo) {
+				gapLo[i] = lo;
+				gapHi[i] = hi;
+			}
 		}
+	}
+
+	/**
+	 * @param cell
+	 *            a block beside a leaf point's plate, at the point's feet or head
+	 *            level
+	 * @param y
+	 *            that block's bottom
+	 * @param ys
+	 *            the leaf point's feet level
+	 * @return whether its box bounds the plate's band: the body walks through a
+	 *         block it passes - open air, water, scaffolding - and the band is
+	 *         free; else a floor, a leaf's panel or a door, which the body can be
+	 *         lifted onto, bounds it when standing there would read another
+	 *         {@link #level} than the point's, which a carpet's hair of a rise and
+	 *         a half slab do not, and a block that holds no body at all - a wall, a
+	 *         post - bounds it at either level
+	 */
+	private static boolean boundsTheBand(Reading cell, int y, int ys) {
+		return switch (cell.kind()) {
+			case FLOOR, EDGE, DOOR -> y + cell.high() >= ys + 1 - LEVEL_EPSILON;
+			case BLOCKED, POST -> true;
+			default -> false;
+		};
 	}
 
 	/**
@@ -2440,18 +2519,21 @@ public final class PathWalker {
 	 * along the line it runs - a far plate, or a straight hop beside a side one -
 	 * it holds as far as the block did and the seam stays. A side plate narrows the
 	 * band across the line instead, which {@link #aimLeaves} has already written
-	 * into the take-off's aim. Diagonal lines take the plate's axis fraction of the
-	 * measure, since the stride along the line is what must still land on the panel
-	 * (Story 7.16's review, W5).
+	 * into the take-off's aim: the seam reads the plate's own band beside it, since
+	 * a neighbour's clip narrows where a body may stand, not where the panel ends.
+	 * Diagonal lines take the plate's axis fraction of the measure, since the
+	 * stride along the line is what must still land on the panel (Story 7.16's
+	 * review, W5).
 	 */
 	private double[] seamTakeOffs(int[] xs, int[] zs, double[] ax, double[] az, boolean[] parkour, boolean[] leaves,
-			boolean[] alongX, double[] gapLo, double[] gapHi) {
+			boolean[] alongX, double[] plateLo, double[] plateHi) {
 		var seams = new double[xs.length];
 		for (int i = 1; i < xs.length; i++) {
 			seams[i] = GAP_TAKEOFF;
 			int from = i - 1;
-			// {@code leaves} says a plate, {@code alongX} the axis it is thin on: the band
-			// {@link #aimLeaves} read both into (Story 7.16's review, W5).
+			// {@code leaves} says a plate, {@code alongX} the axis it is thin on: the
+			// plate's own band {@link #aimLeaves} read both into (Story 7.16's review,
+			// W5).
 			if (!leaves[from] || !isLeap(xs, zs, i, parkour)) {
 				continue;
 			}
@@ -2465,8 +2547,8 @@ public final class PathWalker {
 				continue;
 			}
 			double base = thinZ ? zs[from] : xs[from];
-			double min = gapLo[from] - base + BlockModel.BODY_HALF_WIDTH - BlockModel.FLOOR_OVERLAP;
-			double max = gapHi[from] - base - BlockModel.BODY_HALF_WIDTH + BlockModel.FLOOR_OVERLAP;
+			double min = plateLo[from] - base + BlockModel.BODY_HALF_WIDTH - BlockModel.FLOOR_OVERLAP;
+			double max = plateHi[from] - base - BlockModel.BODY_HALF_WIDTH + BlockModel.FLOOR_OVERLAP;
 			double near = along > 0 ? max : 1 - min;
 			seams[i] = Math.min(GAP_TAKEOFF,
 					(near + BlockModel.BODY_HALF_WIDTH - 0.5) * length / Math.abs(along) - 0.5);

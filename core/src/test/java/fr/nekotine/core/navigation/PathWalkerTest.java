@@ -3663,6 +3663,239 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.ARRIVED, walker.tick(), "not reached at the block centre");
 	}
 
+	// Story 7.23 W1: the block beside a leaf's plate clips its band, the way a
+	// post's column narrows the band {@code aimPosts} reads, so the body is aimed
+	// into the room the plate really has. R1's hedge, in the fake world's units
+	// with the map's cell 187 as the fake cell 1: the east-facing trapdoor's plate
+	// at 187 9 103 leaves the band 186.75..187.4375 across x; the flowering azalea
+	// filling 186 10 103 holds the body's box {@code BlockModel.BODY_HALF_WIDTH}
+	// off its face at x 187, so the aim is the 187.36875 R1's body stood on at
+	// ticks 3 and 4, not the 187.09 it circled until it was STUCK.
+
+	/**
+	 * The moss carpet the hedge's leaves wear at 186 11 103: {@code BlockModel}
+	 * reads it passable, with no floor of its own, so it never bounds a band.
+	 */
+	private static final Reading WEAR = Reading.OPEN;
+
+	/**
+	 * The hedge's plate: an east-facing leaf against the cell's west face, the bank
+	 * one step south of it, and the leaves one cell west, a full height at the
+	 * point's own level, under their carpet. The band the plate leaves is x
+	 * 0.75..1.4375; the leaves' face at x 1 keeps the centre 0.3 off it, so the
+	 * walker aims the middle of 1.3..1.4375 - the map's 187.3..187.4375 - and the
+	 * carpet wears them, reading passable, bounds nothing further.
+	 */
+	@Test
+	void aLeafPlateBesideABlockALevelHigherIsAimedInsideTheRoomItLeaves() {
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.WEST);
+		solid.add("0 0 0");
+		partial("0 1 0", WEAR);
+		var walker = walker();
+		walker.follow(path(1, 0, 1, 1, 0, 0));
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.36875, 0.5), yaw(movement(body.applied())), 1e-3,
+				"the band ran into the block beside the plate");
+		// On the plate with its box against the leaves: the map's tick 5, where the
+		// body was lifted a level and never counted the point. The walk drives it
+		// back into the room that is there.
+		body.at(1.2, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick(), "a body inside the leaves counted as reached");
+		assertEquals(yawToAim(1.36875, 0.5), yaw(movement(body.applied())), 1e-3, "given up on the clipped band");
+		// Inside the clipped band, at the point's level: the point is the body's.
+		body.at(1.35, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the clipped band does not hold the point");
+	}
+
+	@Test
+	void aLeafPlateBesideAirKeepsItsBand() {
+		// The same plate with nothing beside it: no column bounds the band, and its
+		// middle is the plate's own 1.09375 (the map's 187.09).
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(1, 0, 1, 1, 0, 0));
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.09375, 0.5), yaw(movement(body.applied())), 1e-3, "an empty column clipped the band");
+		// The spot the hedge row refused is the point here, band and all.
+		body.at(1.05, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the plate's own band does not hold the point");
+	}
+
+	@Test
+	void aLeafPlateBesideARiseThatKeepsThePointLevelKeepsItsBand() {
+		// A half slab in the column beside the plate: a body standing on it reads at
+		// the point's level still, its top short of the cell's head, so the rise takes
+		// nothing off the band and its middle holds the point.
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.WEST);
+		partial("0 0 0", SLAB);
+		var walker = walker();
+		walker.follow(path(1, 0, 1, 1, 0, 0));
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.09375, 0.5), yaw(movement(body.applied())), 1e-3,
+				"a rise that leaves the point's level clipped the band");
+		body.at(1.05, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the slab narrowed the stand the body holds");
+	}
+
+	@Test
+	void theFarLeafPlateBesideTheCarpetColumnKeepsItsBand() {
+		// The map's 185,11,102: a west-facing leaf against the cell's east face, over
+		// its bottom-half twin, with the hedge's carpet one cell east at the point's
+		// level. Its band is x 0.5625..1.25 (the map's 185.5625..186.25), the seam of
+		// the hop the fastest pace flies off it reads that band, and the carpet leaves
+		// it as the plate gives it.
+		solid.add("0 -1 1");
+		leaf(0, -1, 0, BlockModel.EAST);
+		partial("1 0 0", WEAR);
+		var walker = walker();
+		walker.follow(path(0, 0, 1, 0, 0, 0));
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(0.90625, 0.5), yaw(movement(body.applied())), 1e-3,
+				"the carpet column clipped the plate's band");
+		body.at(1.15, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the band past the plate's face does not hold the point");
+	}
+
+	@Test
+	void aLeafPlateThinAlongZIsClippedAlongZ() {
+		// A leaf against the cell's north face is thin along z: the band z
+		// -0.25..0.4375 runs across z, into the cell south of the point's. A full
+		// block standing there holds the centre 0.3 off its face at z 0, the same
+		// clip the hedge's leaves give the plate nailed west, and the middle of the
+		// room left, 0.36875, is the aim.
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.NORTH);
+		solid.add("1 0 -1");
+		var walker = walker();
+		walker.follow(path(1, 0, 1, 1, 0, 0));
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.5, 0.36875), yaw(movement(body.applied())), 1e-3,
+				"the band ran past the block beside the plate");
+		body.at(1.5, 0, 0.25);
+		assertEquals(WalkStatus.WALKING, walker.tick(), "a body against the block counted as reached");
+		body.at(1.5, 0, 0.35);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the clipped band does not hold the point");
+	}
+
+	@Test
+	void aLeafPlateBesideABlockOnTheFarSideOfItsBandIsClippedThere() {
+		// The plate against the cell's east face: its band x 1.5625..2.25 reaches
+		// into the cell east of the point's, where the body's box grazes the block
+		// standing there. That neighbour is the clip's high side: the centre is kept
+		// under its west face less the box's half width, x 1.7, and the band's middle
+		// becomes 1.63125.
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.EAST);
+		solid.add("2 0 0");
+		var walker = walker();
+		walker.follow(path(1, 0, 1, 1, 0, 0));
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.63125, 0.5), yaw(movement(body.applied())), 1e-3,
+				"the band reached into the block beside the plate");
+		body.at(1.65, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the band clipped at the block's face does not hold the point");
+	}
+
+	@Test
+	void aLeafPlateBesideAWallOrAPostIsClippedByIt() {
+		// Two neighbours that hold no body at all, in the column west of the hedge's
+		// plate: a blocked cell is a wall the box meets at its face on the shared
+		// cell line, the clip's x 1.3, and a fence post holds the centre 0.3 off its
+		// own east end at x 0.625.
+		double[] aims = {1.36875, 1.18125};
+		for (int side = 0; side <= 1; side++) {
+			clearWorld();
+			solid.add("1 -1 1");
+			leaf(1, -1, 0, BlockModel.WEST);
+			if (side == 0) {
+				blocked.add("0 0 0");
+			} else {
+				posts.put("0 0 0", FENCE);
+			}
+			var walker = walker();
+			walker.follow(path(1, 0, 1, 1, 0, 0));
+			body.at(1.5, 0, 1.5);
+			assertEquals(WalkStatus.WALKING, walker.tick());
+			assertEquals(yawToAim(aims[side], 0.5), yaw(movement(body.applied())), 1e-3,
+					"a neighbour beside the plate left the band free: case " + side);
+			// The arrival's own writes are the next case's starting point.
+			body.applied();
+		}
+	}
+
+	@Test
+	void aLeafPlateBesideABlockAtItsHeadLevelOnlyIsClippedToo() {
+		// The column west of the hedge's plate again, its feet cell open and a full
+		// block only at the head: the body standing west of x 1.3 pushes its head
+		// into that block whatever holds its feet, and the clip reads both cells the
+		// body fills.
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.WEST);
+		solid.add("0 1 0");
+		var walker = walker();
+		walker.follow(path(1, 0, 1, 1, 0, 0));
+		body.at(1.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.36875, 0.5), yaw(movement(body.applied())), 1e-3,
+				"a block at the head level alone left the band free");
+		body.at(1.35, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the head-level clip does not hold the point");
+	}
+
+	@Test
+	void aLeafPlateBesideAPlateOnTheSharedFaceIsClippedByIt() {
+		// An open trapdoor in the column west of the hedge's plate: nailed to the
+		// face the two cells share, its panel is a wall the body meets there and the
+		// band clips at x 1.3 like the leaves'; nailed to the far face, the panel
+		// stands where no body aimed at this plate ever reaches, and the footprint's
+		// own face 3/16 into the cell leaves the band the plate gave it.
+		double[] aims = {1.36875, 1.09375};
+		for (int side = 0; side <= 1; side++) {
+			clearWorld();
+			solid.add("1 -1 1");
+			leaf(1, -1, 0, BlockModel.WEST);
+			leaf(0, 0, 0, side == 0 ? BlockModel.EAST : BlockModel.WEST);
+			var walker = walker();
+			walker.follow(path(1, 0, 1, 1, 0, 0));
+			body.at(1.5, 0, 1.5);
+			assertEquals(WalkStatus.WALKING, walker.tick());
+			assertEquals(yawToAim(aims[side], 0.5), yaw(movement(body.applied())), 1e-3,
+					"a panel beside the plate clipped the band wrong: case " + side);
+			body.applied();
+		}
+	}
+
+	@Test
+	void aHopOffAClippedLeafPlateSeamsFromThePlateStill() {
+		// A leap straight off the panel's far end: the plate against the cell's south
+		// face holds the body until z 1, so the seam is the plain 0.3, where a full
+		// block leaves too. A block at the head of the cell south of the point's clips
+		// the band to z 0.7 - and must not move that seam, which reads where the panel
+		// ends, not where the body may stand: a body at z 0.75 is short of the seam and
+		// holds its run, one on the seam leaps.
+		leaf(0, -1, 0, BlockModel.SOUTH);
+		floor(0, 3, 0, 3);
+		solid.add("0 1 1");
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
+		body.onGround = true;
+		body.applied();
+		body.at(0.5, 0, 0.75);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "the clipped band moved the plate's seam");
+		body.at(0.5, 0, 0.8);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the plate's own seam did not jump");
+	}
+
 	@Test
 	void aPostAimsALeafPointAcrossTheOtherAxisAndReplacesItsBand() {
 		// A run along +X: the leaf's plate is against WEST, so its band runs along X,
