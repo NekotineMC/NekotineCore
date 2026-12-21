@@ -42,14 +42,17 @@ package fr.nekotine.core.navigation.astar;
  * the floor, from a surface float, through a sealed tunnel and across the
  * shallow water of a whole pond ({@code POND_1}, the Vi6 Jardin geometry), in
  * one rise and inside {@link #EXIT_STAND_TICKS} ticks. The sprint climbs the
- * same banks the M1b way - momentum over the edge, the exit arming against a
- * full block's wall only in passing and against the slab not at all - and the
- * {@code +2.0} bank still defeats both paces, though for different reasons: the
- * walked exit spends its whole budget of tries there and ends STUCK, the
- * sprinted body never arms at all. A fall into deep water from land now pins
- * the walker at the pool edge forever instead of swimming across: a drop point
- * counts as reached only when the body lands on it, and a held-jump body in a
- * pool never lands.
+ * same banks from the pool floor the M1b way - momentum over the edge, the exit
+ * arming against a full block's wall only in passing and against the slab not
+ * at all. Since W2 the walker also arms the exit on a float
+ * ({@code PathWalker.armExit}: {@code swimsUp || afloat}), so a sprinted
+ * surface float arms at the face in every bob phase and climbs every bank up to
+ * the rise maximum: the earliest phase still breaches on momentum with no try,
+ * the later two rise once (after a dip at +1.0) as a walked body does. The
+ * {@code +2.0} bank still defeats both paces, now the same way: the exit arms,
+ * spends its whole budget of tries there and ends STUCK, the sprinted body
+ * included. A fall into deep water from land swims across and arrives: a float
+ * counts as landed on the drop point, so the walk takes it and swims on.
  * </p>
  *
  * <p>
@@ -157,8 +160,9 @@ public final class SwimReach {
 	 * feet at or above bank top minus 0.6, not minus this kick. M1c measured every
 	 * working first kick under that gate: 0.99 below it at the {@code +1.0} banks,
 	 * 0.64 below at the {@code +1.5} slabs, and 0.365 below in the pond, where the
-	 * floor stops the sink short ({@link #EXIT_DIP}); the sprinted wall-ride rounds
-	 * never kick at all, parked just under the probe gate in the bob band
+	 * floor stops the sink short ({@link #EXIT_DIP}). M1c's sprinted float rounds
+	 * that rode the wall parked just under the probe gate and never kicked; since
+	 * W2 they arm the exit and kick like the walked rounds (from a dip at +1.0)
 	 * ({@link #BANK_RISE_MAX}). Against a +2.0 bank even the kick chain fails: the
 	 * walked tries peak 0.11–0.19 under the bank top and the exit ends STUCK
 	 * ({@link #EXIT_TRIES}).
@@ -178,13 +182,14 @@ public final class SwimReach {
 
 	/**
 	 * The top edge of the same band: {@code SURFACE/FASTEST} rode to exactly 0.368
-	 * and never above, and so did each never-climbed {@code BANK_*} round — those
-	 * wall-rides read 0.368 or 0.318 depending on their sink phase, never higher.
-	 * The band is the whole story of a dry-head float — feet between 0.228 and
-	 * 0.368 of the top water block, head dry, air at {@link #AIR_MAX} forever, the
-	 * swim pose never engaging — and from inside the band the walked body now
-	 * climbs every bank up to the rise maximum with the exit's dip-and-rise, while
-	 * the sprinted body climbs only from the earliest bob phase
+	 * and never above, and so did each {@code BANK_*} round M1c measured riding the
+	 * wall unclimbed — those wall-rides read 0.368 or 0.318 depending on their sink
+	 * phase, never higher. The band is the whole story of a dry-head float — feet
+	 * between 0.228 and 0.368 of the top water block, head dry, air at
+	 * {@link #AIR_MAX} forever, the swim pose never engaging — and from inside the
+	 * band both paces now climb every bank up to the rise maximum, from every bob
+	 * phase: the walked body with the exit's dip-and-rise, the sprinted body with
+	 * the same manoeuvre or, at the earliest phase, on momentum
 	 * ({@link #BANK_RISE_MAX}). Each pace rides one edge: walked at the bottom,
 	 * sprinted at the top. The edges are bit-reproducible across rounds when the
 	 * start phase is pinned (the gates below); un-pinned starts settle anywhere
@@ -205,18 +210,20 @@ public final class SwimReach {
 	 * those walks then finish ARRIVED - all three bob phases of the float rows
 	 * alike - and never climbs the {@code +2.0} bank, whose rounds peak at 1.806
 	 * and 1.886 and end STUCK after all {@link #EXIT_TRIES} tries. The sprinted
-	 * body uses no manoeuvre: the floor-start rise rides its approach over
-	 * {@code +1.0} and {@code +1.5} in every round, passing through the arm state
-	 * mid-breach at the full block and never arming at the slab; the surface float
-	 * stands, and so crosses, only from the earliest measured phase (one round of
-	 * three; the others ride the wall and end STUCK), and nothing at any phase or
-	 * pace ever stood over 1.5 - the sprinted {@code +2.0} rounds peak at 1.719
-	 * without arming. That the slab is crossed at all is itself a review
-	 * correction: the first M1c run put its bank points at the block's own level,
-	 * where {@code PathWalker.reached} could never match the level the standing
-	 * body read, and reported a stand-but-never-arrive walker finding that was the
-	 * test's. The climbable ceiling is therefore still 1.5, and below it a crossing
-	 * is guaranteed at the walked pace, phase-luck from a sprinted float.
+	 * body uses no manoeuvre from the pool floor: the floor-start rise rides its
+	 * approach over {@code +1.0} and {@code +1.5} in every round, passing through
+	 * the arm state mid-breach at the full block and never arming at the slab. From
+	 * the surface float M1c's sprint stood, and so crossed, only from the earliest
+	 * measured phase; since W2's float arm every phase crosses - the earliest still
+	 * breaching with no try, the other two on one exit rise - and nothing at any
+	 * phase or pace ever stood over 1.5: the sprinted {@code +2.0} rounds now arm
+	 * and end STUCK on the exit's tries like the walked ones. That the slab is
+	 * crossed at all is itself a review correction: the first M1c run put its bank
+	 * points at the block's own level, where {@code PathWalker.reached} could never
+	 * match the level the standing body read, and reported a stand-but-never-arrive
+	 * walker finding that was the test's. The climbable ceiling is therefore still
+	 * 1.5, and below it a crossing is guaranteed at both paces, from the floor or
+	 * from a float.
 	 */
 	public static final double BANK_RISE_MAX = 1.5;
 
@@ -317,20 +324,22 @@ public final class SwimReach {
 
 	/**
 	 * How long a bank's dip-and-rise takes to stand the body (Story 7.17's Package
-	 * W0b), in ticks from the arm to the feet standing on the bank's top, measured
-	 * by package M1c: 53 ticks from a surface float onto {@code +1.0}
-	 * ({@code BANK_1}), 54 from the pool floor ({@code RISE}), 58 through the
-	 * sealed tunnel's bank ({@code BREATH}, the slowest climbed bank measured - 36
-	 * of them its dip, 16 its rise), 26 across the pond whose floor shortens the
-	 * dip ({@code POND_1}), and only 13-15 onto the {@code +1.5} slab, whose higher
-	 * point opens the dip gate on arrival ({@link #EXIT_DIP}). 60 is the slowest
-	 * measured climb with two ticks to spare; a walk that fails at a bank ends on
+	 * W0b), in ticks from the arm to the feet standing on the bank's top, as
+	 * package W4a re-measured it after W2's float arm: 62 from a sprinted surface
+	 * float onto {@code +1.0} ({@code BANK_1} at {@code Pace.FASTEST}, its second
+	 * bob phase - the slowest climb measured; the third phase took 60), walked
+	 * climbs onto {@code +1.0} 54-58 ({@code BANK_1} 54-58, {@code RISE} 57,
+	 * {@code BREATH} through the sealed tunnel 58), 28 across the pond whose floor
+	 * shortens the dip ({@code POND_1}), and only 12-14 onto the {@code +1.5} slab,
+	 * whose higher point opens the dip gate on arrival ({@link #EXIT_DIP}). M1c,
+	 * before the float arm, read 53-58, 26 and 13-15. 64 is the slowest measured
+	 * climb with two ticks to spare; a walk that fails at a bank ends on
 	 * {@link #EXIT_TRIES}, never on this bound, and the sprinted breach passes
 	 * through the arm state at a full block's face for 21 ticks without making a
 	 * try at all. The search prices a bank climb with this: no climbable bank costs
-	 * a walked crossing more.
+	 * a crossing more, at either pace.
 	 */
-	public static final int EXIT_STAND_TICKS = 60;
+	public static final int EXIT_STAND_TICKS = 64;
 
 	private SwimReach() {
 	}

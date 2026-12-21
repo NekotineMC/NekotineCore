@@ -417,20 +417,11 @@ class SwimReachIT {
 	 * branch.
 	 */
 	private static void assertClimbed(String key, List<Map<String, Double>> m, double bankTop) {
-		assertClimbed(key, m, bankTop, SwimReach.EXIT_STAND_TICKS);
-	}
-
-	/**
-	 * {@link #assertClimbed(String, List, double)} with its own arm-to-stand
-	 * budget, for the sprinted float climbs that outrun
-	 * {@link SwimReach#EXIT_STAND_TICKS} (Story 7.17's Package W4a).
-	 */
-	private static void assertClimbed(String key, List<Map<String, Double>> m, double bankTop, double standTicks) {
 		for (var mm : m) {
 			assertTrue(mm.get("armed") > 0.0, key + " round: the body never armed the exit at the bank's face");
 			assertTrue(!Double.isNaN(mm.get("stand-tick")), key + " round: the bank was never stood on");
 			assertClose(bankTop, mm.get("stand-y"), 0.001, () -> key + " round: stood elsewhere than the bank's top");
-			assertTrue(mm.get("exit-ticks") <= standTicks,
+			assertTrue(mm.get("exit-ticks") <= SwimReach.EXIT_STAND_TICKS,
 					key + " round: the climb outlasted the exit's arm-to-stand budget");
 			assertTrue(mm.get("rises") <= SwimReach.EXIT_TRIES - 1,
 					key + " round: the climb needed the exit's whole budget of tries");
@@ -606,18 +597,13 @@ class SwimReachIT {
 						// finishes. W4a re-pin: the sprinted BANK_1 and BANK_HALF rounds 2 and 3
 						// were STUCK riding the wall unarmed at M1c (outcome stuck-float); W2's
 						// afloat arm climbs them now.
-						if (pace == Pace.WALK) {
-							assertClimbed(round, List.of(mm), bankTop);
-						} else {
-							// Measured (W4a): the sprinted BANK_1 rounds 2 and 3 took 62 and 60
-							// arm-to-stand ticks, 2 over SwimReach.EXIT_STAND_TICKS (60) at phase 2.
-							// Their kick, gate, dip and low match the walked rounds'; the extra ticks
-							// come before the dip, after an earlier arm (t67, against the walked
-							// t119). Hypothesis only: the sprinted body reaches the face sooner and
-							// floats there longer before the dip starts. Pinned here as measured
-							// until a later package raises EXIT_STAND_TICKS.
-							assertClimbed(round, List.of(mm), bankTop, SwimReach.EXIT_STAND_TICKS + 2);
-						}
+						// Measured (W4a): the sprinted BANK_1 rounds 2 and 3 took 62 and 60
+						// arm-to-stand ticks, the slowest climbs measured, which set
+						// SwimReach.EXIT_STAND_TICKS at 64 (W4c). Their kick, gate, dip and low match
+						// the walked rounds'; the extra ticks come before the dip, after an earlier
+						// arm (t67, against the walked t119). Hypothesis only: the sprinted body
+						// reaches the face sooner and floats there longer before the dip starts.
+						assertClimbed(round, List.of(mm), bankTop);
 						assertEquals("arrived", run.statusWord(),
 								round + ": a climbed bank walk did not end ARRIVED: " + run.statusWord());
 					} else if (stood) {
@@ -1561,13 +1547,12 @@ class SwimReachIT {
 		md.append("\n## Constants changed since M1b\n\n");
 		md.append("Added by W0b, now pinned on the numbers this run measured (shipped stall budget, exit "
 				+ "read per round from the key rhythm):\n\n");
-		md.append("- `EXIT_STAND_TICKS` 60 — new constant, provisional no longer: the slowest climbed "
-				+ "walked bank took 58 arm-to-stand ticks (`BREATH`, and `BANK_1` phase 1), `BANK_1` 54-58, "
-				+ "`RISE` 57, the pond 28 and the slab 12-14 (its higher point opens the dip gate on arrival, "
-				+ "so it skips the dip), so 60 bounds every walked climb with two ticks to spare (numbers "
-				+ "since W2's float arm, see the W4a section). The sprinted floor rounds stand without an "
-				+ "exit try; the sprinted `BANK_1` float rounds 2 and 3 climb on one rise each in 62 and 60 "
-				+ "ticks, 2 over the constant at phase 2.\n");
+		md.append("- `EXIT_STAND_TICKS` 64 — the slowest climb measured plus two ticks (W4c raised it from "
+				+ "60): the sprinted `BANK_1` float rounds 2 and 3 climb on one rise each in 62 and 60 "
+				+ "arm-to-stand ticks; the slowest climbed walked bank took 58 (`BREATH`, and `BANK_1` phase "
+				+ "1), `BANK_1` 54-58, `RISE` 57, the pond 28 and the slab 12-14 (its higher point opens the "
+				+ "dip gate on arrival, so it skips the dip) (numbers since W2's float arm, see the W4a "
+				+ "section). The sprinted floor rounds stand without an exit try.\n");
 		md.append("- `EXIT_TRIES` 3 — kept, provisional gone: every climbed bank row stood on its first "
 				+ "rise (a margin of two tries), and the walked `+2.0` rounds spent exactly three rises and "
 				+ "ended STUCK at the end of the third, which is the walker's own count. Between failed "
@@ -1584,11 +1569,13 @@ class SwimReachIT {
 		md.append("- `BANK_RISE_MAX` 1.5 — value unchanged, statement re-pinned for the dip-and-rise: the "
 				+ "walked rise stands +1.0 and +1.5 and never +2.0 (peaks 1.806-1.886 after three tries); "
 				+ "the sprinted rise breaches +1.0 and +1.5 on momentum (riding the wall to 1.719-2.752 "
-				+ "en route) and the +2.0 ride peaks 1.719 without ever arming. Nothing stood over 1.5. "
+				+ "en route) and the +2.0 ride peaks 1.719 (at M1c without ever arming; "
+				+ "since W2 it arms and ends STUCK). Nothing stood over 1.5. "
 				+ "And with the review's point-level fix the +1.5 bank is CROSSED, not just stood: stood "
 				+ "on and ARRIVED from the floor at both paces (all six rounds) and from the surface float "
-				+ "walked (all three); from a sprinted float it stays phase-luck - the earliest of the "
-				+ "three phases crosses, the other two ride the wall and end STUCK.\n");
+				+ "walked (all three); from a sprinted float it was phase-luck at M1c (the earliest of the "
+				+ "three phases crossed, the other two rode the wall and ended STUCK); since W2's afloat "
+				+ "arm every phase crosses (W4a).\n");
 		md.append("- `EXIT_RISE_STALL` (6) and `EXIT_RISE_GAIN` (0.05) are `PathWalker`'s own privates, "
 				+ "outside this package's reach: measured against them, a working rise gains 0.052 to 0.34 "
 				+ "a tick across its held ticks, and each failed `+2.0` rise peaks ~0.3 under the top, "
@@ -1611,7 +1598,8 @@ class SwimReachIT {
 				+ "204 the slab rows arrive: the walks from both starts and the sprint from the floor, "
 				+ "and one sprint round from the float. Nothing here supports distrusting a `+1.5` "
 				+ "crossing; what survives is the older, smaller truth that a sprinted surface float is "
-				+ "phase-luck against it (`BANK_RISE_MAX`), which the walked pace removes.\n\n");
+				+ "phase-luck against it (`BANK_RISE_MAX`), which the walked pace removes - and since W2's afloat "
+				+ "arm, the sprinted float crosses at every phase too (W4a).\n\n");
 		md.append("Unchanged from M1b, and asserted on the shipped stall budget instead of the 600-tick "
 				+ "watch: `SWIM_SPEED`, `SURFACE_SPEED`, `WADE_SPEED`, `WADE_FAST_SPEED`, `RISE_PER_TICK`, "
 				+ "`RISE_WALK_SPEED`, `FLOAT_LOW`, `FLOAT_HIGH`.\n");
@@ -1623,7 +1611,7 @@ class SwimReachIT {
 				+ "the walk swims on (post-dip speed 0.098 walked, 0.195 sprinted, was under 0.01).\n");
 		md.append("- `BANK_1`/`BANK_HALF` FASTEST arrived-bank+stuck-float to arrived-bank: every phase arms; "
 				+ "phase 1 still breaches with no try, phases 2 and 3 rise once (after a dip at +1.0; `BANK_1` 62 and 60 "
-				+ "arm-to-stand ticks, 2 over `EXIT_STAND_TICKS` at phase 2).\n");
+				+ "arm-to-stand ticks, which W4c's `EXIT_STAND_TICKS` 64 now bounds).\n");
 		md.append("- `RISE_2`/`BANK_2` FASTEST stuck-bank(+stuck-float) to stuck-mid: the sprinted +2.0 rounds "
 				+ "arm and end on the exit's three tries instead of the stall budget.\n");
 		md.append("- `RISE_2` WALK stuck-mid to stuck-float and `BANK_2` WALK stuck-float to "
