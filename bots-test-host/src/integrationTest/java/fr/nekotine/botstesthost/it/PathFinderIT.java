@@ -22,6 +22,7 @@ import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.SearchStats;
+import fr.nekotine.core.navigation.astar.SwimReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -2077,7 +2078,7 @@ class PathFinderIT {
 	// block: 10 ticks at 0.098 walked = 2.2020408163, at 0.195 sprinted =
 	// 1.1066666667) or over a floor (the waded one: 1.9981481481 and
 	// 0.9944700461). The bank out of a pool is the walker's dip-and-rise,
-	// priced SwimReach's slowest stand - 60 ticks, 12.948, at every pace -
+	// priced SwimReach's slowest stand - 64 ticks, 13.8112, at every pace -
 	// and the drop into a sunk one the dry fall of the same height (13
 	// ticks, 2.8054).
 
@@ -2232,6 +2233,16 @@ class PathFinderIT {
 	}
 
 	/**
+	 * The bank climb out of a pool, the walker's dip-and-rise: the slowest stand
+	 * {@code SwimReachIT}'s slowest measured stand plus two ticks,
+	 * {@link SwimReach#EXIT_STAND_TICKS}, at 0.2158 a tick
+	 * ({@code AStarSearch.TICK}), the same at every pace.
+	 */
+	private static double climbed() {
+		return SwimReach.EXIT_STAND_TICKS * 0.2158;
+	}
+
+	/**
 	 * The pace's walked block: 1 walked at a walk, the sprint's 0.7690662865
 	 * otherwise.
 	 */
@@ -2346,7 +2357,8 @@ class PathFinderIT {
 		// onto the surface cell under it, the trench swum, and the far bank climbed out
 		// on the dip-and-rise. The trench spans the wall to wall lane and its water
 		// stands on the floor, so this is the only road: it prices the drop of the same
-		// height and the 60-tick stand, which no pace changes, and the wades, which are
+		// height and the EXIT_STAND_TICKS stand, which no pace changes, and the wades,
+		// which are
 		// the pace's own water speed.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
@@ -2366,8 +2378,8 @@ class PathFinderIT {
 						PathMove.SWIM, PathMove.STEP_UP, PathMove.WALK), moves(path), where);
 				assertFalse(points(path).stream().anyMatch(p -> Math.abs(p.x() - structure.cx) == 1),
 						"a point in the wall, " + where);
-				assertEquals(2 * walked(pace) + 2.8054 + 3 * waded(pace) + 12.948, ((SearchStats) path).getCost(), 1e-9,
-						where);
+				assertEquals(2 * walked(pace) + 2.8054 + 3 * waded(pace) + climbed(), ((SearchStats) path).getCost(),
+						1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2445,7 +2457,7 @@ class PathFinderIT {
 		// stands on: its top is +0.5 over the water's own level, the least rise the
 		// dip-and-rise answers to (a floor at the water's level is swimMove's exit, not
 		// a climb at all), and the body stands a block up, on the slab's cell. Priced
-		// the stand's 60 ticks, 12.948, at every pace.
+		// the stand's 64 ticks, 13.8112, at every pace.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2455,7 +2467,7 @@ class PathFinderIT {
 				assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 0, FEET_Y + 1, 1)), points(path),
 						where);
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP), moves(path), where);
-				assertEquals(12.948, ((SearchStats) path).getCost(), 1e-9, where);
+				assertEquals(climbed(), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2465,9 +2477,9 @@ class PathFinderIT {
 	@Test
 	void aBankOneLevelAboveTheWaterIsClimbedOutOf() throws Exception {
 		// The pool cell beside a bank whose floor stands +1.0 over the water: the body
-		// rises onto it, hinted STEP_UP and priced the 60 ticks of the slowest stand
+		// rises onto it, hinted STEP_UP and priced the 64 ticks of the slowest stand
 		// {@code SwimReachIT} measured, at every pace - the manoeuvre's ticks are not
-		// the pace's own, so WALK and FASTEST pay the same 12.948 for one block.
+		// the pace's own, so WALK and FASTEST pay the same 13.8112 for one block.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2477,7 +2489,7 @@ class PathFinderIT {
 				assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 0, FEET_Y + 1, 1)), points(path),
 						where);
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP), moves(path), where);
-				assertEquals(12.948, ((SearchStats) path).getCost(), 1e-9, where);
+				assertEquals(climbed(), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2489,7 +2501,7 @@ class PathFinderIT {
 		// The +1.0 bank with a bottom slab laid over its course: the floor's top stands
 		// at +1.5, exactly SwimReach.BANK_RISE_MAX, and the body's feet 2 on it. A
 		// slab's cell holds no faces to cross, so the rise through its level asks
-		// nothing more than the block's own, and costs the stand's 12.948 again.
+		// nothing more than the block's own, and costs the stand's 13.8112 again.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2499,7 +2511,7 @@ class PathFinderIT {
 				assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 0, FEET_Y + 2, 1)), points(path),
 						where);
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP), moves(path), where);
-				assertEquals(12.948, ((SearchStats) path).getCost(), 1e-9, where);
+				assertEquals(climbed(), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2532,7 +2544,7 @@ class PathFinderIT {
 		// topping out at the same level, the goal beyond the low one: the body leaves
 		// the water south, where the rise is inside SwimReach.BANK_RISE_MAX, and never
 		// north over the +2.0 face - then walks the step up to the goal's course. The
-		// climb is the stand's 12.948, the dry step the jumped rise's 1.7264, and
+		// climb is the stand's 13.8112, the dry step the jumped rise's 1.7264, and
 		// neither is the pace's own.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
@@ -2546,7 +2558,7 @@ class PathFinderIT {
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP, PathMove.STEP_UP), moves(path), where);
 				assertFalse(points(path).stream().anyMatch(p -> p.z() < structure.cz),
 						"the high bank was climbed, " + where);
-				assertEquals(12.948 + 1.7264, ((SearchStats) path).getCost(), 1e-9, where);
+				assertEquals(climbed() + 1.7264, ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}

@@ -746,7 +746,7 @@ final class AStarSearch {
 		// into water costs {@link #DROP_TICKS}'s 13 ticks at least for its one block
 		// (2.8 walk units, where no pace's cheapest block costs more than the 1 a
 		// walked one does), and the bank climb out of it {@link
-		// SwimReach#EXIT_STAND_TICKS}'s 60 (13).
+		// SwimReach#EXIT_STAND_TICKS}'s 64 (14).
 		hop = (maxGap + 1) / HOP_TICKS;
 		cheapest = WALK_COST * WALK_SPEED
 				/ Math.max(Math.max(chains ? CHAIN_SPEED : ground, hop), Math.max(swimSpeed, wadeSpeed));
