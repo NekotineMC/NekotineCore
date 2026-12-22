@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 import org.bukkit.Bukkit;
@@ -1843,29 +1844,31 @@ class ParkourReachIT {
 	private static final int FAR_AFTER_DOWN_MAX = 40;
 	private static final int FAR_AFTER_LOW = 60;
 
-	/** What a far panel adds to the travel in the rule under test. */
-	private static final double FAR_BAND = 1 - ParkourReach.PLATE;
+	/** What the rule under test charges a far panel over any other landing. */
+	private static final double FAR_CHARGE = 0.5;
+
+	/** The same for a leap off a rung: the panel's whole way across its cell. */
+	private static final double FAR_RUNG_CHARGE = 1 - ParkourReach.PLATE;
+
+	/** What a hop leaves: a full block, a panel on the edge behind, a ladder. */
+	private enum FarFrom {
+		BLOCK, NEAR_PANEL, RUNG
+	}
 
 	/** The ground a hop came down on. */
 	private enum FarOutcome {
 		/** On the panel, or the floor beyond it, at the landing level, to the end. */
 		STANDS,
-		/** On the floor one step below first, then up on the landing. */
+		/** Below the landing level first, on the lower floor, then up. */
 		STEPPED,
 		/** Past the landing level before the box met the panel. */
 		SHORT,
 		/** Short, onto the floor one step below, and never up from it. */
 		BELOW,
-		/** Along the panel's cell, clear of the panel on its side. */
-		BESIDE,
-		/** Past the panel's cell, and past the floor beyond it. */
-		OVER,
-		/** Stood on the landing, then fell off it. */
-		SLID,
 		/** The walker would not press: its own law refuses the recorded charge. */
 		REFUSED,
-		/** Anything else. */
-		OTHER;
+		/** Any other end: beside or past the landing, slid off it, no end in time. */
+		FELL;
 
 		boolean reached() {
 			return this == STANDS || this == STEPPED;
@@ -1873,13 +1876,46 @@ class ParkourReachIT {
 	}
 
 	/**
-	 * One hop shape at one pace: {@code (a, l)} cells to the landing,
-	 * {@code swapped} when {@code a} runs along z, the landing {@code rise} levels
-	 * over the take-off, the panel on the face {@code (panelA, panelL)} of its
-	 * cell, and a floor one step below the panel's top or an open shaft.
+	 * One hop shape at one pace: {@code (a, l)} cells to the landing, {@code rise}
+	 * levels over the take-off, the panel on the face {@code (panelA, panelL)} of
+	 * its cell, the floor that catches an overshoot past the cell along {@code a},
+	 * or along {@code l} when {@code across}, and a floor one step below the
+	 * panel's top or an open shaft.
 	 */
-	private record FarCase(String shape, int a, int l, boolean swapped, int rise, int panelA, int panelL, boolean floor,
-			double stepHeight, boolean runup, Pace pace) {
+	private record FarCase(String shape, int a, int l, int rise, int panelA, int panelL, boolean across, FarFrom from,
+			boolean floor, double stepHeight, boolean runup, Pace pace) {
+
+		/** A level diagonal off a block, over a shaft, with a run-up. */
+		static FarCase diagonal(String shape, int a, int l, int panelA, int panelL, boolean across, Pace pace) {
+			return new FarCase(shape, a, l, 0, panelA, panelL, across, FarFrom.BLOCK, false, NEAR_STEP_HEIGHT, true,
+					pace);
+		}
+
+		FarCase withFloor(double stepHeight) {
+			return new FarCase(shape, a, l, rise, panelA, panelL, across, from, true, stepHeight, runup, pace);
+		}
+
+		FarCase leaving(String shape, FarFrom from) {
+			return new FarCase(shape, a, l, rise, panelA, panelL, across, from, floor, stepHeight, from != FarFrom.RUNG,
+					pace);
+		}
+
+		FarCase standing() {
+			return new FarCase(shape, a, l, rise, panelA, panelL, across, from, floor, stepHeight, false, pace);
+		}
+
+		/** What the assertions name the row by. */
+		String key() {
+			return "%s %+d %s %s %s".formatted(shape, rise, under(), start(), pace);
+		}
+
+		String under() {
+			return (floor ? "floor" : "shaft") + ", step " + stepHeight;
+		}
+
+		String start() {
+			return runup ? "run-up" : "standing";
+		}
 
 		int landingY() {
 			return FAR_TAKE_OFF_Y + rise;
@@ -1887,7 +1923,7 @@ class ParkourReachIT {
 
 		/** Whether the panel is on a far face, as {@code leafLanding} reads it. */
 		boolean far() {
-			return panelA > 0 || a == l && panelL > 0;
+			return a >= l && panelA > 0 || l >= a && panelL > 0;
 		}
 
 		double stride() {
@@ -1904,35 +1940,55 @@ class ParkourReachIT {
 			return cell + (side == 0 ? 0.5 : side > 0 ? 1 - ParkourReach.PLATE / 2 : ParkourReach.PLATE / 2);
 		}
 
-		double travel() {
-			return Math.hypot(a, l);
-		}
-
 		double charge() {
-			return ParkourReach.charged(travel(), false);
+			return ParkourReach.charged(Math.hypot(a, l) + ParkourReach.takeOffBack(
+					from == FarFrom.NEAR_PANEL ? ParkourReach.TAKE_OFF_NEAR_PLATE : ParkourReach.TAKE_OFF_BLOCK),
+					false);
 		}
 
-		/** The rule under test: a far panel charges its band, unless a step saves. */
+		/**
+		 * The rule under test: a far panel level with the take-off or higher charges
+		 * {@link #FAR_CHARGE}, unless the body can step up from a floor below it; a
+		 * leap off a rung charges {@link #FAR_RUNG_CHARGE} at every level.
+		 */
 		double candidateCharge() {
-			return charge() + (far() && !(floor && stepHeight >= 1) ? FAR_BAND : 0);
+			if (from == FarFrom.RUNG) {
+				return charge() + FAR_RUNG_CHARGE;
+			}
+			return charge() + (far() && rise >= 0 && !(floor && stepHeight >= 1) ? FAR_CHARGE : 0);
 		}
 
-		double paceReach() {
+		/** What the search records in the hint: a plain gap jump records nothing. */
+		double recorded() {
+			return switch (from) {
+				case BLOCK -> charge();
+				case NEAR_PANEL -> 0;
+				case RUNG -> charge() * floorReach() / carry();
+			};
+		}
+
+		double floorReach() {
 			return pace == Pace.WALK ? ParkourReach.WALK_REACH : ParkourReach.REACH;
 		}
 
 		boolean offered(double charge) {
-			return ParkourReach.reaches(paceReach(), ParkourReach.APEX, Math.max(0, rise), charge);
+			return charge <= carry() + 1e-6;
 		}
 
-		/** {@code ParkourReach.carry} at the free apex, which is not public. */
+		/** Today's offer: {@code gapJumps} asks a straight gap no reach at all. */
+		boolean offeredToday() {
+			return l == 0 && from != FarFrom.RUNG && a - 1 <= (pace == Pace.WALK ? 1 : 3) || offered(charge());
+		}
+
+		/** {@code ParkourReach}'s carry at the free apex, which is not public. */
 		double carry() {
-			return paceReach() * (Math.sqrt(ParkourReach.APEX) + Math.sqrt(ParkourReach.APEX - Math.max(0, rise)))
-					/ (2 * Math.sqrt(ParkourReach.APEX));
-		}
-
-		String under() {
-			return (floor ? "floor" : "shaft") + ", step " + stepHeight;
+			double reach = floorReach();
+			double fall = ParkourReach.APEX - Math.max(0, rise);
+			if (from == FarFrom.RUNG) {
+				reach = pace == Pace.WALK ? ParkourReach.CLIMB_EXIT_WALK_REACH : ParkourReach.CLIMB_EXIT_REACH;
+				fall += Math.min(-rise, ParkourReach.CLIMB_EXIT_MAX_DROP);
+			}
+			return reach * (Math.sqrt(ParkourReach.APEX) + Math.sqrt(fall)) / (2 * Math.sqrt(ParkourReach.APEX));
 		}
 	}
 
@@ -1948,26 +2004,26 @@ class ParkourReachIT {
 
 	/**
 	 * M1 of Story 7.22: which hops onto a landing held by an open trapdoor alone
-	 * the real walker lands, by the face of the cell its panel hangs on. The rows
-	 * are what a charge for a far panel is decided on; the report sets each beside
-	 * today's law and beside the rule under test (a far panel charged
-	 * {@link #FAR_BAND} more, unless a floor one step below it is one the body can
-	 * step up from).
+	 * the real walker lands, by the face of the cell its panel hangs on. The report
+	 * sets each row beside today's search and beside the rule under test, see
+	 * {@link FarCase#candidateCharge}.
 	 *
 	 * <p>
 	 * Which faces are far is read as {@code AStarSearch.leafLanding}'s callers ask
 	 * it. A straight hop asks its own direction: far is the face opposite the
 	 * take-off, and the two others are sides. {@code diagonalHop} asks the dominant
-	 * axis alone: (2,1), (3,1) and, along z, (1,2) have one far face, the one ahead
-	 * on their longer axis, and a panel ahead on the shorter one is a side. An
-	 * equal diagonal asks both axes: its two leading faces are both far, and it has
-	 * no side; the run-up being along one of them, both are flown here ({@code far}
-	 * ahead of the run-up, {@code far-across} beside it).
+	 * axis alone, so a panel on either face of the shorter one is a side. An equal
+	 * diagonal asks both axes: its two leading faces are both far
+	 * ({@code far-across}: the one beside the run-up), and the floor that catches
+	 * an overshoot may lie past either ({@code far-other-floor}: not past the
+	 * panel).
 	 *
 	 * <p>
-	 * The hop's hint holds the charge and apex the search records today, so a hop
-	 * that law refuses at the body's pace is {@link FarOutcome#REFUSED} on the
-	 * take-off and never measured.
+	 * The hop's hint holds what the search records today, so a hop that law refuses
+	 * at the body's pace is {@link FarOutcome#REFUSED} on the take-off and never
+	 * measured. SPRINT and FASTEST press the same keys here: one FASTEST row stands
+	 * for the rest. The {@code near-1} hop one level up falls at SPRINT for presses
+	 * 0.49 or later past the take-off's centre, a known walker fault.
 	 */
 	@Test
 	void measureFarPlateLandings() throws Exception {
@@ -1982,8 +2038,10 @@ class ParkourReachIT {
 					var moves = new MoveEvents(NAME + phase);
 					Bukkit.getPluginManager().registerEvents(moves, PaperServer.plugin());
 					events.add(moves);
-					bots.add(roster.spawn(NAME + phase, new Location(structure.world,
-							structure.cx + 0.5 + 2 * phase - FAR_PHASES, FAR_TAKE_OFF_Y, structure.cz + 0.5)));
+					var bot = roster.spawn(NAME + phase, new Location(structure.world,
+							structure.cx + 0.5 + 2 * phase - FAR_PHASES, FAR_TAKE_OFF_Y, structure.cz + 0.5));
+					bot.player().setInvulnerable(true);
+					bots.add(bot);
 				}
 				return null;
 			});
@@ -1997,85 +2055,142 @@ class ParkourReachIT {
 			clear(structure);
 			farReport(runs);
 		}
-		for (var r : runs) {
-			var c = r.aCase();
-			if (!c.shape().equals("far-1") || c.rise() != 1) {
-				continue;
-			}
-			if (!c.floor()) {
-				assertEquals(c.pace() == Pace.WALK ? FarOutcome.SHORT : FarOutcome.STANDS, r.outcome(), r.toString());
-			} else if (c.stepHeight() == NEAR_STEP_HEIGHT) {
-				assertTrue(r.outcome().reached(), r.toString());
+		var rows = runs.stream().collect(Collectors.groupingBy(r -> r.aCase().key()));
+		// The far panel one level up: a walk falls short of it, a sprint does not.
+		for (var start : List.of("run-up", "standing")) {
+			assertFar(rows, "far-1 +1 shaft, step 1.1 " + start + " WALK", o -> o == FarOutcome.SHORT);
+			assertFar(rows, "far-1 +1 shaft, step 1.1 " + start + " SPRINT", o -> o == FarOutcome.STANDS);
+			assertFar(rows, "far-1 +1 floor, step 1.1 " + start + " WALK", FarOutcome::reached);
+			assertFar(rows, "far-1 +0 shaft, step 1.1 " + start + " WALK", o -> o == FarOutcome.STANDS);
+		}
+		assertFar(rows, "far-1 +1 shaft, step 1.1 run-up FASTEST", o -> o == FarOutcome.STANDS);
+		assertFar(rows, "far-2 +1 shaft, step 1.1 run-up SPRINT", o -> !o.reached());
+		assertFar(rows, "far-3 +0 shaft, step 1.1 run-up SPRINT", o -> !o.reached());
+		// No charge below the take-off's level: the longer fall lands them all.
+		for (int drop = 1; drop <= 3; drop++) {
+			for (var hop : List.of("far-1 -%d shaft, step 1.1 run-up WALK", "far-1 -%d shaft, step 1.1 run-up SPRINT",
+					"far-2 -%d shaft, step 1.1 run-up SPRINT", "far-3 -%d shaft, step 1.1 run-up SPRINT")) {
+				assertFar(rows, hop.formatted(drop), o -> o == FarOutcome.STANDS);
 			}
 		}
+		// A step up from the lower floor saves what falls short over the shaft.
+		assertFar(rows, "far-2 +1 floor, step 1.1 run-up SPRINT", FarOutcome::reached);
+		assertFar(rows, "far-3 +0 floor, step 1.1 run-up SPRINT", FarOutcome::reached);
+		// The take-off's own share: a panel behind it, a rung.
+		assertFar(rows, "near-panel-far-1 +0 shaft, step 1.1 run-up WALK", o -> !o.reached());
+		assertFar(rows, "near-panel-far-1 +0 shaft, step 1.1 run-up SPRINT", o -> o == FarOutcome.STANDS);
+		for (var pace : List.of("WALK", "SPRINT")) {
+			assertFar(rows, "rung-far-1 +0 shaft, step 1.1 standing " + pace, o -> o == FarOutcome.SHORT);
+			assertFar(rows, "side-ahead-(2,1) +0 shaft, step 1.1 run-up " + pace, o -> o == FarOutcome.STANDS);
+			assertFar(rows, "side-behind-(2,1) +0 shaft, step 1.1 run-up " + pace, o -> o == FarOutcome.STANDS);
+			assertFar(rows, "far-other-floor-(1,1) +0 shaft, step 1.1 run-up " + pace, o -> o == FarOutcome.STANDS);
+		}
+		assertFar(rows, "far-other-floor-(2,2) +0 shaft, step 1.1 run-up SPRINT", o -> o == FarOutcome.STANDS);
+		// Off a rung, the panel is reached from two levels down sprinting, three
+		// walking.
+		for (var hop : List.of("-1 shaft, step 1.1 standing WALK", "-2 shaft, step 1.1 standing WALK",
+				"-1 shaft, step 1.1 standing SPRINT")) {
+			assertFar(rows, "rung-far-1 " + hop, o -> o == FarOutcome.SHORT);
+		}
+		for (var hop : List.of("-3 shaft, step 1.1 standing WALK", "-2 shaft, step 1.1 standing SPRINT",
+				"-3 shaft, step 1.1 standing SPRINT")) {
+			assertFar(rows, "rung-far-1 " + hop, o -> o == FarOutcome.STANDS);
+		}
+		// The longest diagonals miss at some phases only.
+		for (var hop : List.of("far-(2,1) +0 shaft, step 1.1 run-up WALK", "far-(3,2) +0 shaft, step 1.1 run-up SPRINT",
+				"far-(2,3) +0 shaft, step 1.1 run-up SPRINT")) {
+			assertFar(rows, hop, o -> o == FarOutcome.STANDS || o == FarOutcome.SHORT);
+			assertTrue(rows.get(hop).stream().anyMatch(r -> !r.outcome().reached()), "none fell: " + hop);
+		}
+	}
+
+	/** Asserts one row flew, and every hop of it ended as wanted. */
+	private static void assertFar(Map<String, List<FarRun>> rows, String key, Predicate<FarOutcome> wanted) {
+		var row = rows.get(key);
+		assertNotNull(row, "row " + key + " was never flown: " + rows.keySet());
+		assertEquals(FAR_PHASES * FAR_ROUNDS, row.size(), "hops of row " + key);
+		row.forEach(r -> assertTrue(wanted.test(r.outcome()), r.toString()));
 	}
 
 	private static List<FarCase> farCases() {
 		var cases = new ArrayList<FarCase>();
-		for (var pace : new Pace[]{Pace.WALK, Pace.SPRINT, Pace.FASTEST}) {
+		for (var pace : List.of(Pace.WALK, Pace.SPRINT)) {
 			for (int n = 1; n <= 3; n++) {
 				for (int rise = n <= 2 ? 1 : 0; rise >= -3; rise--) {
-					straight(cases, "far-" + n, n, rise, 1, 0, false, NEAR_STEP_HEIGHT, pace);
-				}
-			}
-			for (int n = 1; n <= 2; n++) {
-				for (int rise = 1; rise >= 0; rise--) {
-					straight(cases, "side-right-" + n, n, rise, 0, 1, false, NEAR_STEP_HEIGHT, pace);
-					straight(cases, "side-left-" + n, n, rise, 0, -1, false, NEAR_STEP_HEIGHT, pace);
+					withStanding(cases, straight("far-" + n, n, rise, 1, 0, pace));
 				}
 			}
 			for (int rise = 1; rise >= 0; rise--) {
-				straight(cases, "near-1", 1, rise, -1, 0, false, NEAR_STEP_HEIGHT, pace);
-				for (var step : new double[]{NEAR_STEP_HEIGHT, DEFAULT_STEP_HEIGHT}) {
-					straight(cases, "far-1", 1, rise, 1, 0, true, step, pace);
+				for (int n = 1; n <= 2; n++) {
+					withStanding(cases, straight("side-right-" + n, n, rise, 0, 1, pace));
+					withStanding(cases, straight("side-left-" + n, n, rise, 0, -1, pace));
 				}
+				withStanding(cases, straight("near-1", 1, rise, -1, 0, pace));
+				withStanding(cases, straight("far-1", 1, rise, 1, 0, pace).withFloor(NEAR_STEP_HEIGHT));
 			}
-			var shaft = NEAR_STEP_HEIGHT;
-			cases.add(new FarCase("far-(1,1)", 1, 1, false, 0, 1, 0, false, shaft, true, pace));
-			cases.add(new FarCase("far-across-(1,1)", 1, 1, false, 0, 0, 1, false, shaft, true, pace));
-			cases.add(new FarCase("far-(2,1)", 2, 1, false, 0, 1, 0, false, shaft, true, pace));
-			cases.add(new FarCase("far-(1,2)", 2, 1, true, 0, 1, 0, false, shaft, true, pace));
-			cases.add(new FarCase("far-(2,2)", 2, 2, false, 0, 1, 0, false, shaft, true, pace));
-			cases.add(new FarCase("far-across-(2,2)", 2, 2, false, 0, 0, 1, false, shaft, true, pace));
-			cases.add(new FarCase("far-(3,1)", 3, 1, false, 0, 1, 0, false, shaft, true, pace));
-			for (var step : new double[]{NEAR_STEP_HEIGHT, DEFAULT_STEP_HEIGHT}) {
-				cases.add(new FarCase("far-(2,1)", 2, 1, false, 0, 1, 0, true, step, true, pace));
+			var corner = FarCase.diagonal("far-(2,1)", 2, 1, 1, 0, false, pace);
+			cases.add(FarCase.diagonal("far-(1,1)", 1, 1, 1, 0, false, pace));
+			cases.add(FarCase.diagonal("far-across-(1,1)", 1, 1, 0, 1, true, pace));
+			cases.add(FarCase.diagonal("far-other-floor-(1,1)", 1, 1, 1, 0, true, pace));
+			cases.add(corner);
+			cases.add(corner.withFloor(NEAR_STEP_HEIGHT));
+			cases.add(FarCase.diagonal("side-ahead-(2,1)", 2, 1, 0, 1, false, pace));
+			cases.add(FarCase.diagonal("side-behind-(2,1)", 2, 1, 0, -1, false, pace));
+			cases.add(FarCase.diagonal("far-(2,2)", 2, 2, 1, 0, false, pace));
+			cases.add(FarCase.diagonal("far-across-(2,2)", 2, 2, 0, 1, true, pace));
+			cases.add(FarCase.diagonal("far-(3,1)", 3, 1, 1, 0, false, pace));
+			var level = straight("far-1", 1, 0, 1, 0, pace);
+			cases.add(level.leaving("near-panel-far-1", FarFrom.NEAR_PANEL));
+			for (int rise = 0; rise >= -3; rise--) {
+				cases.add(straight("far-1", 1, rise, 1, 0, pace).leaving("rung-far-1", FarFrom.RUNG));
+			}
+			if (pace == Pace.WALK) {
+				// Sprinting, these never touch the lower floor: no step height matters.
+				withStanding(cases, straight("far-1", 1, 1, 1, 0, pace).withFloor(DEFAULT_STEP_HEIGHT));
+				withStanding(cases, level.withFloor(DEFAULT_STEP_HEIGHT));
+				cases.add(corner.withFloor(DEFAULT_STEP_HEIGHT));
+			} else {
+				for (var step : new double[]{NEAR_STEP_HEIGHT, DEFAULT_STEP_HEIGHT}) {
+					cases.add(straight("far-2", 2, 1, 1, 0, pace).withFloor(step));
+					cases.add(straight("far-3", 3, 0, 1, 0, pace).withFloor(step));
+				}
+				cases.add(FarCase.diagonal("far-other-floor-(2,2)", 2, 2, 1, 0, true, pace));
+				cases.add(FarCase.diagonal("far-(3,2)", 3, 2, 1, 0, false, pace));
+				// Its run-up is along the shorter axis.
+				cases.add(FarCase.diagonal("far-(2,3)", 2, 3, 0, 1, true, pace));
 			}
 		}
+		cases.add(straight("far-1", 1, 1, 1, 0, Pace.FASTEST));
 		return cases;
 	}
 
-	/** A straight case over n gaps, and its standing start over one. */
-	private static void straight(List<FarCase> cases, String shape, int n, int rise, int panelA, int panelL,
-			boolean floor, double stepHeight, Pace pace) {
-		cases.add(new FarCase(shape, n + 1, 0, false, rise, panelA, panelL, floor, stepHeight, true, pace));
-		if (n == 1) {
-			cases.add(new FarCase(shape, n + 1, 0, false, rise, panelA, panelL, floor, stepHeight, false, pace));
+	/** A straight hop over n gaps, off a block, over a shaft, with a run-up. */
+	private static FarCase straight(String shape, int n, int rise, int panelA, int panelL, Pace pace) {
+		return new FarCase(shape, n + 1, 0, rise, panelA, panelL, false, FarFrom.BLOCK, false, NEAR_STEP_HEIGHT, true,
+				pace);
+	}
+
+	/** Adds a straight case and, over one gap, its standing start. */
+	private static void withStanding(List<FarCase> cases, FarCase aCase) {
+		cases.add(aCase);
+		if (aCase.a() == 2) {
+			cases.add(aCase.standing());
 		}
 	}
 
-	/** One lane of a course: its frame's place in the world. */
-	private record FarLane(Structure structure, boolean swapped, int a0, int l0) {
-
-		int dx(int a, int l) {
-			return swapped ? l0 + l : a0 + a;
-		}
-
-		int dz(int a, int l) {
-			return swapped ? a0 + a : l0 + l;
-		}
+	/** One lane of a course: its take-off cell's place in the world. */
+	private record FarLane(Structure structure, int a0, int l0) {
 
 		Location at(double a, double y, double l) {
-			return new Location(structure.world, structure.cx + (swapped ? l0 + l : a0 + a), y,
-					structure.cz + (swapped ? a0 + a : l0 + l));
+			return new Location(structure.world, structure.cx + a0 + a, y, structure.cz + l0 + l);
 		}
 
 		double a(Location at) {
-			return (swapped ? at.getZ() - structure.cz : at.getX() - structure.cx) - a0;
+			return at.getX() - structure.cx - a0;
 		}
 
 		double l(Location at) {
-			return (swapped ? at.getX() - structure.cx : at.getZ() - structure.cz) - l0;
+			return at.getZ() - structure.cz - l0;
 		}
 	}
 
@@ -2092,11 +2207,13 @@ class ParkourReachIT {
 			structure.placed.forEach(b -> b.setType(Material.AIR, false));
 			structure.placed.clear();
 			for (int phase = 0; phase < FAR_PHASES; phase++) {
-				var lane = farLane(structure, aCase, phase);
+				var lane = new FarLane(structure, FAR_LANES[phase][0], FAR_LANES[phase][1]);
 				farCourse(lane, aCase);
-				var start = 0.5 + (aCase.runup() ? FAR_RUN_UP : FAR_STANDING) + phase * aCase.stride() / FAR_PHASES;
+				// On a ladder's foot, clear of the rungs' own plate.
+				double from = aCase.runup() ? FAR_RUN_UP : aCase.from() == FarFrom.RUNG ? 0 : FAR_STANDING;
+				var start = 0.5 + from + phase * aCase.stride() / FAR_PHASES;
 				var player = bots.get(phase).player();
-				player.teleport(lane.at(start, FAR_TAKE_OFF_Y, 0.5));
+				player.teleport(lane.at(start, farStartY(aCase), 0.5));
 				player.setVelocity(new Vector());
 				player.setFoodLevel(20);
 				player.getAttribute(Attribute.STEP_HEIGHT).setBaseValue(aCase.stepHeight());
@@ -2108,7 +2225,7 @@ class ParkourReachIT {
 		try {
 			PaperServer.onMain(() -> {
 				for (int phase = 0; phase < FAR_PHASES; phase++) {
-					var lane = farLane(structure, aCase, phase);
+					var lane = new FarLane(structure, FAR_LANES[phase][0], FAR_LANES[phase][1]);
 					var walker = new PathWalker(bots.get(phase).body());
 					walker.setPace(aCase.pace());
 					walker.follow(farPath(lane, aCase));
@@ -2134,51 +2251,65 @@ class ParkourReachIT {
 		}
 	}
 
-	private static FarLane farLane(Structure structure, FarCase aCase, int phase) {
-		return new FarLane(structure, aCase.swapped(), FAR_LANES[phase][0], FAR_LANES[phase][1]);
+	/** The feet level a body starts on: the foot of the rungs, or the take-off. */
+	private static int farStartY(FarCase aCase) {
+		return FAR_TAKE_OFF_Y - (aCase.from() == FarFrom.RUNG ? 2 : 0);
 	}
 
 	/**
-	 * The course: the take-off cell and its runway, one block thick over nothing;
-	 * the panel; the floor at its top past it, on the side the search asks one of;
-	 * and the floor one step below its top, under the panel's own cell alone.
+	 * The course: the take-off cell and its runway, one block thick over nothing,
+	 * or a column of three rungs against its wall; the panel; the floor at its top
+	 * past it, on the side the search asks one of; and the floor one step below its
+	 * top, under the panel's own cell alone.
 	 */
 	private static void farCourse(FarLane lane, FarCase aCase) {
 		var structure = lane.structure();
-		for (int a = aCase.runup() ? -FAR_RUNWAY : 0; a <= 0; a++) {
-			block(structure, lane.dx(a, 0), FAR_TAKE_OFF_Y - 1, lane.dz(a, 0), DECK);
+		int a0 = lane.a0();
+		int l0 = lane.l0();
+		int top = FAR_TAKE_OFF_Y;
+		if (aCase.from() == FarFrom.RUNG) {
+			box(structure, a0 - 1, top - 3, l0, a0 - 1, top, l0, DECK);
+			block(structure, a0, top - 3, l0, DECK);
+			var rung = rungFacing(BlockFace.EAST);
+			for (int y = top - 2; y <= top; y++) {
+				placeData(structure, a0, y, l0, rung);
+			}
+		} else {
+			box(structure, a0 - (aCase.runup() ? FAR_RUNWAY : 0), top - 1, l0, a0, top - 1, l0, DECK);
+			if (aCase.from() == FarFrom.NEAR_PANEL) {
+				plate(structure, a0, top - 1, l0, TrapDoor.Half.BOTTOM, BlockFace.EAST, true);
+			}
 		}
-		int a = aCase.a();
-		int l = aCase.l();
+		int a = a0 + aCase.a();
+		int l = l0 + aCase.l();
 		int y = aCase.landingY() - 1;
 		// An open panel stands on the face opposite its facing.
-		var facing = panelFacing(aCase);
-		plate(structure, lane.dx(a, l), y, lane.dz(a, l), TrapDoor.Half.BOTTOM, facing, true);
-		boolean across = aCase.far() && aCase.panelA() == 0;
-		for (int k = 1; k <= FAR_BEYOND; k++) {
-			int ba = across ? a : a + k;
-			int bl = across ? l + k : l;
-			block(structure, lane.dx(ba, bl), y, lane.dz(ba, bl), DECK);
+		var facing = aCase.panelA() != 0
+				? aCase.panelA() > 0 ? BlockFace.WEST : BlockFace.EAST
+				: aCase.panelL() > 0 ? BlockFace.NORTH : BlockFace.SOUTH;
+		plate(structure, a, y, l, TrapDoor.Half.BOTTOM, facing, true);
+		if (aCase.across()) {
+			// No nearer the next lane, whose own hop starts five cells across.
+			box(structure, a, y, l + 1, a, y, Math.min(l + FAR_BEYOND, l0 + 4), DECK);
+		} else {
+			box(structure, a + 1, y, l, a + FAR_BEYOND, y, l, DECK);
 		}
 		if (aCase.floor()) {
-			block(structure, lane.dx(a, l), y - 1, lane.dz(a, l), DECK);
+			block(structure, a, y - 1, l, DECK);
 		}
 	}
 
-	private static BlockFace panelFacing(FarCase aCase) {
-		int x = aCase.swapped() ? aCase.panelL() : aCase.panelA();
-		int z = aCase.swapped() ? aCase.panelA() : aCase.panelL();
-		return x != 0 ? x > 0 ? BlockFace.WEST : BlockFace.EAST : z > 0 ? BlockFace.NORTH : BlockFace.SOUTH;
-	}
-
-	/** The runway walked, then the hop, recorded as the search records it today. */
+	/** The way to the take-off, then the hop, recorded as the search does today. */
 	private static Hop farPath(FarLane lane, FarCase aCase) {
 		var points = new ArrayList<Location>();
+		for (int y = farStartY(aCase); y < FAR_TAKE_OFF_Y; y++) {
+			points.add(lane.at(0.5, y, 0.5));
+		}
 		for (int a = aCase.runup() ? -FAR_RUNWAY : 0; a <= 0; a++) {
 			points.add(lane.at(a + 0.5, FAR_TAKE_OFF_Y, 0.5));
 		}
 		points.add(lane.at(aCase.a() + 0.5, aCase.landingY(), aCase.l() + 0.5));
-		return new Hop(points, points.size() - 1, aCase.charge(), ParkourReach.APEX, ParkourReach.TAKE_OFF_BLOCK);
+		return new Hop(points, points.size() - 1, aCase.recorded(), ParkourReach.APEX, ParkourReach.TAKE_OFF_BLOCK);
 	}
 
 	/** Ticks one lane's walker and reads its hop off the body's own contacts. */
@@ -2230,18 +2361,22 @@ class ParkourReachIT {
 			var a = lane.a(here);
 			var l = lane.l(here);
 			var top = aCase.landingY();
-			// Whether the box still meets the take-off's own column.
-			var onTakeOff = grounded && at(here, FAR_TAKE_OFF_Y) && a < 1 + BlockModel.BODY_HALF_WIDTH
-					&& l < 1 + BlockModel.BODY_HALF_WIDTH;
+			// Whether the box still meets the take-off's own column, or hangs in it.
+			var onTakeOff = aCase.from() == FarFrom.RUNG
+					? !grounded && here.getY() >= FAR_TAKE_OFF_Y - FEET_EPS && a < 1
+					: grounded && at(here, FAR_TAKE_OFF_Y) && a < 1 + BlockModel.BODY_HALF_WIDTH
+							&& l < 1 + BlockModel.BODY_HALF_WIDTH;
 			// The keys a tick writes reach the bot after its event: held now, the jump
 			// was pressed where the body stood on the tick before.
-			if (lastOnTakeOff && bot.isJump() && landed < 0 && low < 0) {
+			// Off a rung the key is held all the way out: the first tick is the press.
+			var pressed = lastOnTakeOff && bot.isJump() && landed < 0 && low < 0;
+			if (pressed && !(flying && aCase.from() == FarFrom.RUNG)) {
 				flying = true;
 				press = (lane.a(last) - 0.5) * lineA + (lane.l(last) - 0.5) * lineL;
 				speed = lastStep;
 				crossA = Double.NaN;
 				crossL = Double.NaN;
-			} else if (onTakeOff) {
+			} else if (onTakeOff && !pressed) {
 				flying = false;
 			}
 			if (flying && !onTakeOff) {
@@ -2265,9 +2400,8 @@ class ParkourReachIT {
 			lastOnTakeOff = onTakeOff;
 			last = here;
 			if (here.getY() < Math.min(FAR_TAKE_OFF_Y, top) - 2.5) {
-				end(landed > 0 ? FarOutcome.SLID : fell());
-				// Its bot is flown again: it must not reach the ground far below.
-				bot.player().teleport(lane.at(0.5, FAR_TAKE_OFF_Y, 0.5));
+				// A body a hair past the face has not been held by it.
+				end(landed < 0 && margin() <= 0.02 ? FarOutcome.SHORT : FarOutcome.FELL);
 			} else if (landed > 0 && ticks >= landed + FAR_AFTER_DOWN
 					&& (!walking || ticks >= landed + FAR_AFTER_DOWN_MAX) && here.getY() >= top - 0.002) {
 				end(below ? FarOutcome.STEPPED : FarOutcome.STANDS);
@@ -2276,7 +2410,7 @@ class ParkourReachIT {
 			} else if (Double.isNaN(press) && !walking && grounded) {
 				end(FarOutcome.REFUSED);
 			} else if (ticks >= FAR_WATCH) {
-				end(FarOutcome.OTHER);
+				end(FarOutcome.FELL);
 			}
 		}
 
@@ -2293,8 +2427,7 @@ class ParkourReachIT {
 
 		/** Whether the body's box is clear of the floor beyond the panel's cell. */
 		private boolean onPanelAlone(double a, double l) {
-			boolean across = aCase.far() && aCase.panelA() == 0;
-			return (across ? l - aCase.l() : a - aCase.a()) + BlockModel.BODY_HALF_WIDTH <= 1;
+			return (aCase.across() ? l - aCase.l() : a - aCase.a()) + BlockModel.BODY_HALF_WIDTH <= 1;
 		}
 
 		/** How far the box is past the edge it must reach: see FarRun. */
@@ -2305,20 +2438,9 @@ class ParkourReachIT {
 			return aCase.l() == 0 ? byA : Math.min(byA, byL);
 		}
 
-		private FarOutcome fell() {
-			if (Double.isNaN(crossA)) {
-				return FarOutcome.OTHER;
-			}
-			// A body a hair past the face has not been held by it.
-			if (margin() <= 0.02) {
-				return FarOutcome.SHORT;
-			}
-			return crossA - aCase.a() - BlockModel.BODY_HALF_WIDTH >= 1 ? FarOutcome.OVER : FarOutcome.BESIDE;
-		}
-
 		FarRun result(int phase, int round, int fails) {
-			return new FarRun(aCase, phase, round, outcome == null ? FarOutcome.OTHER : outcome, press, speed, crossA,
-					crossL, margin(), held, ticks, status, fails);
+			return new FarRun(aCase, phase, round, outcome, press, speed, crossA, crossL, margin(), held, ticks, status,
+					fails);
 		}
 	}
 
@@ -2329,37 +2451,40 @@ class ParkourReachIT {
 						# Hops onto a landing held by one leaf panel (measured by ParkourReachIT, Story 7.22)
 
 						The real `PathWalker` over a hand-built hinted path, %d phases across one
-						stride and %d rounds a row, over an open shaft, with a real floor just
-						beyond the panel at its top. `far-n` is a straight hop over n gaps onto a
-						panel on the face opposite the take-off; `far-(a,b)` a diagonal onto the
-						face ahead on its longer axis (`far-across`: an equal diagonal's other
-						leading face, beside the run-up; the floor beyond is past the panel).
-						`side-*` panels run along the hop, the floor beyond still ahead; `near-1`
-						is the control. `under` is what the panel's cell holds one step below its
-						top, and the body's step height. A run-up starts 2.5 to 2.75 blocks behind
-						the take-off's centre, a standing start 0.15 behind to 0.1 past it.
+						stride and %d rounds a row, over an open shaft, with a real floor just past
+						the landing's cell at the panel's top. `far-n` is a straight hop over n gaps
+						onto a panel on the face opposite the take-off; `far-(a,b)` a diagonal onto
+						the face ahead on its longer axis, the run-up along a. An equal diagonal has
+						two far faces: `far-across` the one beside the run-up, `far-other-floor` the
+						one ahead with the floor past the other. `side-*` panels hang on a face the
+						hop does not ask for, the floor still ahead; `near-1` is the control.
+						`near-panel-far-1` leaves a panel on the take-off's edge away from the hop,
+						`rung-far-1` the top rung of a ladder. `under` is what the panel's cell holds
+						one step below its top, and the body's step height. A run-up starts 2.5 to
+						2.75 blocks behind the take-off's centre, a standing start 0.15 behind to 0.13
+						past it; the ladder draws every phase of a rung row to one and the same hop.
 
 						STANDS = on the panel or the floor beyond, to the end (`held by`: what it
 						first touched); STEPPED = below the panel's top on the lower floor, then up;
-						SHORT = through
-						the landing level before the box met the panel's face (a near or side
-						panel's cell); BELOW = short, on the lower floor for good; BESIDE = in the
-						panel's cell, clear of the panel; OVER = past it all; SLID = stood, then
-						fell; REFUSED = the walker's replay of today's charge would not press.
+						SHORT = through the landing level before the box met the panel's face (a near
+						or side panel's cell); BELOW = short, on the lower floor for good; REFUSED =
+						the walker's replay of today's charge would not press; FELL = any other end.
 
-						`press` is past the take-off's centre along the hop's line, `speed` the
-						body's step there in blocks a tick, `margin` how far the box was past the
-						panel's face (far) or the cell's near face (near, side) as the feet came
-						down through the landing level; min / median / max. `charge` is today's,
-						`+far` with 0.8125 for a far panel, `candidate` the rule under test:
-						`+far` for a far panel, unless a floor one step below it can be stepped up
-						from. `measured` offers a row all of whose hops reached the landing.
-						`rounds` counts the phases both rounds ended alike.
+						`press` is past the take-off's centre along the hop's line, `speed` the body's
+						step there in blocks a tick, `margin` how far the box was past the panel's
+						face (far) or the cell's near face (near, side) as the feet came down through
+						the landing level; min / median / max. `charge` is today's, `rule` the one
+						under test: %.1f more for a far panel level with the take-off or higher, unless
+						the body can step up from a floor one step below it; %.4f more at every level
+						for a leap off a rung. `today` offers any
+						straight gap in range without asking its reach. `measured` offers a row all of
+						whose hops reached the landing. `rounds` counts the phases both rounds ended
+						alike.
 
-						| row | level | under | start | pace | outcomes | held by | press | speed | margin | charge | +far | carry | today | candidate | measured | candidate agrees | rounds |
+						| row | level | under | start | pace | outcomes | held by | press | speed | margin | charge | rule | carry | today | rule offers | measured | rule agrees | rounds |
 						|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 						"""
-						.formatted(FAR_PHASES, FAR_ROUNDS));
+						.formatted(FAR_PHASES, FAR_ROUNDS, FAR_CHARGE, FAR_RUNG_CHARGE));
 		var wrong = new StringBuilder();
 		for (var c : farCases()) {
 			var group = runs.stream().filter(r -> r.aCase().equals(c)).toList();
@@ -2375,20 +2500,19 @@ class ParkourReachIT {
 					.count();
 			var agrees = refused ? "not driven" : candidate == lands ? "yes" : "NO";
 			var line = "| %s | %+d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d/%d |\n"
-					.formatted(c.shape(), c.rise(), c.under(), c.runup() ? "run-up" : "standing", c.pace(),
+					.formatted(c.shape(), c.rise(), c.under(), c.start(), c.pace(),
 							tally(group.stream().map(r -> r.outcome().name()).toList()),
 							tally(group.stream().map(FarRun::held).filter(h -> !"-".equals(h)).toList()),
 							triple(numbers(group, FarRun::press)), triple(numbers(group, FarRun::speed)),
-							triple(numbers(group, FarRun::margin)), fmt(c.charge()),
-							c.far() ? fmt(c.charge() + FAR_BAND) : "-", fmt(c.carry()),
-							c.offered(c.charge()) ? "offer" : "refuse", candidate ? "offer" : "refuse",
+							triple(numbers(group, FarRun::margin)), fmt(c.charge()), fmt(c.candidateCharge()),
+							fmt(c.carry()), c.offeredToday() ? "offer" : "refuse", candidate ? "offer" : "refuse",
 							refused ? "-" : lands ? "offer" : "refuse", agrees, alike, FAR_PHASES);
 			table.append(line);
 			if ("NO".equals(agrees)) {
 				wrong.append(line);
 			}
 		}
-		table.append("\n## Where the candidate rule and the measurement disagree\n\n")
+		table.append("\n## Where the rule under test and the measurement disagree\n\n")
 				.append(wrong.isEmpty() ? "Nowhere.\n" : "Columns as above.\n\n" + wrong);
 		var csv = new StringBuilder("row,level,floor,stepHeight,start,pace,phase,round,outcome,heldBy,press,speed,"
 				+ "crossAlong,crossAcross,margin,ticks,status,failedMoves\n");
@@ -2396,9 +2520,8 @@ class ParkourReachIT {
 			var c = r.aCase();
 			csv.append(String.format(Locale.ROOT,
 					"\"%s\",%d,%s,%.1f,%s,%s,%d,%d,%s,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%s,%d\n", c.shape(), c.rise(),
-					c.floor(), c.stepHeight(), c.runup() ? "run-up" : "standing", c.pace(), r.phase(), r.round(),
-					r.outcome(), r.held(), r.press(), r.speed(), r.crossA(), r.crossL(), r.margin(), r.ticks(),
-					r.status(), r.fails()));
+					c.floor(), c.stepHeight(), c.start(), c.pace(), r.phase(), r.round(), r.outcome(), r.held(),
+					r.press(), r.speed(), r.crossA(), r.crossL(), r.margin(), r.ticks(), r.status(), r.fails()));
 		}
 		var reports = Path.of("build/reports");
 		Files.createDirectories(reports);
@@ -3285,7 +3408,7 @@ class ParkourReachIT {
 		box(structure, 0, FLOOR_Y, 0, 0, FLOOR_Y, 0, DECK);
 		var rung = aCase.vine()
 				? Material.VINE.createBlockData(data -> ((MultipleFacing) data).setFace(BlockFace.NORTH, true))
-				: rungFacing();
+				: rungFacing(BlockFace.SOUTH);
 		for (int y = FEET_Y; y <= HANG_EXIT; y++) {
 			placeData(structure, 0, y, 0, rung);
 		}
@@ -3298,9 +3421,9 @@ class ParkourReachIT {
 	 *         needs it: that wall is the rungs' support, and its face is where the
 	 *         climber's box meets the plate
 	 */
-	private static BlockData rungFacing() {
+	private static BlockData rungFacing(BlockFace facing) {
 		var data = (Ladder) Material.LADDER.createBlockData();
-		data.setFacing(BlockFace.SOUTH);
+		data.setFacing(facing);
 		return data;
 	}
 
