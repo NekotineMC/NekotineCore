@@ -326,7 +326,10 @@ import org.bukkit.inventory.EquipmentSlot;
  * speed left to slide it off the plate's far edge (Story 7.16's Package B6b). A
  * braking hop keeps the heading of its line rather than the aim's, which would
  * turn about as the body came level with it; its seam and its sprint are its
- * own still.
+ * own still. A diagonal hop onto such a plate is pressed only once the body's
+ * step across the plate's thin axis is one that brake can be expected to stop
+ * inside the band; until then the body steers back at its seam, which sheds the
+ * step (Story 7.23, see {@link #runUpCrossesThePlate}).
  *
  * <h2>Lines</h2>
  *
@@ -978,18 +981,20 @@ public final class PathWalker {
 	 * unbandable on their take-off side (the hop to a point whose cell an aim would
 	 * leave inside a post) and so must be refused on the take-off. A point
 	 * {@link #leaves()} marks is aimed at a leaf's plate: that plate is the only
-	 * floor its cell has. For each parkour hop the search recorded,
-	 * {@link #charged} keeps what it charged the flight and {@link #apex} how high
-	 * the arc rose, so the walk asks the same law at its own pace (Story 7.16's
-	 * review, W1). {@link #seams} says how far past its take-off block's centre the
-	 * body leaps each gap hop: {@link #GAP_TAKEOFF} for a full block, less what a
-	 * leaf's plate takes back when its panel stands on the edge the body comes from
-	 * (Story 7.16's review, W5).
+	 * floor its cell has, and {@link #plateLo} to {@link #plateHi} is that plate's
+	 * own band, before the blocks beside it clip it into the one the body must stay
+	 * in. For each parkour hop the search recorded, {@link #charged} keeps what it
+	 * charged the flight and {@link #apex} how high the arc rose, so the walk asks
+	 * the same law at its own pace (Story 7.16's review, W1). {@link #seams} says
+	 * how far past its take-off block's centre the body leaps each gap hop:
+	 * {@link #GAP_TAKEOFF} for a full block, less what a leaf's plate takes back
+	 * when its panel stands on the edge the body comes from (Story 7.16's review,
+	 * W5).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
-			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, boolean[] unflyable,
-			double[] charged, double[] apex, double[] seams, boolean reaches) {
+			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, double[] plateLo,
+			double[] plateHi, boolean[] unflyable, double[] charged, double[] apex, double[] seams, boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -1854,7 +1859,7 @@ public final class PathWalker {
 		var neos = neoHops(blocks, xs, ys, zs, parkour, ax, az);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour, neos);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, leaves, alongX,
-				gapLo, gapHi, unflyable, charged, hopApex, seams, path.canReachFinalPoint());
+				gapLo, gapHi, plateLo, plateHi, unflyable, charged, hopApex, seams, path.canReachFinalPoint());
 	}
 
 	/**
@@ -3063,8 +3068,12 @@ public final class PathWalker {
 			// the body came to the take-off block: until it stands on that seam it is
 			// aimed at it, and a straight gap, whose line an axis already carries, is
 			// driven as Story 7.4 wrote it. A take-off standing on a leaf's plate seams
-			// and lines up inside that plate's band (Story 7.16's review, W5).
-			boolean seam = pastTakeOff(location) >= track.seams()[cursor] && aligned;
+			// and lines up inside that plate's band (Story 7.16's review, W5). A
+			// diagonal onto a plate waits on its seam while the body crosses the plate's
+			// thin axis too fast for the air's brake (Story 7.23's W2); a straight hop
+			// has no line-up to shed that step with, so it never waits.
+			boolean seam = pastTakeOff(location) >= track.seams()[cursor] && aligned
+					&& !(hop && runUpCrossesThePlate(location));
 			// A neo's seam runs straight into the pillar the hop swings round - that is
 			// what makes it a neo - so the point a diagonal gap would leap from is one a
 			// body can never stand on: its box meets the wall short of the seam. The run-
@@ -3304,6 +3313,47 @@ public final class PathWalker {
 		double x = track.xs()[from] + 0.5 + seam * (dx / length) - location.getX();
 		double z = track.zs()[from] + 0.5 + seam * (dz / length) - location.getZ();
 		return (float) Math.toDegrees(Math.atan2(-x, z)) + 0f;
+	}
+
+	/**
+	 * Whether the body's last step carries it across the thin axis of the leaf
+	 * plate it hops onto faster than a braking flight is expected to stop inside
+	 * the plate's band: that step times {@link #HOP_BRAKE}, the distance
+	 * {@link #brakeOnPlate} reckons a braking body still covers, reaches further
+	 * past the band's far edge than {@link ParkourReach#NEAR_LAND_CARRY}.
+	 *
+	 * <p>
+	 * An estimate, not the flight itself: every run-up along the hop's line that
+	 * Story 7.23's M1 measured stays under it, and the Jardin hedge's, still moving
+	 * west from the step before, goes over it and landed behind the panel. While it
+	 * holds, {@link #lineUpYaw} steers the body back at the seam, which sheds the
+	 * crossing step, and the jump is pressed on a later tick. A path adopted since
+	 * the last tick leaves no step to read, so the press waits one tick for it. A
+	 * move that does not cross the plate's thin axis is never held, and a neo's
+	 * press against its pillar does not ask.
+	 */
+	private boolean runUpCrossesThePlate(Location location) {
+		if (cursor == 0 || !track.leaves()[cursor]) {
+			return false;
+		}
+		// The plate's thin axis and the direction the move crosses it, as
+		// brakeOnPlate reads them.
+		boolean acrossZ = track.alongX()[cursor];
+		int from = acrossZ ? track.zs()[cursor - 1] : track.xs()[cursor - 1];
+		int to = acrossZ ? track.zs()[cursor] : track.xs()[cursor];
+		if (from == to) {
+			return false;
+		}
+		if (previous == null) {
+			return true;
+		}
+		double dir = Math.signum(to - from);
+		double now = acrossZ ? location.getZ() : location.getX();
+		double was = acrossZ ? previous.getZ() : previous.getX();
+		// The far edge of the plate's own band, the one NEAR_LAND_CARRY is measured
+		// from: a clip narrows where the body may stand, not where the panel ends.
+		double edge = dir < 0 ? track.plateLo()[cursor] : track.plateHi()[cursor];
+		return (now - was) * dir * HOP_BRAKE > (edge - now) * dir + ParkourReach.NEAR_LAND_CARRY;
 	}
 
 	/**
