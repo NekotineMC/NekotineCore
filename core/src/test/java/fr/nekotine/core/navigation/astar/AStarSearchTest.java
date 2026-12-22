@@ -4475,9 +4475,73 @@ class AStarSearchTest {
 	}
 
 	@Test
+	void aRubbingLineIsChargedTheWayToAFarPlateToo() {
+		// Past a pillar beside the take-off, 1.41 of 1.85 walked; past ground beside a
+		// line over five void columns, 3.16 of 3.34 sprinted: the plate's 0.5 is over.
+		var near = new Point(1, 5, 1);
+		var pillar = cornerPlate(1, 1, LEAF_EAST).solid(1, 5, 0, 1, 6, 0);
+		assertHop(false, pillar, Pace.WALK, 0.6, PLATE_FROM, near, "the plate past a pillar");
+		pillar.set(Cell.OPEN, 1, 5, 0, 1, 6, 0);
+		assertHop(true, pillar, Pace.WALK, 0.6, PLATE_FROM, near, "the plate with no pillar");
+		var block = cornerBlock(1, 1).solid(1, 5, 0, 1, 6, 0);
+		assertHop(true, block, Pace.WALK, 0.6, PLATE_FROM, near, "the block past a pillar");
+		var wide = new Point(3, 5, 1);
+		for (var pace : SPRINTS) {
+			assertHop(true, cornerPlate(1, 1, LEAF_EAST).solid(1, 5, 0, 1, 6, 0), pace, 0.6, PLATE_FROM, near,
+					"the plate past a pillar");
+			assertHop(false, cornerPlate(3, 1, LEAF_EAST).solid(0, 4, 1, 0, 4, 1), pace, 0.6, PLATE_FROM, wide,
+					"the wide plate beside ground");
+			assertHop(true, cornerBlock(3, 1).solid(0, 4, 1, 0, 4, 1), pace, 0.6, PLATE_FROM, wide,
+					"the wide block beside ground");
+		}
+	}
+
+	/** {@link #cornerPlate} along x with a full block in place of the leaf. */
+	private static Grid cornerBlock(int a, int b) {
+		return new Grid(0, 0, 0, 4, 4).set(Cell.OPEN, 0, 0, 0, 4, 0, 4).solid(0, 4, 0, 0, 4, 0).solid(a, 4, b, a + 1, 4,
+				b);
+	}
+
+	@Test
+	void aNearPlateTakeOffAndAFarPlateLandingAreChargedTogether() {
+		record Row(int n, int dy, Pace pace) {
+		}
+		for (var row : List.of(new Row(1, 0, Pace.WALK), new Row(1, 1, Pace.SPRINT), new Row(2, 0, Pace.SPRINT))) {
+			var to = new Point(0, 5 + row.dy, row.n + 1);
+			for (boolean wet : List.of(false, true)) {
+				var grid = plateOverShaft(row.n, row.dy, LEAF_SOUTH, wet);
+				assertHop(false, grid.shape(LEAF_NORTH, 0, 4, 0), row.pace, 0.6, PLATE_FROM, to, "off a near, " + row);
+				assertHop(true, grid.shape(LEAF_SOUTH, 0, 4, 0), row.pace, 0.6, PLATE_FROM, to, "off a far, " + row);
+			}
+		}
+	}
+
+	@Test
+	void aLeapOffAVineIsChargedTheWholeWayToAFarPlate() {
+		// One gap column charges 1.2 + 0.8125: past the level carry of either pace
+		// (1.75, 1.55), and within what the fall adds to it one down at a sprint
+		// (2.05) and two down at both (2.29, 2.03).
+		for (var pace : Pace.values()) {
+			for (int dy = 0; dy >= -2; dy--) {
+				var to = new Point(0, 5 + dy, 2);
+				var what = "off the vine, " + dy + " up";
+				boolean offered = dy == -2 || dy == -1 && pace != Pace.WALK;
+				var plate = plateOverShaft(1, dy, LEAF_SOUTH, false).vine(0, 5, 5, 0, BlockModel.EAST);
+				assertHop(offered, plate, pace, 0.6, PLATE_FROM, to, "the plate " + what);
+				plate.solid(0, 3 + dy, 2, 0, 3 + dy, 2);
+				assertHop(offered, plate, pace, 0.6, PLATE_FROM, to, "the plate a step over a floor " + what);
+				assertHop(true, plate, pace, WHOLE_STEP, PLATE_FROM, to, "the plate a step over a floor " + what);
+				var block = plateOverShaft(1, dy, LEAF_SOUTH, false).vine(0, 5, 5, 0, BlockModel.EAST).solid(0, 4 + dy,
+						2, 0, 4 + dy, 2);
+				assertHop(true, block, pace, 0.6, PLATE_FROM, to, "the block " + what);
+			}
+		}
+	}
+
+	@Test
 	void theSecretariatsFarPlateOneLevelUpIsNoWalkedHop() {
 		// As the map has it, west from 202 12 146 over the pit at x 201.
-		var grid = new Grid(198, 146, 10, 203, 146).solid(202, 11, 146, 203, 11, 146).shape(LEAF_WEST, 200, 11, 146)
+		var grid = new Grid(198, 146, 10, 203, 146).solid(202, 11, 146, 203, 11, 146).shape(LEAF_SOUTH, 200, 11, 146)
 				.shape(LEAF_WEST, 200, 12, 146).solid(198, 11, 146, 199, 12, 146);
 		var from = new Point(202, 12, 146);
 		var to = new Point(200, 13, 146);
@@ -4489,9 +4553,11 @@ class AStarSearchTest {
 
 	@Test
 	void theJardinsFarPlateOverAStepIsHoppedByABodyThatClimbsIt() {
-		// As the map has it, north from 190 9 103: grass one step under the plate.
+		// As the map has it, north from 190 9 103 over the pond: grass one step under
+		// the plate.
 		var grid = new Grid(190, 99, 5, 190, 104).solid(190, 8, 103, 190, 8, 104).solid(190, 8, 101, 190, 8, 101)
-				.shape(LEAF_NORTH, 190, 9, 101).solid(190, 9, 99, 190, 9, 100);
+				.set(Cell.LIQUID, 190, 8, 102, 190, 8, 102).shape(LEAF_NORTH, 190, 9, 101)
+				.solid(190, 9, 99, 190, 9, 100);
 		var from = new Point(190, 9, 103);
 		var to = new Point(190, 10, 101);
 		assertHop(true, grid, Pace.WALK, WHOLE_STEP, from, to, "the Jardin's plate");

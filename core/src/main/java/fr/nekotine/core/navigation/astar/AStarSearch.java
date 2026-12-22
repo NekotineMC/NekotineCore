@@ -1850,7 +1850,7 @@ final class AStarSearch {
 			if (ly < y && (!gapsOpen(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
 				continue;
 			}
-			double far = farLand(dx, dz, y, lx, ly, lz);
+			double far = farLand(dx, dz, y, lx, ly, lz, false);
 			if (far > 0 && !parkourReaches(lx, ly, lz, y - 1 + grid.high(x, y - 1, z), ParkourReach.APEX,
 					n + 1 + far + ParkourReach.takeOffBack(takeOffPlate(x, y, z, dx, dz)), false)) {
 				// The one plain gap the reach law is asked of: parkourLanding asks the same.
@@ -1992,7 +1992,7 @@ final class AStarSearch {
 		}
 		// What the landing adds to the flight: a far plate's extra, or a post's band,
 		// which stands on a solid floor and so never meets a plate.
-		double band = farLand(dx, dz, y, lx, ly, lz);
+		double band = farLand(dx, dz, y, lx, ly, lz, climbing);
 		if (!parkourStand(lx, ly, lz)) {
 			// Story 7.16's Package A6: the landing may instead be a post cell the body
 			// stops short of, in the band its posts leave toward the take-off.
@@ -2217,7 +2217,8 @@ final class AStarSearch {
 			// (Story 7.16's review T8).
 			return;
 		}
-		double band = farLand(hx, hz, y, lx, y, lz);
+		double far = farLand(hx, hz, y, lx, y, lz, false);
+		double band = far;
 		boolean strip = false;
 		if (!parkourStand(lx, y, lz)) {
 			// A landing beside a post is kept to the band its posts leave toward the
@@ -2308,8 +2309,9 @@ final class AStarSearch {
 			// along onto ground beyond its landing. A pillar swung past, a line over three
 			// columns of void, or a landing hanging over the gap it has just crossed rubs
 			// the body's box on the obstacle's own face: the hop then costs its offset
-			// entire, and only a sprinting body has reach that far.
-			if (offset - EPSILON > parkourReach) {
+			// entire, a far plate's extra on top, and only a sprinting body has reach that
+			// far.
+			if (offset + far - EPSILON > parkourReach) {
 				return;
 			}
 		}
@@ -2331,9 +2333,9 @@ final class AStarSearch {
 			}
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
-		// A rubbing line keeps none of the touch credit, the raw offset the rule above
+		// A rubbing line keeps none of the touch credit, only what the rule above
 		// charged it with; a clear one is replayed on the travel the reach check read.
-		recordHop(current, lx, y, lz, rubs ? offset : ParkourReach.charged(offset + band, false), apex, plate);
+		recordHop(current, lx, y, lz, rubs ? offset + far : ParkourReach.charged(offset + band, false), apex, plate);
 	}
 
 	/**
@@ -2502,8 +2504,9 @@ final class AStarSearch {
 	 *
 	 * @param charged
 	 *            the distance the flight carries: {@link ParkourReach#charged} of
-	 *            the landing's travel, or the raw cell offset for a line that rubs
-	 *            an obstacle's face, which keeps none of the touch credit
+	 *            the landing's travel, or the raw cell offset, {@link #farLand}
+	 *            included, for a line that rubs an obstacle's face, which keeps none
+	 *            of the touch credit
 	 * @param apex
 	 *            how far above the floor the arc rose, which a ceiling caps
 	 * @param plate
@@ -2826,19 +2829,26 @@ final class AStarSearch {
 	 * What a landing {@link #leafLanding} accepted adds to the hop's travel because
 	 * its panel stands on the cell's far edge, the sides read as
 	 * {@link #takeOffPlate} reads them: a body falling short of it drops into the
-	 * cell the panel leaves open. Nothing for a landing below the take-off, nor
-	 * where that cell has a floor one block under the landing's feet and the body's
-	 * step height climbs back onto the panel's top from it.
+	 * cell the panel leaves open. Nothing where that cell has a floor one block
+	 * under the landing's feet and the body's step height climbs back onto the
+	 * panel's top from it, nor for a landing below a floor take-off.
 	 *
 	 * @param y
 	 *            the take-off's feet level
-	 * @return {@link ParkourReach#FAR_LAND}, or {@code 0}
+	 * @param climbing
+	 *            whether the body leaps off a rung, whose carry has no slack to take
+	 *            off the extra way
+	 * @return {@link ParkourReach#FAR_LAND}, the whole way to the panel out of a
+	 *         column, or {@code 0}
 	 */
-	private double farLand(int dx, int dz, int y, int lx, int ly, int lz) {
-		if (ly < y || takeOffPlate(lx, ly, lz, dx, dz) != ParkourReach.TAKE_OFF_FAR_PLATE) {
+	private double farLand(int dx, int dz, int y, int lx, int ly, int lz, boolean climbing) {
+		if (ly < y && !climbing || takeOffPlate(lx, ly, lz, dx, dz) != ParkourReach.TAKE_OFF_FAR_PLATE) {
 			return 0;
 		}
-		return step + EPSILON >= 1 && floored(lx, ly - 1, lz) ? 0 : ParkourReach.FAR_LAND;
+		if (step + EPSILON >= 1 && floored(lx, ly - 1, lz)) {
+			return 0;
+		}
+		return climbing ? 1 - ParkourReach.PLATE : ParkourReach.FAR_LAND;
 	}
 
 	/**

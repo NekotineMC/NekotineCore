@@ -217,11 +217,14 @@ public final class ParkourReach {
 	public static final double NEAR_LAND_SHORT = 0.05;
 
 	/**
-	 * How much farther than a full block's near face a body flies to land on a leaf
-	 * whose panel stands on the landing cell's far edge, in blocks. Every far row
-	 * of {@code ParkourReachIT.measureFarPlateLandings} level with the take-off or
-	 * one block up is separated by any charge above 0.414 and up to 0.65; 0.5 sits
-	 * in that window.
+	 * What a hop off a floor is charged more to land on a leaf whose panel stands on
+	 * the landing cell's far edge, in blocks. It is a fitted charge, not the extra
+	 * way, which is {@code 1 - PLATE}: {@link #REACH} and {@link #WALK_REACH} are
+	 * set below what a body flies, and this is what is left to charge. Every far
+	 * row of {@code ParkourReachIT.measureFarPlateLandings} level with the take-off
+	 * or one block up is separated by any charge above 0.414 and up to 0.65; 0.5
+	 * sits in that window. The climb exit's reaches have no such slack: a leap off
+	 * a rung is charged the whole way.
 	 */
 	public static final double FAR_LAND = 0.5;
 
