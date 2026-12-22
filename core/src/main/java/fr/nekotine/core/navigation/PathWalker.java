@@ -684,6 +684,15 @@ public final class PathWalker {
 	/** Tolerance on the body's height when telling its block level. */
 	private static final double LEVEL_EPSILON = 1e-3;
 
+	/** What a tick on ordinary ground leaves of a body's step: 0.6 of 0.91. */
+	private static final double GROUND_KEPT = 0.546;
+
+	/** What a walk's forward key adds to a body's step on ordinary ground. */
+	private static final double GROUND_PUSH = 0.098;
+
+	/** What the forward or backward key adds to a body's step in the air. */
+	private static final double AIR_PUSH = 0.0196;
+
 	/** Half the body's width, a hair less so a box flush with a block skips it. */
 	private static final double BODY_HALF_WIDTH = 0.3 - 1e-6;
 
@@ -1018,14 +1027,14 @@ public final class PathWalker {
 	 * leave inside a post) and so must be refused on the take-off. A point
 	 * {@link #leaves()} marks is aimed at a leaf's plate: that plate is the only
 	 * floor its cell has, and {@link #plateLo} to {@link #plateHi} is that plate's
-	 * own band, before the blocks beside it clip it into the one the body must stay
-	 * in. For each parkour hop the search recorded, {@link #charged} keeps what it
-	 * charged the flight and {@link #apex} how high the arc rose, so the walk asks
-	 * the same law at its own pace (Story 7.16's review, W1). {@link #seams} says
-	 * how far past its take-off block's centre the body leaps each gap hop:
-	 * {@link #GAP_TAKEOFF} for a full block, less what a leaf's plate takes back
-	 * when its panel stands on the edge the body comes from (Story 7.16's review,
-	 * W5).
+	 * own band, before the blocks beside it, and the ledge a drop leaves, clip it
+	 * into the one the body must stay in. For each parkour hop the search recorded,
+	 * {@link #charged} keeps what it charged the flight and {@link #apex} how high
+	 * the arc rose, so the walk asks the same law at its own pace (Story 7.16's
+	 * review, W1). {@link #seams} says how far past its take-off block's centre the
+	 * body leaps each gap hop: {@link #GAP_TAKEOFF} for a full block, less what a
+	 * leaf's plate takes back when its panel stands on the edge the body comes from
+	 * (Story 7.16's review, W5).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
@@ -1943,7 +1952,7 @@ public final class PathWalker {
 			az[i] = zs[i] + 0.5;
 		}
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
-		aimLeaves(blocks, world, xs, ys, zs, aimed, leaves, alongX, gapLo, gapHi, plateLo, plateHi);
+		aimLeaves(blocks, world, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi, plateLo, plateHi);
 		aimPosts(blocks, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi, unflyable);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
 		var seams = seamTakeOffs(xs, zs, ax, az, parkour, leaves, alongX, plateLo, plateHi);
@@ -2490,8 +2499,10 @@ public final class PathWalker {
 	 * the centre kept off it as a post's is. A column the body walks through, and a
 	 * rise high enough to hold the body but not to leave the point's level - a half
 	 * slab - leave the band free; a band clipped to nothing keeps the plate's own.
-	 * The clip narrows only where a body may stand: a plate a hop leaves from still
-	 * seams from the plate's own band, which this writes beside the clipped one for
+	 * The ledge a drop onto the plate walks off, and the floors level with it, clip
+	 * it the same way: the body falls only once its box is clear of them. The clip
+	 * narrows only where a body may stand: a plate a hop leaves from still seams
+	 * from the plate's own band, which this writes beside the clipped one for
 	 * {@link #seamTakeOffs} to read. A cell the rule overrides, a climbable
 	 * {@link Kind#EDGE} block (a ladder or vine, which holds no body) and a plate
 	 * as thin along one axis as along the other leave the point unaimed, at the
@@ -2500,8 +2511,9 @@ public final class PathWalker {
 	 * across the other. A point aimed here is marked in {@code leaves}, which is
 	 * how a hop knows to brake for the plate it comes down on (see {@link #drive}).
 	 */
-	private void aimLeaves(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] aimed,
-			boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, double[] plateLo, double[] plateHi) {
+	private void aimLeaves(LineBlocks blocks, World world, int[] xs, int[] ys, int[] zs, boolean[] parkour,
+			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, double[] plateLo,
+			double[] plateHi) {
 		for (int i = 0; i < xs.length; i++) {
 			var floor = blocks.shape(xs[i], ys[i] - 1, zs[i]);
 			if (floor.reading().kind() != Kind.EDGE || clearance.climbable(world, xs[i], ys[i] - 1, zs[i])) {
@@ -2555,6 +2567,28 @@ public final class PathWalker {
 					}
 				}
 			}
+			if (i > 0 && ys[i - 1] > ys[i] && !isLeap(xs, zs, i, parkour)) {
+				// The ledge a drop walks off, and any floor level with it on the plate's
+				// sides, holds the box up until it is clear of it: at the middle of a plate
+				// hung against that ledge's side, the body still stands on the ledge and
+				// never falls (the map's 123 13 104 to 124 10 104).
+				for (int off = -1; off <= 1; off += 2) {
+					for (int y = ys[i] + 2; y < ys[i - 1]; y++) {
+						var side = blocks.shape(along ? xs[i] : xs[i] + off, y, along ? zs[i] + off : zs[i]);
+						if (!holdsTheBox(side.reading().kind())) {
+							continue;
+						}
+						var box = side.footprint();
+						if (off < 0) {
+							lo = Math.max(lo,
+									base - 1 + (along ? box.maxZ() : box.maxX()) + BlockModel.BODY_HALF_WIDTH);
+						} else {
+							hi = Math.min(hi,
+									base + 1 + (along ? box.minZ() : box.minX()) - BlockModel.BODY_HALF_WIDTH);
+						}
+					}
+				}
+			}
 			// A band the clip empties is a stand the search offers and no body holds:
 			// that cell is not this story's to build (spec 7-23's Boundaries leave it as
 			// deferred work), so the plate's own band stays as it was written. It cannot
@@ -2589,6 +2623,14 @@ public final class PathWalker {
 		return switch (cell.kind()) {
 			case FLOOR, EDGE, DOOR -> y + cell.high() >= ys + 1 - LEVEL_EPSILON;
 			case BLOCKED, POST -> true;
+			default -> false;
+		};
+	}
+
+	/** @return whether a block of that kind stops a box falling past it */
+	private static boolean holdsTheBox(Kind kind) {
+		return switch (kind) {
+			case FLOOR, EDGE, DOOR, BLOCKED, POST -> true;
 			default -> false;
 		};
 	}
@@ -3252,6 +3294,18 @@ public final class PathWalker {
 			boolean step = onGround && horizontal <= STEP_REACH && track.ys()[cursor] >= level
 					&& stepNeedsJump(cursor, location);
 			jump = step || movement == Movement.SPRINT_JUMP;
+			if (dropsAcrossAPlate(level)) {
+				// Off a ledge at a walk's speed, the body flies past a plate that holds
+				// its centre within a few hundredths of a block: it comes to the edge
+				// slowly, and brakes in the air.
+				movement = Movement.WALK;
+				jump = false;
+				air = brakeOnDrop(location, onGround);
+				if (air != Brake.RUN) {
+					yaw = acrossPlateYaw(location);
+					forward = false;
+				}
+			}
 		}
 		// Story 7.17's Package W0: in water standing deeper than the swim threshold,
 		// the tick holds jump on top of the branch's write - a bot's held jump
@@ -3732,6 +3786,53 @@ public final class PathWalker {
 			brake = Brake.RUN;
 		}
 		return brake;
+	}
+
+	/**
+	 * Whether the body is above a leaf's plate its path drops onto, walking or
+	 * falling across the plate's thin axis.
+	 */
+	private boolean dropsAcrossAPlate(int level) {
+		int i = cursor;
+		return i > 0 && track.leaves()[i] && track.isDrop(i) && !track.isGap(i) && level > track.ys()[i]
+				&& (track.alongX()[i] ? track.xs()[i - 1] == track.xs()[i] : track.zs()[i - 1] == track.zs()[i]);
+	}
+
+	/** @return how far the plate's aim is, signed, along the plate's thin axis */
+	private double roomAcrossPlate(Location location) {
+		return track.alongX()[cursor] ? track.az()[cursor] - location.getZ() : track.ax()[cursor] - location.getX();
+	}
+
+	/** @return the heading along the plate's thin axis, toward its aim */
+	private float acrossPlateYaw(Location location) {
+		double toward = Math.signum(roomAcrossPlate(location));
+		return (float) Math.toDegrees(track.alongX()[cursor] ? Math.atan2(0, toward) : Math.atan2(-toward, 0)) + 0f;
+	}
+
+	/**
+	 * What a body dropping off a ledge onto a plate does about its speed (see
+	 * {@link #dropsAcrossAPlate}). On the ledge, it holds forward only when the
+	 * step that gives ends inside the plate's band, brakes when its speed alone
+	 * would carry it past the aim, and otherwise lets its speed go: at rest it
+	 * always steps again. In the air it brakes once it needs the room left to stop.
+	 */
+	private Brake brakeOnDrop(Location location, boolean onGround) {
+		if (previous == null) {
+			return Brake.RUN;
+		}
+		double room = roomAcrossPlate(location);
+		double step = track.alongX()[cursor] ? location.getZ() - previous.getZ() : location.getX() - previous.getX();
+		double gain = step * Math.signum(room);
+		room = Math.abs(room);
+		if (!onGround) {
+			return gain > 0 && room <= gain * gain / (2 * AIR_PUSH) ? Brake.BRAKE : Brake.RUN;
+		}
+		double slack = (track.gapHi()[cursor] - track.gapLo()[cursor]) / 2;
+		double kept = gain * GROUND_KEPT;
+		if (kept + GROUND_PUSH <= room + slack) {
+			return Brake.RUN;
+		}
+		return kept > room ? Brake.BRAKE : Brake.GLIDE;
 	}
 
 	/**

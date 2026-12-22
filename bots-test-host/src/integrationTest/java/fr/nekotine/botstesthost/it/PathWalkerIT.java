@@ -3556,6 +3556,110 @@ class PathWalkerIT {
 	}
 
 	/**
+	 * A ledge at dz -2, one block hanging three above the top edges of a row of
+	 * open trapdoor leaves, whose plates stand against the ledge's side of their
+	 * cells, and a floor level with those edges on the row's other side (the map's
+	 * 123 13 104 over 124 9 104). Posts beside the ledge leave the straight drop as
+	 * the only way down.
+	 *
+	 * @param side
+	 *            where the ledge stands along x, seen from the leaves: -1 or 1
+	 */
+	private static void ledgeOverLeaves(Structure structure, int side) {
+		structure.platform();
+		var leaf = Bukkit
+				.createBlockData("minecraft:oak_trapdoor[facing=" + (side < 0 ? "east" : "west") + ",open=true]");
+		var stone = Bukkit.createBlockData("minecraft:stone");
+		place(structure, side, FEET_Y + 3, -2, stone);
+		for (int dy = 4; dy <= 5; dy++) {
+			place(structure, side, FEET_Y + dy, -3, stone);
+			place(structure, side, FEET_Y + dy, -1, stone);
+		}
+		for (int dz = -2; dz <= 2; dz++) {
+			place(structure, 0, FEET_Y, dz, leaf);
+			place(structure, -side, FEET_Y, dz, stone);
+		}
+	}
+
+	private static void ledgeDropWalk(int side, Pace pace) throws Exception {
+		var landing = new Point(0, FEET_Y, 4);
+		var run = parkourWalk(s -> ledgeOverLeaves(s, side), new Point(side, FEET_Y + 4, -2), landing, pace, pace);
+		var what = "ledge on side " + side + " at " + pace;
+		assertTrue(run.points().contains(new Point(0, FEET_Y + 1, -2)), what + ": no drop onto the leaf: " + run);
+		assertParkourWalk(run, what, landing, false);
+	}
+
+	@Test
+	void theBotDropsOffALedgeOntoALeafsPlateBelowItsEdgeAtWalkingPace() throws Exception {
+		ledgeDropWalk(-1, Pace.WALK);
+		ledgeDropWalk(1, Pace.WALK);
+	}
+
+	@Test
+	void theBotDropsOffALedgeOntoALeafsPlateBelowItsEdgeAtFastestPace() throws Exception {
+		ledgeDropWalk(-1, Pace.FASTEST);
+		ledgeDropWalk(1, Pace.FASTEST);
+	}
+
+	/**
+	 * The ledge's drop from many run-ups, with nothing beside the plate to catch
+	 * the body: it leaves the ledge at another point of its stride each time, and
+	 * the plate holds its centre over less than a fifth of a block. A body that
+	 * misses it falls into the leaf's cell, a block below.
+	 */
+	@Test
+	void theBotLandsOnThePlateWhereverItsStrideLeavesTheLedge() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		var missed = new ArrayList<String>();
+		try {
+			PaperServer.onMain(() -> {
+				ledgeOverLeaves(structure, -1);
+				for (int dx = -6; dx <= -2; dx++) {
+					place(structure, dx, FEET_Y + 3, -2, Bukkit.createBlockData("minecraft:stone"));
+				}
+				for (int dz = -2; dz <= 2; dz++) {
+					dig(structure, 1, FEET_Y, dz);
+				}
+				return null;
+			});
+			var to = at(structure, 0, FEET_Y, 4);
+			for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+				for (int i = 0; i < 12; i++) {
+					var from = at(structure, i % 2 == 0 ? -1 : -4, FEET_Y + 4, -2).add(i * 0.06 - 0.36, 0, 0);
+					var path = find(from, to, pace);
+					var bot = PaperServer.onMain(() -> roster.spawn(NAME, from));
+					PaperServer.awaitTicks(5);
+					walk = start(bot, w -> {
+						w.setPace(pace);
+						w.follow(path);
+					});
+					awaitDone(walk);
+					var what = pace + " from x " + (from.getX() - structure.cx);
+					assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), walk.phases(), what);
+					// Along the row, before the walk drops off its south end.
+					double lowest = walk.locations.stream().filter(l -> l.getZ() < structure.cz + 2.5)
+							.mapToDouble(Location::getY).min().orElseThrow();
+					if (lowest < FEET_Y + 1 - 0.01) {
+						missed.add(what + " fell to " + (lowest - FEET_Y));
+					}
+					PaperServer.onMain(() -> {
+						roster.remove(bot);
+						return null;
+					});
+					walk = null;
+				}
+			}
+			assertEquals(List.of(), missed, "drops past the plate");
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	/**
 	 * A 3-wide lane whose 1-block water gap at dz 1 (water at the floor level) lies
 	 * between a bank at dz 0 and a far bank from dz 2, with an open trapdoor leaf
 	 * at feet level on the far bank's first block: its top edge is the landing, a
