@@ -1,5 +1,6 @@
 package fr.nekotine.core.navigation;
 
+import fr.nekotine.core.navigation.astar.SwimReach;
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Entity;
@@ -97,6 +98,57 @@ public interface Body {
 	 *         its {@link Attribute#STEP_HEIGHT} (0.6 for a vanilla player)
 	 */
 	double getStepHeight();
+
+	/**
+	 * A vanilla body's whole breath, in ticks of air: the value
+	 * {@link SwimReach#AIR_MAX} measures, stated here so the interface's own dry
+	 * defaults do not hang on a measurement class that later packages re-pin.
+	 *
+	 * <p>
+	 * An implementation whose body can get wet or hold its breath must override the
+	 * four water and air reads below: the dry answer hides a real meter, so a
+	 * breath guard would never see the air run out.
+	 * </p>
+	 */
+	int FULL_AIR = 300;
+
+	/**
+	 * @return whether the body is in water, as the server's own flag reads it:
+	 *         {@link Entity#isInWater()}. A body that cannot be wet (a dry adapter,
+	 *         a fake) reports {@code false}.
+	 */
+	default boolean isInWater() {
+		return false;
+	}
+
+	/**
+	 * @return whether the body's eyes are under the water's surface — the state in
+	 *         which a vanilla body's air meter drains, up to a tick either way as
+	 *         it crosses the surface — as {@link Entity#isUnderWater()}, which the
+	 *         Paper API documents only as "underwater". A body that cannot submerge
+	 *         reports {@code false}.
+	 */
+	default boolean isUnderWater() {
+		return false;
+	}
+
+	/**
+	 * @return the body's remaining air, in ticks, as
+	 *         {@link LivingEntity#getRemainingAir()}. A body with no breath to run
+	 *         out reports a full one: {@link #FULL_AIR}.
+	 */
+	default int getRemainingAir() {
+		return FULL_AIR;
+	}
+
+	/**
+	 * @return the body's maximum air, in ticks, as
+	 *         {@link LivingEntity#getMaximumAir()}. A body with no breath reports
+	 *         {@link #FULL_AIR}, the dry answer of {@link #getRemainingAir()}.
+	 */
+	default int getMaximumAir() {
+		return FULL_AIR;
+	}
 
 	/**
 	 * @return the writer of the body's controls at {@code priority}; the same

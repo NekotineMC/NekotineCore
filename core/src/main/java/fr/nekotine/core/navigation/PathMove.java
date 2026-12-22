@@ -12,11 +12,17 @@ public enum PathMove {
 	/** A walk on the same level, straight or diagonal. */
 	WALK,
 
-	/** A walk one block up, straight or diagonal: the body jumps. */
+	/**
+	 * A walk one block up, straight or diagonal: the body jumps. Out of water it is
+	 * the walker's dip-and-rise onto the bank, straight only and up to two blocks
+	 * (Story 7.17's package S2b).
+	 */
 	STEP_UP,
 
 	/**
-	 * A walk off an edge, straight or diagonal, landing up to 3 blocks lower.
+	 * A walk off an edge, straight or diagonal, landing up to 3 blocks lower. A
+	 * straight one lands on water too, the surface of a pool under its bank (Story
+	 * 7.17's package S2b).
 	 */
 	DROP,
 
@@ -64,5 +70,21 @@ public enum PathMove {
 	 * climbable cell and the arc may pass under a low ceiling. A hop needs sprint
 	 * only when the pace's measured reach does not carry the body to its landing.
 	 */
-	PARKOUR
+	PARKOUR,
+
+	/**
+	 * A swim or a wade along the water's surface (Story 7.17's package S2a): a move
+	 * on one level whose feet cell is water and whose head cell is the air above
+	 * it, so the body floats with its feet in the top water block. Straight or
+	 * diagonal between two such cells, or into one from a floor standing at the
+	 * water's own level; a move back out of the water onto such a floor is a
+	 * {@link #WALK}, onto a bank standing higher a dip-and-rise {@link #STEP_UP},
+	 * and a body walks down into a pool off the bank over it (package S2b, the
+	 * {@link #DROP} of its own fall). Water deep under its feet is swum, water one
+	 * block deep over its own floor is waded, and the two run at the speeds {@code
+	 * SwimReach} measured. Nothing drives keys differently on this hint yet: the
+	 * walker walks an unrecognised one, so it is the search's knowledge of the
+	 * move's cost, not a manoeuvre.
+	 */
+	SWIM
 }

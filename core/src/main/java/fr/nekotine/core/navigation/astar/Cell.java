@@ -42,10 +42,11 @@ enum Cell {
 	SCAFFOLD,
 
 	/**
-	 * Water: neither a floor nor passable, but a column a jump's arc may pass over,
-	 * since a body flies through it and lands on the far side (never into it: a bot
-	 * does not swim). Kept last: {@link AStarSearch} packs a cell into 3 bits,
-	 * which holds eight values, this the eighth.
+	 * Water or a water plant (seagrass, tall seagrass, kelp, kelp plant): neither a
+	 * floor nor passable, but a column a jump's arc may pass over, since a body
+	 * flies through it and lands on the far side (never into it). Kept last:
+	 * {@link AStarSearch} packs a cell into 3 bits, which holds eight values, this
+	 * the eighth.
 	 */
 	LIQUID;
 

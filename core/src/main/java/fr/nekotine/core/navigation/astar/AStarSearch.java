@@ -227,6 +227,57 @@ import java.util.Arrays;
  * {@link CellGrid#climbable}, and {@link BlockModel#climbFaces} gives it no
  * face to press into (it descends while sneaking, climbs while jumping).
  *
+ * <p>
+ * A body may also swim the surface of water (Story 7.17's packages S2a, S2b and
+ * S3): a {@link Cell#LIQUID} feet cell, a head a standing body fits (any
+ * {@link Cell#passable() passable} cell over it — plain {@link Cell#OPEN} air,
+ * a {@link Cell#SCAFFOLD} column, or an open trapdoor's {@link Cell#EDGE}
+ * plate, so the Jardin's pond with an open trapdoor over its water is a surface
+ * cell), and under its feet either more water, which it {@link #swimCell
+ * swims}, or a floor it {@link #swimCell wades} on. A {@link Cell#SOLID},
+ * {@link Cell#BLOCKED} or {@link Cell#POST} head, a {@link Cell#LIQUID} one
+ * (the head under water) and a {@link Cell#DOOR} one are not: a wooden door's
+ * lower half needs a solid block beneath it, so a DOOR can never stand over a
+ * liquid cell and its head is refused. On the water's own level surface cells
+ * are entered and left by straight moves, and crossed diagonally: a
+ * {@link PathMove#SWIM} from a standable floor beside the water at its own
+ * level, straight or diagonal to the next surface cell, and a
+ * {@link PathMove#WALK} out onto a standable floor at the water's level again.
+ * Every such move is asked of the faces at both the feet and the head (see
+ * {@link #crosses}): a move into or out of a cell through its head plate's face
+ * is refused, and — as on dry land, where no move may finish with a plate
+ * behind it (the momentum rule {@link #crosses} applies to the cell entered) —
+ * a plate on a water cell's far side refuses entry from that side too; a
+ * diagonal's two side columns hold water or air at the feet and a floatable
+ * head with no plate in the corner it sweeps, the rule asked of every cell
+ * crossed. Package S2b joins the two other ends of a pool to that model. A body
+ * walks off a bank <em>down into</em> the water under it: the straight drop
+ * ends on a column's surface cell as it ends on a floor, costed the dry fall of
+ * the same height and asked of the rule at every cell it crosses; a surface
+ * cell stops the fall there, water never drops a body deeper than
+ * {@link #MAX_DROP} (Story 7.19 owns the deeper falls), a liquid cell that is
+ * no surface cell still stops the loop, and the diagonal drop stays dry. And it
+ * climbs <em>up out of</em> the water onto a bank higher than the water's own
+ * level (see {@link #bankExit}): the target is standable one or two levels up,
+ * over a plain {@link Cell#SOLID} floor whose top stands above the bottom of
+ * the top water block by more than 0 — the same-level exit is the
+ * {@link PathMove#WALK} above — and at most {@link SwimReach#BANK_RISE_MAX},
+ * the body's own column is passable up to its new head, the move crosses no
+ * blocked face at any level it rises through, and the rule allows the target:
+ * the walker's dip-and-rise, hinted {@link PathMove#STEP_UP} and costed
+ * {@link SwimReach#EXIT_STAND_TICKS}. A floating body has no floor to push
+ * from, so it takes no jump off the water and no hop into it, and neither move
+ * leaves or enters it diagonally. But a start or a goal standing in water
+ * settles to the surface cell of its column (package S3, see {@link #settle}):
+ * it rises through water to the first surface cell within {@link #MAX_RISE}
+ * levels, keeps its x and z, and that cell is the path's first point — the rise
+ * is not a move, the walker reaches it by holding jump (package W0), and a
+ * column with no surface within reach is left unreachable. Water runs slower
+ * than land at every pace, so each crossed cell costs its block at the speed
+ * {@link SwimReach} measured for it at the pace, and a move over two cells of
+ * different kinds pays the dearer: straight that cost, diagonal it times
+ * {@link #DIAGONAL_COST}.
+ *
  * <h2>Costs</h2>
  *
  * <p>
@@ -234,8 +285,11 @@ import java.util.Arrays;
  * one block costs 1, as {@link PathRule#cost} assumes): every move costs the
  * ticks it takes, multiplied by {@link #TICK}. A walked move covers its planar
  * distance at the pace's ground speed ({@link #WALK_SPEED},
- * {@link #SPRINT_SPEED} or {@link #CHAIN_SPEED}); a jump costs its flight,
- * measured by {@code
+ * {@link #SPRINT_SPEED} or {@link #CHAIN_SPEED}), a move over the water's
+ * surface at the slower speed {@link SwimReach} measured for it at this pace,
+ * and a bank climbed out of the water the {@link SwimReach#EXIT_STAND_TICKS}
+ * ticks of the walker's dip-and-rise; a jump costs its flight, measured by
+ * {@code
  * ParkourReachIT} at {@link #HOP_TICKS} ticks level, {@link #RISE_TICKS} one
  * block up, {@link #CAPPED_TICKS} under a ceiling that caps the apex, and
  * longer the further it drops, whatever the pace — the arc, not the run, is
@@ -267,6 +321,17 @@ final class AStarSearch {
 
 	/** The highest drop a path may take, in blocks. */
 	static final int MAX_DROP = 3;
+
+	/**
+	 * The most levels a start or a goal standing in water may rise to reach its
+	 * column's surface cell (Story 7.17's package S3, see {@link #settle}):
+	 * {@link SwimReach#MAX_RISE}, the tighter of the two bounds derived there —
+	 * half a breath of the rise a walked body swims, and what a finder built with
+	 * {@link AStarPathFinder#DEFAULT_MARGIN} can see of the world. A column deeper
+	 * than it finds no surface within reach and is left to the dry {@link #settle}
+	 * rules, so no path crosses it.
+	 */
+	static final int MAX_RISE = SwimReach.MAX_RISE;
 
 	static final double WALK_COST = 1;
 
@@ -498,6 +563,22 @@ final class AStarSearch {
 	private final double chainScale;
 
 	/**
+	 * The cost of one block swum at this pace: walking speed over the forward speed
+	 * {@link SwimReach} measured for a surface cell with water under its feet
+	 * ({@link SwimReach#SURFACE_SPEED}, or {@link SwimReach#SWIM_SPEED} at the
+	 * sprinting paces). Story 7.17's package S2a.
+	 */
+	private final double swimScale;
+
+	/**
+	 * The cost of one block waded at this pace: the same over a surface cell's
+	 * standing speed ({@link SwimReach#WADE_SPEED} or
+	 * {@link SwimReach#WADE_FAST_SPEED}) — knee-deep water, feet on the floor under
+	 * it.
+	 */
+	private final double wadeScale;
+
+	/**
 	 * This pace's cheapest flight speed in octile-blocks per tick: its widest gap
 	 * jump, {@link #maxGap} columns plus the landing, over one
 	 * {@link #HOP_TICKS}-tick flight. The farthest move the pace offers, and the
@@ -645,12 +726,30 @@ final class AStarSearch {
 		}
 		scale = WALK_COST * WALK_SPEED / ground;
 		chainScale = WALK_COST * WALK_SPEED / CHAIN_SPEED;
+		// The surface water of Story 7.17's package S2a: SwimReach measured each
+		// pace's crossing speed, walked and sprinted. The paces share the two
+		// numbers: a walked body glides head-dry or skims a wade, a sprinted one
+		// swims or keeps its land stride a little wet, and no pace's water speed
+		// reaches that pace's own dry ground speed.
+		double swimSpeed = pace == Pace.WALK ? SwimReach.SURFACE_SPEED : SwimReach.SWIM_SPEED;
+		double wadeSpeed = pace == Pace.WALK ? SwimReach.WADE_SPEED : SwimReach.WADE_FAST_SPEED;
+		swimScale = WALK_COST * WALK_SPEED / swimSpeed;
+		wadeScale = WALK_COST * WALK_SPEED / wadeSpeed;
 		// The farthest full flight is the widest gap jump: {@code maxGap} columns of
 		// void crossed onto the block past them, so {@code maxGap + 1} blocks of
 		// octile ground over {@link #HOP_TICKS} ticks — the pace's cheapest per-block
-		// move, which is faster still than any walked block.
+		// move, which is faster still than any walked block. The swim and the wade
+		// are the slowest moves this pace has, not the fastest (Story 7.17's package
+		// S2a), and enter the bound only to keep it one if a re-measure changes that.
+		// Story 7.17's package S2b adds two dearer moves still, so neither sets the
+		// bound and the octile heuristic stays a lower bound across them: the drop
+		// into water costs {@link #DROP_TICKS}'s 13 ticks at least for its one block
+		// (2.8 walk units, where no pace's cheapest block costs more than the 1 a
+		// walked one does), and the bank climb out of it {@link
+		// SwimReach#EXIT_STAND_TICKS}'s 64 (14).
 		hop = (maxGap + 1) / HOP_TICKS;
-		cheapest = WALK_COST * WALK_SPEED / Math.max(chains ? CHAIN_SPEED : ground, hop);
+		cheapest = WALK_COST * WALK_SPEED
+				/ Math.max(Math.max(chains ? CHAIN_SPEED : ground, hop), Math.max(swimSpeed, wadeSpeed));
 	}
 
 	/**
@@ -818,7 +917,26 @@ final class AStarSearch {
 		return 0;
 	}
 
-	/** @return the feet y a body at that block stands at, see {@link #search}. */
+	/**
+	 * @return the feet y a body at that block stands at, see {@link #search}.
+	 *
+	 *         <p>
+	 *         A body whose feet cell is water settles to the surface cell of its
+	 *         own column (Story 7.17's package S3): it rises through
+	 *         {@link Cell#LIQUID} cells to the first {@link #swimCell surface cell}
+	 *         within {@link #MAX_RISE} levels and stands there, keeping its x and
+	 *         z. A body already floating at the surface stays on that cell, not on
+	 *         the air lifted one above the water. The rise is <em>not a move</em>:
+	 *         the start node is the surface cell and the path's first point is that
+	 *         cell, so no path step is spent climbing to it — the walker gets there
+	 *         by holding jump (package W0), the same way it exits a pool. A column
+	 *         with no surface within {@link #MAX_RISE} (water up to a solid
+	 *         ceiling, or deeper than {@link #MAX_RISE}) is left to the dry rules
+	 *         below, so the search finds no way out of it. The same settling reads
+	 *         a goal in water. A waterlogged block is not {@link Cell#LIQUID} (it
+	 *         reads {@link Cell#BLOCKED} or as its own shape), so nothing changes
+	 *         for one.
+	 */
 	private static int settle(CellGrid grid, int x, int y, int z) {
 		// A body whose feet or head is in a post cell over a floor (in the gap by a
 		// post) keeps that cell: a post move enters and leaves it.
@@ -829,6 +947,14 @@ final class AStarSearch {
 		// to the foot of the column before the usual checks drop it further.
 		while (grid.climbable(x, y, z) && grid.cell(x, y, z).passable() && !holds(grid, x, y - 1, z)) {
 			y--;
+		}
+		// A body in water rises to its column's surface cell within MAX_RISE (Story
+		// 7.17's package S3): the top water block whose head a standing body fits. The
+		// rise is not a move — the node simply stands at the surface, not one below.
+		for (int rise = 0; rise <= MAX_RISE && grid.cell(x, y + rise, z) == Cell.LIQUID; rise++) {
+			if (swimCell(grid, x, y + rise, z)) {
+				return y + rise;
+			}
 		}
 		if (!grid.cell(x, y, z).passable()) {
 			return grid.cell(x, y + 1, z).passable() && grid.cell(x, y + 2, z).passable() ? y + 1 : y;
@@ -898,6 +1024,19 @@ final class AStarSearch {
 			for (int i = 0; i < 4; i++) {
 				postMove(current, x, y, z, i, top);
 			}
+			return;
+		}
+		if (swimCell(x, y, z)) {
+			// Out of a surface cell (Story 7.17's packages S2a and S2b): the swim moves
+			// on the water's own level, and the bank climbs out of it. A floating body
+			// has no floor to push from: it jumps off none and drops into none, and what
+			// rises out of one is the walker's dip-and-rise, never a plain step up (see
+			// {@link #bankExit}).
+			for (int i = 0; i < 4; i++) {
+				swimMove(current, x, y, z, i);
+				bankExit(current, x, y, z, i);
+			}
+			swimDiagonals(current, x, y, z);
 			return;
 		}
 		// Out of a climb cell: up and down its column, onto the floor beside it, off
@@ -974,6 +1113,12 @@ final class AStarSearch {
 				// Into the column at the body's own level (a cell with a floor is
 				// standable: a plain walk enters it).
 				relax(current, nx, y, nz, PathMove.CLIMB, WALK_COST);
+			} else if (standable(x, y, z) && swimCell(nx, y, nz) && crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
+				// Into the water at the body's own level (Story 7.17's package S2a):
+				// where a bank's floor ends the surface begins, and the body pays the
+				// water's cost for the block it crosses into. Water one level lower is
+				// the fall the branch below ends on a surface cell (package S2b).
+				relax(current, nx, y, nz, PathMove.SWIM, waterCost(nx, y, nz));
 			} else if (standable(nx, y + 1, nz)) {
 				if (climbing) {
 					// The top exit: up and off the column, never a step up. By then the
@@ -1006,9 +1151,22 @@ final class AStarSearch {
 			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
 					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				for (int drop = 1; drop <= MAX_DROP; drop++) {
+					if (swimCell(nx, y - drop, nz)) {
+						// Down off the bank and into the water (Story 7.17's package S2b): the
+						// column's surface cell catches the body at its own level — it floats,
+						// so it sinks no further — and the fall costs the dry one of the same
+						// height, whatever the water. A pool never ends a fall deeper than
+						// MAX_DROP: that is Story 7.19's.
+						if (fallAllowed(nx, y, nz, drop)) {
+							relax(current, nx, y - drop, nz, PathMove.DROP, DROP_TICKS[drop - 1] * TICK);
+						}
+						break;
+					}
 					if (!grid.cell(nx, y - drop, nz).passable() || climbCell(nx, y - drop, nz)) {
 						// A column stops the fall: the search never drops a body down or
-						// through one, it only ever hands it to a climb move of that column.
+						// through one, it only ever hands it to a climb move of that column. A
+						// liquid cell that is no surface cell does the same: water with no
+						// head a body floats in is nothing to fall into.
 						break;
 					}
 					if (holds(nx, y - drop - 1, nz)) {
@@ -1145,6 +1303,152 @@ final class AStarSearch {
 		return grid.cell(x, y - 1, z) == Cell.SOLID && grid.cell(x, y, z) == Cell.OPEN
 				&& grid.cell(x, y + 1, z) == Cell.SOLID
 				&& 2 + grid.bottom(x, y + 1, z) - grid.high(x, y - 1, z) >= BlockModel.SNEAK_ROOM - EPSILON;
+	}
+
+	/**
+	 * A straight move on the water's surface along direction {@code i} (Story
+	 * 7.17's package S2a): to the next surface cell, hinted {@link PathMove#SWIM}
+	 * and costed the slower of the two cells' water — a swim into a wade slows to
+	 * the wade, never speeds to the swim — or out onto a floor standing at the
+	 * water's own level, hinted {@link PathMove#WALK} and costed the water the body
+	 * crosses on the way out, the mirror of the move in. A bank standing higher
+	 * than the water is {@link #bankExit}'s, and the body walks down into a pool
+	 * off a bank above it (package S2b, see {@link #expand}). Neither end has a
+	 * blocked face at the feet or the head, and {@link #relax} asks the rule for
+	 * the target.
+	 */
+	private void swimMove(int current, int x, int y, int z, int i) {
+		int nx = x + DX[i];
+		int nz = z + DZ[i];
+		if (!crosses(x, z, nx, nz, FACES[i], FACES[(i + 2) & 3], y, y + 1)) {
+			return;
+		}
+		if (swimCell(nx, y, nz)) {
+			relax(current, nx, y, nz, PathMove.SWIM, Math.max(waterCost(x, y, z), waterCost(nx, y, nz)));
+		} else if (standable(nx, y, nz)) {
+			relax(current, nx, y, nz, PathMove.WALK, waterCost(x, y, z));
+		}
+	}
+
+	/**
+	 * The bank climbed out of the surface cell along direction {@code i} (Story
+	 * 7.17's package S2b): the bank of a pool stood one or two levels above the
+	 * water, which the same-level {@link #swimMove} never reaches. The walker
+	 * sinks, then holds forward, jump and sprint into the bank's face until the
+	 * server's wall kick lifts it onto the bank: {@code SwimReachIT}'s rows stand
+	 * on a floor whose top is up to {@link SwimReach#BANK_RISE_MAX} above the
+	 * bottom of the top water block, at both paces, and never on 2.0, and the
+	 * slowest climb stood in {@link SwimReach#EXIT_STAND_TICKS} ticks — the price
+	 * of the move, hinted {@link PathMove#STEP_UP} the way the walker arms it. The
+	 * floor it stands the body on is a plain {@link Cell#SOLID} block, slab cell
+	 * included: {@link fr.nekotine.core.navigation.PathWalker} arms the
+	 * dip-and-rise at no other — its {@code isBank} reads the block under the point
+	 * as a plain {@code Kind.FLOOR}, which a scaffold's column is not, and refuses
+	 * a point the body was aimed at, which one standing on a plate's top is — so
+	 * the {@link Cell#SCAFFOLD} and {@link Cell#EDGE} floors {@link #holds} counts
+	 * all the same are no bank to the walker and never one to the search. Its
+	 * target is a {@link #standable} cell over that floor, its rise above the
+	 * water's own level (a floor standing at the water's is {@link #swimMove}'s
+	 * exit), the body's column passable up to its new head — the room to rise —
+	 * {@link #crosses} free at every level it moves through, and {@link #relax}
+	 * asks the rule for the target.
+	 */
+	private void bankExit(int current, int x, int y, int z, int i) {
+		int nx = x + DX[i];
+		int nz = z + DZ[i];
+		for (int ny = y + 1; ny <= y + 2; ny++) {
+			// The bank's floor top, in blocks above the bottom of the water block.
+			double rise = ny - 1 + grid.high(nx, ny - 1, nz) - y;
+			if (rise <= EPSILON || rise > SwimReach.BANK_RISE_MAX + EPSILON || grid.cell(nx, ny - 1, nz) != Cell.SOLID
+					|| !standable(nx, ny, nz) || !risesFree(x, y, z, ny)
+					|| !crosses(x, z, nx, nz, FACES[i], FACES[(i + 2) & 3], y, ny + 1)) {
+				continue;
+			}
+			relax(current, nx, ny, nz, PathMove.STEP_UP, SwimReach.EXIT_STAND_TICKS * TICK);
+		}
+	}
+
+	/**
+	 * @param ny
+	 *            the feet level a bank climb rises the body to
+	 * @return whether the body's own column lets it rise there: passable from the
+	 *         water's head block up to its new head (the cell above a bank's slab
+	 *         floor still has to be air for the body to stand in it)
+	 */
+	private boolean risesFree(int x, int y, int z, int ny) {
+		for (int level = y + 1; level <= ny + 1; level++) {
+			if (!grid.cell(x, level, z).passable()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The diagonal swims out of the surface cell (Story 7.17's packages S2a and
+	 * S3): the target is a surface cell, and a diagonal cuts no corner — a head
+	 * plate standing on a face the body moves through is refused at either end (as
+	 * a straight move is through {@link #crosses}), and each side column holds
+	 * water or air where the body skims past its feet and a {@link #floatableHead
+	 * floatable head} with no plate in the corner it sweeps, the rule asked of
+	 * both. The stride is the cells' own cost over the slower water, times
+	 * {@link #DIAGONAL_COST} for its length.
+	 */
+	private void swimDiagonals(int current, int x, int y, int z) {
+		for (int i = 4; i < 8; i++) {
+			int dx = DX[i];
+			int dz = DZ[i];
+			int nx = x + dx;
+			int nz = z + dz;
+			if (!swimCell(nx, y, nz)) {
+				continue;
+			}
+			int outX = BlockModel.face(dx, 0);
+			int inX = BlockModel.face(-dx, 0);
+			int outZ = BlockModel.face(0, dz);
+			int inZ = BlockModel.face(0, -dz);
+			// A plate in the head cell of either end, on a face the body moves through,
+			// is in the way. The feet cell is water or air and holds no face.
+			if (blocked(x, y + 1, z, outX | outZ) || blocked(nx, y + 1, nz, inX | inZ)) {
+				continue;
+			}
+			// Each side column may hold an edge head, but no plate in the corner it cuts.
+			if (swimSide(nx, y, z, inX | outZ) && swimSide(x, y, nz, outX | inZ)) {
+				relax(current, nx, y, nz, PathMove.SWIM,
+						DIAGONAL_COST * Math.max(waterCost(x, y, z), waterCost(nx, y, nz)));
+			}
+		}
+	}
+
+	/**
+	 * @param faces
+	 *            the two faces of the side column the diagonal sweeps past: a plate
+	 *            on either is in the way
+	 * @return whether the side column (x, z) of a diagonal over the surface lets
+	 *         the body past: water or air at its feet, a {@link #floatableHead
+	 *         floatable head} with no plate on {@code faces}, and allowed by the
+	 *         rule (the same reading a dry diagonal asks of {@link #sidesOpen} and
+	 *         {@link #sidesAllowed}, relaxed to the surface's edge head)
+	 */
+	private boolean swimSide(int x, int y, int z, int faces) {
+		var feet = grid.cell(x, y, z);
+		return (feet == Cell.LIQUID || feet == Cell.OPEN) && floatableHead(grid.cell(x, y + 1, z))
+				&& !blocked(x, y + 1, z, faces) && allowed(x, y, z);
+	}
+
+	/** @return whether the cell at (x, level, z) blocks any of {@code faces}. */
+	private boolean blocked(int x, int level, int z, int faces) {
+		return (grid.faces(x, level, z) & faces) != 0;
+	}
+
+	/**
+	 * @return the cost of one block of travel through the surface cell (Story
+	 *         7.17's package S2a): its water swum at {@link #swimScale} where more
+	 *         water holds the body up, waded at {@link #wadeScale} where a floor
+	 *         does
+	 */
+	private double waterCost(int x, int y, int z) {
+		return grid.cell(x, y - 1, z) == Cell.LIQUID ? swimScale : wadeScale;
 	}
 
 	/**
@@ -1560,9 +1864,11 @@ final class AStarSearch {
 	 * would not describe, and which is shorter: {@link #MAX_PARKOUR_GAP}, not
 	 * {@link #MAX_GAP}); a ceiling over the arc caps its apex, and the jump is then
 	 * as short and as low as that apex makes it (a head-hitter); or a gap column
-	 * holds water, over which the body flies and on whose far side it lands (one
-	 * that falls in is Story 7.17's). Faces are asked for as a body crosses them,
-	 * never ahead of a landing it stops at, and the rule allows every swept cell: a
+	 * holds water, over which the body flies and on whose far side it lands (what a
+	 * body that falls in does is Story 7.17's package S2b, which ends a walk's drop
+	 * on a surface — but never a hop's arc: the search flies a surface, it drops no
+	 * body off a jump into one). Faces are asked for as a body crosses them, never
+	 * ahead of a landing it stops at, and the rule allows every swept cell: a
 	 * landing on a leaf with no floor under it is kept to that leaf's edge by
 	 * {@link #leafLanding}, and one whose cell holds a post to the band that post
 	 * leaves toward the take-off by {@link #postBand}. {@code climbing} is the
@@ -2233,9 +2539,11 @@ final class AStarSearch {
 	 *         them (Story 7.16's review T6). The Decision of Story 7.16 lets a hop
 	 *         cross the water below the level it leaves, the Jardin's pond among
 	 *         them, and nothing else: a column wet at the body's own levels is a
-	 *         pool it swims out of, which is Story 7.17's, not a gap it flies over,
-	 *         and one whose row under the feet holds neither air nor water has a
-	 *         floor to spring from, so it is nothing to clear.
+	 *         pool it swims out of — the search of Story 7.17's package S2a crosses
+	 *         such a surface on its swim moves, but it never lets a hop fall into
+	 *         one — not a gap it flies over, and one whose row under the feet holds
+	 *         neither air nor water has a floor to spring from, so it is nothing to
+	 *         clear.
 	 */
 	private boolean fliesOver(int x, int z, int y) {
 		if (!airThrough(x, z, y)) {
@@ -2408,6 +2716,40 @@ final class AStarSearch {
 
 	private boolean standable(int x, int y, int z) {
 		return holds(x, y - 1, z) && grid.cell(x, y, z).passable() && grid.cell(x, y + 1, z).passable();
+	}
+
+	/**
+	 * Whether a body floats there (Story 7.17's packages S2a and S3): a
+	 * {@link Cell#LIQUID} feet block, a {@link #floatableHead head a standing body
+	 * fits}, and under its feet either more water, which it swims through, or a
+	 * floor it stands on to wade. Never {@link #standable}, whose feet block a
+	 * liquid is not: the two divide every cell a same-level move can enter. Water
+	 * with its top open to nothing but water above is no surface cell — the surface
+	 * is one cell, at the water's top.
+	 */
+	private boolean swimCell(int x, int y, int z) {
+		return swimCell(grid, x, y, z);
+	}
+
+	/** The same, for a grid that is not this search's (see {@link #settle}). */
+	private static boolean swimCell(CellGrid grid, int x, int y, int z) {
+		return grid.cell(x, y, z) == Cell.LIQUID && floatableHead(grid.cell(x, y + 1, z))
+				&& (grid.cell(x, y - 1, z) == Cell.LIQUID || holds(grid, x, y - 1, z));
+	}
+
+	/**
+	 * Whether a cell holds a floating body's head dry: any cell a standing body's
+	 * head may be in ({@link Cell#passable()}, the same test {@link #standable}
+	 * uses), so an open trapdoor's {@link Cell#EDGE} plate over water is a surface
+	 * cell. A {@link Cell#DOOR} is refused though it is passable: a wooden door's
+	 * lower half stands on a solid block, so a DOOR can never sit over a
+	 * {@link Cell#LIQUID} feet cell in a real world, and the impossible grid it
+	 * would admit is no place to float a body. A {@link Cell#SOLID},
+	 * {@link Cell#BLOCKED}, {@link Cell#POST} or {@link Cell#LIQUID} (the head
+	 * under water) cell is no dry head either.
+	 */
+	private static boolean floatableHead(Cell head) {
+		return head.passable() && head != Cell.DOOR;
 	}
 
 	/**
@@ -2756,7 +3098,7 @@ final class AStarSearch {
 	/**
 	 * The grid as the rule's {@link PathRule#passage} overrides it, every block
 	 * read once and cached for the search, so a pure rule is asked at most once per
-	 * block. A cell is cached packed: its ordinal in 3 bits (the grid has seven
+	 * block. A cell is cached packed: its ordinal in 3 bits (the grid has eight
 	 * cells, and 3 bits hold eight), its faces, and its floor's low and high tops
 	 * and lowest bottom in 1/64 of a block. {@link Passage#OPEN} reads as an open
 	 * cell with no face, {@link Passage#FLOOR} as a full block (bottom 0). An

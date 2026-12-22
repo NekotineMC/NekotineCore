@@ -22,19 +22,21 @@ import org.bukkit.util.BoundingBox;
  * <h2>Shapes</h2>
  *
  * <p>
- * Tags and materials come first: wooden doors are {@link Kind#DOOR}s; fence
- * gates, liquids and hazards (fire, campfires, magma, cactus, cobweb, powder
- * snow, berry bushes, wither roses, dripstone, sulfur spikes) are
- * {@link Kind#BLOCKED}; fences, walls, glass panes, bars (iron or copper), end
- * rods, lightning rods and chains are {@link Kind#POST}s, thin posts that a
- * body passes beside (see {@link #postGap}) through their collision
- * {@link Footprint}; carpets are {@link Kind#OPEN}. A waterlogged post blocks.
- * The blocks whose collision shape depends on their position are classified by
- * material too (moving pistons and bamboo block, firefly bushes are open,
- * scaffolding: a block that stands on something, vanilla's
- * {@code bottom=false}, is a {@link Kind#SCAFFOLD} block the body hangs in and
- * stands on, one held up sideways over air ({@code bottom=true}) a full floor).
- * Every other block is read from its collision shape, the boxes of
+ * Tags and materials come first: wooden doors are {@link Kind#DOOR}s; water and
+ * the water plants (seagrass, tall seagrass, kelp, kelp plant) are
+ * {@link Kind#LIQUID}; fence gates, lava, bubble columns and the hazards (fire,
+ * campfires, magma, cactus, cobweb, powder snow, berry bushes, wither roses,
+ * dripstone, sulfur spikes) are {@link Kind#BLOCKED}; fences, walls, glass
+ * panes, bars (iron or copper), end rods, lightning rods and chains are
+ * {@link Kind#POST}s, thin posts that a body passes beside (see
+ * {@link #postGap}) through their collision {@link Footprint}; carpets are
+ * {@link Kind#OPEN}. A waterlogged post blocks. The blocks whose collision
+ * shape depends on their position are classified by material too (moving
+ * pistons and bamboo block, firefly bushes are open, scaffolding: a block that
+ * stands on something, vanilla's {@code bottom=false}, is a
+ * {@link Kind#SCAFFOLD} block the body hangs in and stands on, one held up
+ * sideways over air ({@code bottom=true}) a full floor). Every other block is
+ * read from its collision shape, the boxes of
  * {@link BlockData#getCollisionShape}, in block coordinates:
  * <ul>
  * <li>no box: {@link Kind#OPEN};</li>
@@ -144,12 +146,12 @@ public final class BlockModel {
 		SCAFFOLD,
 
 		/**
-		 * Water: neither a floor nor passable, but a column a jump may pass over, since
-		 * a body flies through it and lands on the far side; a bot never lands in it.
-		 * Lava and the other hazards stay {@link #BLOCKED}: a body does not swim, and
-		 * it does not survive the crossing. Kept last: {@link Cell} and
-		 * {@link AStarSearch}'s packed cell hold eight values, the grid reads eight
-		 * kinds.
+		 * Water and the water plants (seagrass, tall seagrass, kelp, kelp plant):
+		 * neither a floor nor passable, but a column a jump may pass over, since a body
+		 * flies through it and lands on the far side; a bot never lands in it. Lava, a
+		 * bubble column and the other hazards stay {@link #BLOCKED}: a body does not
+		 * survive the crossing. Kept last: {@link Cell} and {@link AStarSearch}'s
+		 * packed cell hold eight values, the grid reads eight kinds.
 		 */
 		LIQUID
 	}
@@ -216,7 +218,9 @@ public final class BlockModel {
 		/** A blocked block. */
 		public static final Reading BLOCKED = new Reading(Kind.BLOCKED, 1, 1, 0);
 
-		/** Water: a column a jump passes over, never a place to stand. */
+		/**
+		 * Water or a water plant: a column a jump passes over, never a place to stand.
+		 */
 		public static final Reading LIQUID = new Reading(Kind.LIQUID, 1, 1, 0);
 	}
 
@@ -253,19 +257,15 @@ public final class BlockModel {
 			return Reading.BLOCKED;
 		}
 		var material = data.getMaterial();
-		switch (material) {
-			case WATER :
-				return Reading.LIQUID;
-			case LAVA, BUBBLE_COLUMN, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, FIRE, SOUL_FIRE, CAMPFIRE,
-					SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, COBWEB, POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE,
-					POINTED_DRIPSTONE, SULFUR_SPIKE, MOVING_PISTON, BAMBOO :
-				return Reading.BLOCKED;
-			case MOSS_CARPET, PALE_MOSS_CARPET, FIREFLY_BUSH :
-				return Reading.OPEN;
-			case SCAFFOLDING :
-				return scaffold(data);
-			default :
-				break;
+		var waterlogged = data instanceof Waterlogged logged && logged.isWaterlogged();
+		// The material and its own state answer water, the water plants, the hazards,
+		// the open blocks and scaffolding, so read asks them before it touches a tag
+		// or a collision shape: nothing here needs a running server (Story 7.16's
+		// review T25 unit seam, see classifyMaterial).
+		var reading = classifyMaterial(material, waterlogged,
+				data instanceof Scaffolding scaffolding && !scaffolding.isBottom());
+		if (reading != null) {
+			return reading;
 		}
 		if (Tag.WOODEN_DOORS.isTagged(material)) {
 			var open = data.clone();
@@ -275,24 +275,91 @@ public final class BlockModel {
 			var shape = ofShape(open.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes());
 			return new Reading(Kind.DOOR, 1, 1, shape.kind() == Kind.EDGE ? shape.faces() : 0);
 		}
-		if (Tag.FENCE_GATES.isTagged(material)) {
+		reading = classifyTags(waterlogged, Tag.FENCE_GATES.isTagged(material), isPost(material),
+				Tag.WOOL_CARPETS.isTagged(material));
+		if (reading != null) {
+			return reading;
+		}
+		// Nothing but the block's own collision shape decides it.
+		return classifyShape(ofShape(data.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes()),
+				waterlogged);
+	}
+
+	/**
+	 * The reading {@link #read} takes from a block's material and own state, before
+	 * it touches a Bukkit tag or a collision shape: what no running server is
+	 * needed to know, so a plain unit test covers it (Story 7.16's review T25).
+	 *
+	 * @param material
+	 *            the block's material
+	 * @param waterlogged
+	 *            whether the block holds water (never a material that cannot)
+	 * @param scaffoldHanging
+	 *            for scaffolding, whether it stands on something (vanilla's
+	 *            {@code bottom=false}); see {@link #scaffold}
+	 * @return what the block is to the body, or {@code null} when a tag or the
+	 *         collision shape decides it
+	 */
+	static Reading classifyMaterial(Material material, boolean waterlogged, boolean scaffoldHanging) {
+		switch (material) {
+			case WATER, SEAGRASS, TALL_SEAGRASS, KELP, KELP_PLANT :
+				return Reading.LIQUID;
+			case LAVA, BUBBLE_COLUMN, FIRE, SOUL_FIRE, CAMPFIRE, SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, COBWEB,
+					POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE, POINTED_DRIPSTONE, SULFUR_SPIKE, MOVING_PISTON, BAMBOO :
+				return Reading.BLOCKED;
+			case MOSS_CARPET, PALE_MOSS_CARPET, FIREFLY_BUSH :
+				return Reading.OPEN;
+			case SCAFFOLDING :
+				return scaffold(scaffoldHanging, waterlogged);
+			default :
+				return null;
+		}
+	}
+
+	/**
+	 * The reading {@link #read} takes from the tags a block is in and whether it
+	 * holds water, once {@link #classifyMaterial} has declined. The tag facts are
+	 * passed in because {@code org.bukkit.Tag} cannot initialise without a running
+	 * server, so this is the seam a plain unit test covers (Story 7.16's review
+	 * T25).
+	 *
+	 * @param waterlogged
+	 *            whether the block holds water
+	 * @param fenceGate
+	 *            whether {@code Tag.FENCE_GATES} tags it
+	 * @param post
+	 *            whether it is a post (a tagged family or a thin one, see
+	 *            {@link #isPost})
+	 * @param carpet
+	 *            whether {@code Tag.WOOL_CARPETS} tags it
+	 * @return what the block is to the body, or {@code null} when its collision
+	 *         shape decides it
+	 */
+	static Reading classifyTags(boolean waterlogged, boolean fenceGate, boolean post, boolean carpet) {
+		if (fenceGate) {
 			return Reading.BLOCKED;
 		}
-		if (Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material) || Tag.BARS.isTagged(material)
-				|| Tag.CHAINS.isTagged(material) || Tag.LIGHTNING_RODS.isTagged(material) || thinPost(material)) {
-			if (data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()) {
-				return Reading.BLOCKED;
-			}
-			return new Reading(Kind.POST, 1, 1, 0);
+		if (post) {
+			return waterlogged ? Reading.BLOCKED : new Reading(Kind.POST, 1, 1, 0);
 		}
-		if (Tag.WOOL_CARPETS.isTagged(material)) {
+		if (carpet) {
 			return Reading.OPEN;
 		}
-		var reading = ofShape(data.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes());
-		if (reading.kind() != Kind.FLOOR && data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()) {
-			return Reading.BLOCKED;
-		}
-		return reading;
+		return null;
+	}
+
+	/**
+	 * The reading {@link #read} takes from a block's own collision shape, applying
+	 * the rule that a waterlogged block which is not a floor blocks.
+	 *
+	 * @param shape
+	 *            the block's collision shape as {@link #ofShape} reads it
+	 * @param waterlogged
+	 *            whether the block holds water
+	 * @return what the block is to the body
+	 */
+	static Reading classifyShape(Reading shape, boolean waterlogged) {
+		return shape.kind() != Kind.FLOOR && waterlogged ? Reading.BLOCKED : shape;
 	}
 
 	/**
@@ -309,6 +376,20 @@ public final class BlockModel {
 	}
 
 	/**
+	 * @param material
+	 *            the block's material
+	 * @return whether it is a post: one of the tagged families (fences, walls, bars
+	 *         in every oxidation stage, chains and lightning rods) or a thin post
+	 *         Bukkit holds no tag for (see {@link #thinPost}). The tags need a
+	 *         running server, so {@link #read} answers this and hands the fact to
+	 *         {@link #classifyTags}
+	 */
+	private static boolean isPost(Material material) {
+		return Tag.FENCES.isTagged(material) || Tag.WALLS.isTagged(material) || Tag.BARS.isTagged(material)
+				|| Tag.CHAINS.isTagged(material) || Tag.LIGHTNING_RODS.isTagged(material) || thinPost(material);
+	}
+
+	/**
 	 * The reading of a scaffolding block, which no collision shape tells. Vanilla's
 	 * {@code bottom} is whether the block stands on nothing: a block with no
 	 * scaffolding under it, held up sideways over air, is {@code bottom=true}, and
@@ -317,17 +398,16 @@ public final class BlockModel {
 	 * and a {@code bottom=false} one is a {@link Kind#SCAFFOLD} block a body passes
 	 * through and stands on, full of water it blocks like any other passable block.
 	 *
-	 * @param data
-	 *            the scaffolding block
+	 * @param hanging
+	 *            whether the block stands on something (vanilla's {@code
+	 *            bottom=false}): a {@code bottom=true} block, or one no state
+	 *            tells, is read as a full floor
+	 * @param waterlogged
+	 *            whether it holds water
 	 * @return what it is to the body
 	 */
-	private static Reading scaffold(BlockData data) {
-		if (!(data instanceof Scaffolding scaffolding) || scaffolding.isBottom()) {
-			return Reading.FULL_FLOOR;
-		}
-		return data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged()
-				? Reading.BLOCKED
-				: Reading.SCAFFOLD;
+	private static Reading scaffold(boolean hanging, boolean waterlogged) {
+		return hanging ? (waterlogged ? Reading.BLOCKED : Reading.SCAFFOLD) : Reading.FULL_FLOOR;
 	}
 
 	/**

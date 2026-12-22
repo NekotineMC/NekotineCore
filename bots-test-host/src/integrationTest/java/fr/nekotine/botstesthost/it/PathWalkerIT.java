@@ -3896,4 +3896,287 @@ class PathWalkerIT {
 		assertParkourWalk(run, "side leaf take-off across water at FASTEST", new Point(0, FEET_Y, 2), true);
 		assertRecordedTakeOff(run, ParkourReach.TAKE_OFF_SIDE_PLATE, "side leaf take-off across water at FASTEST");
 	}
+
+	// Story 7.17 (package W4b): the swim walked to a goal, search and walker
+	// together on real blocks. Every pool sits in a sealed stone basin, so no
+	// water flows out of it and a body in it stands or floats on stone: a pool
+	// crossed, a body teleported into a deep pool far off its walk, and a body
+	// put into a shallow pond beside the hop its path made over it.
+
+	/**
+	 * A goal walk through water: the walker's statuses, the bot's end and goal, its
+	 * health before, lowest and after, the lowest air it had and whether it ever
+	 * lost any (eyes under the surface), whether its feet ever stood in a water
+	 * cell, the {@code PlayerFailMoveEvent} count, the moves of the first path the
+	 * walker adopted, the tick of the drop ({@code -1} with none) and whether its
+	 * teleport was accepted ({@code null} with none), the moves of the path it
+	 * drove when it was dropped, where it was dropped ({@code null} unless the
+	 * teleport was made), the first point of the first path adopted after the drop,
+	 * and a tick-by-tick trace.
+	 */
+	private record SwimRun(List<WalkStatus> statuses, List<WalkStatus> phases, Location end, Location goal,
+			double healthBefore, double lowestHealth, double healthAfter, int lowestAir, boolean wentUnder,
+			boolean wetFeet, int fails, List<PathMove> firstMoves, int dropTick, Boolean teleported,
+			List<PathMove> movesAtDrop, Location drop, Location adoptedStart, String trace) {
+
+		@Override
+		public String toString() {
+			return "SwimRun[phases=" + phases + ", end=" + end + ", goal=" + goal + ", health=" + healthBefore + "/"
+					+ lowestHealth + "/" + healthAfter + ", lowestAir=" + lowestAir + ", wentUnder=" + wentUnder
+					+ ", wetFeet=" + wetFeet + ", fails=" + fails + ", firstMoves=" + firstMoves + ", dropTick="
+					+ dropTick + ", teleported=" + teleported + ", movesAtDrop=" + movesAtDrop + ", drop=" + drop
+					+ ", adoptedStart=" + adoptedStart + ", trace=" + trace + "]";
+		}
+
+		/** Asserts the drop was made, once, and its teleport accepted. */
+		void assertDropped(String what) {
+			assertTrue(dropTick >= 0, what + ": never dropped: " + this);
+			assertEquals(Boolean.TRUE, teleported, what + ": the drop teleport was refused: " + this);
+		}
+	}
+
+	/** @return the moves of {@code path}, empty if it carries no hints */
+	private static List<PathMove> movesOf(PathResult path) {
+		var moves = new ArrayList<PathMove>();
+		if (path instanceof HintedPathResult hinted) {
+			for (int i = 0; i < path.getPoints().size(); i++) {
+				moves.add(hinted.getMove(i));
+			}
+		}
+		return moves;
+	}
+
+	/**
+	 * Builds {@code build}, spawns the bot at ({@code startDx}, {@code FEET_Y},
+	 * {@code startDz}) and walks it to the goal at {@code pace} with the real
+	 * finder. If {@code dropAt} is set, on the first tick the walker drives a path
+	 * with the bot's z at least {@code dropFromDz} from the centre column, the bot
+	 * is teleported to the middle of that block (relative to the centre column, the
+	 * y absolute, its look kept), once, whatever the teleport answers: the answer
+	 * is kept for the test thread to assert, since a throw inside the tick's event
+	 * handler would only be logged. Waits for the walk to end and 10 ticks more.
+	 */
+	private static SwimRun swimWalk(Consumer<Structure> build, int startDx, int startDz, Point goalAt, Pace pace,
+			Point dropAt, double dropFromDz) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var events = new MoveEvents(NAME);
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				build.accept(structure);
+				return null;
+			});
+			var bot = spawn(roster, structure, startDx, startDz);
+			register(events);
+			var goal = at(structure, goalAt.x(), goalAt.y(), goalAt.z());
+			var dropTarget = dropAt == null ? null : at(structure, dropAt.x(), dropAt.y(), dropAt.z());
+			var finder = PaperServer.onMain(PathWalkerIT::finder);
+			var health = new double[]{PaperServer.onMain(() -> bot.player().getHealth()), Double.POSITIVE_INFINITY};
+			var air = new int[]{Integer.MAX_VALUE};
+			var flags = new boolean[2];
+			var dropTick = new int[]{-1};
+			var teleported = new Boolean[1];
+			var paths = new ArrayList<PathResult>();
+			var firstPath = new PathResult[1];
+			var firstMoves = new ArrayList<PathMove>();
+			var movesAtDrop = new ArrayList<PathMove>();
+			var airs = new ArrayList<Integer>();
+			walk = start(bot, w -> {
+				w.setPace(pace);
+				w.walkTo(goal, finder, PathRule.ANY);
+			}, w -> {
+				var player = w.bot.player();
+				var location = player.getLocation();
+				health[1] = Math.min(health[1], player.getHealth());
+				air[0] = Math.min(air[0], player.getRemainingAir());
+				airs.add(player.getRemainingAir());
+				flags[0] |= player.getRemainingAir() < player.getMaximumAir();
+				flags[1] |= location.getBlock().getType() == Material.WATER;
+				var path = w.walker.getPath();
+				paths.add(path);
+				if (path != null && firstPath[0] == null) {
+					firstPath[0] = path;
+					firstMoves.addAll(movesOf(path));
+				}
+				if (dropTarget != null && dropTick[0] < 0 && path != null
+						&& location.getZ() - structure.cz >= dropFromDz) {
+					movesAtDrop.addAll(movesOf(path));
+					var to = dropTarget.clone();
+					to.setYaw(location.getYaw());
+					to.setPitch(location.getPitch());
+					dropTick[0] = paths.size() - 1;
+					teleported[0] = player.teleport(to);
+				}
+			});
+			awaitDone(walk);
+			PaperServer.awaitTicks(10);
+			var w = walk;
+			return PaperServer.onMain(() -> {
+				Location adoptedStart = null;
+				if (dropTick[0] >= 0) {
+					var atDrop = paths.get(dropTick[0]);
+					var after = new ArrayList<>(paths.subList(dropTick[0] + 1, paths.size()));
+					after.add(w.walker.getPath());
+					for (var path : after) {
+						if (path != null && path != atDrop) {
+							adoptedStart = path.getPoints().getFirst();
+							break;
+						}
+					}
+				}
+				var trace = new StringBuilder();
+				for (int i = 0; i < w.locations.size(); i++) {
+					var l = w.locations.get(i);
+					trace.append(String.format("%n  tick %d %s at (%.2f, %.2f, %.2f) air %d jump %b ground %b", i,
+							w.statuses.get(i), l.getX() - structure.cx, l.getY(), l.getZ() - structure.cz, airs.get(i),
+							w.jumpHeld.get(i), w.grounded.get(i)));
+				}
+				return new SwimRun(List.copyOf(w.statuses), w.phases(), bot.player().getLocation(), goal, health[0],
+						Math.min(health[1], bot.player().getHealth()), bot.player().getHealth(), air[0], flags[0],
+						flags[1], events.fails.size(), List.copyOf(firstMoves), dropTick[0], teleported[0],
+						List.copyOf(movesAtDrop), dropTick[0] >= 0 ? dropTarget : null, adoptedStart, trace.toString());
+			});
+		} finally {
+			cleanUp(roster, events, walk);
+			clear(structure);
+		}
+	}
+
+	/**
+	 * What every swim row asks: arrived at the goal with no STUCK on any tick, no
+	 * {@code PlayerFailMoveEvent}, health never changed, and air never below
+	 * {@link PathWalker#BREATH_GUARD}. That last bound is a floor, not a test of
+	 * the guard: no row keeps the head under long enough (170 ticks from full air)
+	 * for the guard to act, and each row asserts whether the eyes went under at all
+	 * on its own.
+	 */
+	private static void assertSwamClean(SwimRun run, String what) {
+		assertFalse(run.statuses().contains(WalkStatus.STUCK), what + ": STUCK: " + run);
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
+		assertTrue(horizontalDistance(run.end(), run.goal()) <= PathWalker.ARRIVAL_RADIUS,
+				what + ": arrived away from the goal: " + run);
+		assertEquals(0, run.fails(), what + ": PlayerFailMoveEvent fired: " + run);
+		assertEquals(run.healthBefore(), run.lowestHealth(), 1e-3, what + ": health dropped: " + run);
+		assertEquals(run.healthBefore(), run.healthAfter(), 1e-3, what + ": health changed: " + run);
+		assertTrue(run.lowestAir() >= PathWalker.BREATH_GUARD,
+				what + ": air fell to " + run.lowestAir() + " under " + PathWalker.BREATH_GUARD + ": " + run);
+	}
+
+	/**
+	 * The walker searched again from the water: the first path it adopted after the
+	 * drop starts within 2 blocks of the drop point.
+	 */
+	private static void assertSearchedFromTheDrop(SwimRun run, String what) {
+		assertNotNull(run.adoptedStart(), what + ": no path adopted after the drop: " + run);
+		assertTrue(run.adoptedStart().distance(run.drop()) <= 2, what + ": the re-searched path starts "
+				+ run.adoptedStart().distance(run.drop()) + " blocks from the drop: " + run);
+	}
+
+	/**
+	 * A 3-wide lane along dz -10 to 10 walled three high at dx ±2, with a pool 3
+	 * wide, 4 long and 2 deep sunk in its floor at dz 0 to 3 (water at
+	 * {@code FLOOR_Y - 1} and {@code FLOOR_Y}) in a stone basin: the water is the
+	 * only road from one end to the other, and 4 cells across it is wider than
+	 * {@code AStarSearch.MAX_GAP} (3 at every pace but WALK), so no gap jump spans
+	 * it.
+	 */
+	private static void poolAcross(Structure structure) {
+		var water = Material.WATER.createBlockData();
+		structure.fill(-2, FLOOR_Y, -10, 2, FLOOR_Y, 10);
+		structure.fill(-2, FEET_Y, -10, -2, FEET_Y + 2, 10).fill(2, FEET_Y, -10, 2, FEET_Y + 2, 10);
+		structure.fill(-2, FLOOR_Y - 2, -1, 2, FLOOR_Y - 1, 4);
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = 0; dz <= 3; dz++) {
+				place(structure, dx, FLOOR_Y - 1, dz, water);
+				place(structure, dx, FLOOR_Y, dz, water);
+			}
+		}
+	}
+
+	@Test
+	void theBotSwimsAcrossAPoolToItsGoalOnTheFarFloor() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var what = "pool crossed at " + pace;
+			var run = swimWalk(PathWalkerIT::poolAcross, 0, -7, new Point(0, FEET_Y, 8), pace, null, 0);
+			assertSwamClean(run, what);
+			assertTrue(run.wetFeet(), what + ": never entered the water: " + run);
+			assertTrue(run.firstMoves().contains(PathMove.SWIM), what + ": the first path swims nothing: " + run);
+			assertFalse(run.firstMoves().contains(PathMove.GAP_JUMP) || run.firstMoves().contains(PathMove.PARKOUR),
+					what + ": the first path jumps the pool: " + run);
+			// The body swims the pool at its surface, held up on the jump key, and
+			// climbs out by the bank exit with its eyes above the water: measured at
+			// both paces, no air is ever lost.
+			assertFalse(run.wentUnder(), what + ": the eyes went under crossing the pool: " + run);
+		}
+	}
+
+	/**
+	 * The full platform with a pool 3 by 3 and 3 deep sunk in it at dx 4 to 6, dz
+	 * -1 to 1 (water at {@code FLOOR_Y - 2} to {@code FLOOR_Y}) in a stone basin,
+	 * its surface level with the floor around it.
+	 */
+	private static void deepPoolBeside(Structure structure) {
+		var water = Material.WATER.createBlockData();
+		structure.platform();
+		structure.fill(3, FLOOR_Y - 3, -2, 7, FLOOR_Y - 1, 2);
+		for (int dx = 4; dx <= 6; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				for (int y = FLOOR_Y - 2; y <= FLOOR_Y; y++) {
+					place(structure, dx, y, dz, water);
+				}
+			}
+		}
+	}
+
+	@Test
+	void aBotDroppedIntoADeepPoolSearchesAgainFromTheWaterAndArrives() throws Exception {
+		// Walking along dx -5 from dz -8 to dz 8; at dz -4 the body is put in the
+		// pool's middle, 10 blocks from the path, its feet at the pool's middle
+		// level so its eyes are under the surface.
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var what = "dropped into a deep pool at " + pace;
+			var run = swimWalk(PathWalkerIT::deepPoolBeside, -5, -8, new Point(-5, FEET_Y, 8), pace,
+					new Point(5, FLOOR_Y - 1, 0), -4);
+			run.assertDropped(what);
+			assertSwamClean(run, what);
+			assertTrue(run.wentUnder(), what + ": the eyes never went under: " + run);
+			assertSearchedFromTheDrop(run, what);
+		}
+	}
+
+	/**
+	 * A 3-wide lane along dz -10 to 10 walled three high at dx ±2, with a 1-deep
+	 * pond across it at dz 0 (water at {@code FLOOR_Y}) over a stone basin: the
+	 * only dry road over it is a hop from dz -1 to dz 1.
+	 */
+	private static void shallowPond(Structure structure) {
+		var water = Material.WATER.createBlockData();
+		structure.fill(-2, FLOOR_Y, -10, 2, FLOOR_Y, 10);
+		structure.fill(-2, FEET_Y, -10, -2, FEET_Y + 2, 10).fill(2, FEET_Y, -10, 2, FEET_Y + 2, 10);
+		structure.fill(-2, FLOOR_Y - 1, -1, 2, FLOOR_Y - 1, 1);
+		for (int dx = -1; dx <= 1; dx++) {
+			place(structure, dx, FLOOR_Y, 0, water);
+		}
+	}
+
+	@Test
+	void aBotFallenShortIntoAShallowPondSearchesAgainAndArrives() throws Exception {
+		// The Jardin case: the path hops the pond from dz -1 to dz 1. The drop is a
+		// staged stand-in for falling short mid-hop: as the body enters the
+		// take-off block it is put on the pond's floor at dx -1, a block beside the
+		// hop's chord, inside the distance that would read it strayed.
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var what = "fallen short into a shallow pond at " + pace;
+			var run = swimWalk(PathWalkerIT::shallowPond, 0, -7, new Point(0, FEET_Y, 7), pace,
+					new Point(-1, FLOOR_Y, 0), -1);
+			run.assertDropped(what);
+			assertTrue(run.movesAtDrop().contains(PathMove.GAP_JUMP) || run.movesAtDrop().contains(PathMove.PARKOUR),
+					what + ": the path did not hop the pond: " + run);
+			assertSwamClean(run, what);
+			// A 1-deep pond leaves the eyes above its surface: no air is ever lost.
+			assertFalse(run.wentUnder(), what + ": the eyes went under in a 1-deep pond: " + run);
+			assertSearchedFromTheDrop(run, what);
+		}
+	}
 }
