@@ -6,6 +6,8 @@ import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.nekotine.core.navigation.astar.SwimReach;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -180,8 +182,12 @@ import org.bukkit.inventory.EquipmentSlot;
  * centre along the gap's axis, and reaches the landing only once landed in it
  * (a {@link PathMove#PARKOUR} point is the same leap, off both axes or under a
  * low ceiling, and that hint is the only one the walker needs for a move its
- * own geometry does not tell it); a closed wooden door in the next point's feet
- * or head block is right-clicked, at most once every {@value #DOOR_RETRY_TICKS}
+ * own geometry does not tell it). A body that is there but still moving away
+ * from the landing, because it came onto the take-off from the landing's side,
+ * does not jump on that speed: it goes back to the block's centre first and
+ * runs up from there, once per take-off (Story 7.24, see
+ * {@link #backsForARunUp}); a closed wooden door in the next point's feet or
+ * head block is right-clicked, at most once every {@value #DOOR_RETRY_TICKS}
  * ticks. A point is a sneak point when its head block is a {@link Kind#FLOOR}
  * (only a sneaking body fits under it), or when a {@link HintedPathResult}
  * hints it {@link PathMove#SNEAK}: the body holds sneak, walking (sprint and
@@ -385,7 +391,10 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@link PathMove#PARKOUR} leap takes off from, with a gap or a parkour hop
  * that needs sprint as its current point, and cannot sprint for it (at
  * {@link Pace#WALK}, or {@link Body#canSprint()} false), so it never jumps a
- * gap it cannot clear and stops on the take-off.
+ * gap it cannot clear and stops on the take-off; and, walking to a goal, when
+ * the same leap - the same take-off and landing blocks - came down short
+ * {@value #LEAP_TRIES} times in the walk, on the tick the last one comes down
+ * (Story 7.24, see {@link #leapMissedForGood}).
  *
  * <h2>Goal</h2>
  *
@@ -577,6 +586,33 @@ public final class PathWalker {
 	 * pace it is driven at.
 	 */
 	private static final double HOP_BRAKE = 3.1;
+
+	/**
+	 * How many times one walk to a goal may come down short of the same leap before
+	 * it is given up {@link WalkStatus#STUCK} (Story 7.24): each miss before the
+	 * last is answered by a new search, which offers the same leap again.
+	 */
+	public static final int LEAP_TRIES = 3;
+
+	/**
+	 * How far behind the take-off block's centre, along each axis of the leap, a
+	 * body going back for its run-up aims, in blocks: past the centre it must
+	 * reach, so its heading does not turn about as it comes level with it.
+	 */
+	private static final double RUN_UP_BACK = 0.1;
+
+	/**
+	 * The step along the leap, in blocks a tick, under which a body still moves
+	 * away from its landing: a hair below zero, so a body at rest leaps at once.
+	 */
+	private static final double BACKWARD_STEP = -1e-6;
+
+	/**
+	 * How much, in blocks a tick along one axis, a body in flight may gain on its
+	 * own: more was given to it, by a knockback or a teleport. The air's own input
+	 * gains it 0.026 at a sprint, a knockback several tenths; a wall only slows it.
+	 */
+	private static final double FLIGHT_GAIN = 0.1;
 
 	/** Ticks between two right-clicks on the same closed door. */
 	public static final int DOOR_RETRY_TICKS = 10;
@@ -1178,6 +1214,25 @@ public final class PathWalker {
 	private Brake brake = Brake.RUN;
 
 	/**
+	 * Where the body stood on the last tick of this walk, or {@code null} on its
+	 * first. Unlike {@link #previous} a new path does not forget it: the body still
+	 * moves the way it did.
+	 */
+	private Location before;
+
+	/**
+	 * Whether the body is going back to its take-off block's centre for a run-up
+	 * (see {@link #backsForARunUp}).
+	 */
+	private boolean backing;
+
+	/**
+	 * The leap point whose take-off the body went back on, or -1: once per
+	 * take-off, so a body that cannot run up leaps all the same.
+	 */
+	private int backed = -1;
+
+	/**
 	 * The bank point of the dip-and-rise in progress (Story 7.17's Package W0b, see
 	 * {@link #exitDrive}), or -1 while none runs. Once armed the manoeuvre is held
 	 * through its phases until it ends: the body stands on the bank or back on dry
@@ -1256,6 +1311,33 @@ public final class PathWalker {
 	private record Landed(PathResult path, Throwable error, Location goal) {
 	}
 
+	/** A leap, by the feet blocks it leaves and lands in. */
+	private record Leap(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+	}
+
+	/**
+	 * The leap the body pressed jump for and has not come down from, or
+	 * {@code null}; kept only while walking to a goal.
+	 */
+	private Leap leap;
+
+	/** Whether the body has left the ground since it pressed {@link #leap}. */
+	private boolean leapFlown;
+
+	/** Whether something else than the body's own keys moved it in the leap. */
+	private boolean leapPushed;
+
+	/** The body's last step in the leap, along x and z. */
+	private double leapStepX;
+
+	private double leapStepZ;
+
+	/**
+	 * How often each leap came down short in this walk to a goal: kept across its
+	 * searches and its goal's moves, each leap's count forgotten once it is landed.
+	 */
+	private final Map<Leap, Integer> leapMisses = new HashMap<>();
+
 	/**
 	 * A walker with {@link #DEFAULT_STUCK_TICKS}.
 	 *
@@ -1318,6 +1400,7 @@ public final class PathWalker {
 		if (starting) {
 			// A new walk: its descent rule is armed until the body first lands.
 			landed = false;
+			before = null;
 		}
 		status = WalkStatus.WALKING;
 	}
@@ -1354,6 +1437,7 @@ public final class PathWalker {
 			best = Double.POSITIVE_INFINITY;
 			// A new walk: its descent rule is armed until the body first lands.
 			landed = false;
+			before = null;
 			status = WalkStatus.WALKING;
 		}
 		this.goal = goal.clone();
@@ -1396,11 +1480,24 @@ public final class PathWalker {
 			return status;
 		}
 		var location = body.getLocation();
+		try {
+			return walk(location);
+		} finally {
+			before = location;
+		}
+	}
+
+	private WalkStatus walk(Location location) {
 		boolean onGround = body.isOnGround();
 		if (onGround) {
 			// From the first tick with the body on the ground, the walk has landed: the
 			// descent rule is done, a later jump through a ladder keeps driving.
 			landed = true;
+		}
+		if (leapMissedForGood(location, onGround)) {
+			// Asked before a landed search is adopted: the leap is read against the track
+			// it was flown on.
+			return finish(WalkStatus.STUCK);
 		}
 		// A path that lands while the body flies a hop waits for its landing: adopting
 		// it in the air resumes the new path after the point nearest the body, which
@@ -2613,6 +2710,8 @@ public final class PathWalker {
 		line = null;
 		scan = -1;
 		brake = Brake.RUN;
+		backing = false;
+		backed = -1;
 		exitBank = -1;
 		exitRising = false;
 		exitTicks = 0;
@@ -2664,6 +2763,8 @@ public final class PathWalker {
 		pending = null;
 		offPathPending = false;
 		previous = null;
+		leap = null;
+		leapMisses.clear();
 	}
 
 	/** Starts a search to the current goal. */
@@ -3074,6 +3175,12 @@ public final class PathWalker {
 			// has no line-up to shed that step with, so it never waits.
 			boolean seam = pastTakeOff(location) >= track.seams()[cursor] && aligned
 					&& !(hop && runUpCrossesThePlate(location));
+			// The seam reads where the body is, not where it is going: one that came onto
+			// the take-off from the landing's side stands past it while it still moves
+			// away, and a leap on that speed falls short (Story 7.24). Neither a leap off
+			// the rungs nor a neo has a run-up to take again.
+			boolean backs = onTakeOff && !fromRungs && neo == null && backsForARunUp(location, seam);
+			seam &= !backs;
 			// A neo's seam runs straight into the pillar the hop swings round - that is
 			// what makes it a neo - so the point a diagonal gap would leap from is one a
 			// body can never stand on: its box meets the wall short of the seam. The run-
@@ -3086,7 +3193,16 @@ public final class PathWalker {
 			boolean neoRun = hop && !fromRungs && !committed && onTakeOff && neo != null && aligned && !seam
 					&& pastTakeOff(location) > 0 && againstNeoPillar(neo, location);
 			jump = onTakeOff && !committed && (fromRungs || seam || neoRun);
-			if (onTakeOff && !jump && hop && !committed) {
+			if (jump && goal != null) {
+				int from = cursor - 1;
+				leap = new Leap(track.xs()[from], track.ys()[from], track.zs()[from], track.xs()[cursor],
+						track.ys()[cursor], track.zs()[cursor]);
+				leapFlown = false;
+				leapPushed = false;
+			}
+			if (backing && backs) {
+				yaw = runUpYaw(location);
+			} else if (onTakeOff && !jump && hop && !committed) {
 				yaw = lineUpYaw(location);
 			} else if (onTakeOff && !jump && !hop && !committed && sidePlate(cursor - 1)) {
 				// A straight hop off a plate nailed along the line it runs: the panel
@@ -3313,6 +3429,133 @@ public final class PathWalker {
 		double x = track.xs()[from] + 0.5 + seam * (dx / length) - location.getX();
 		double z = track.zs()[from] + 0.5 + seam * (dz / length) - location.getZ();
 		return (float) Math.toDegrees(Math.atan2(-x, z)) + 0f;
+	}
+
+	/**
+	 * @return how far the body's last step carried it along the leap to the current
+	 *         point, below zero when it moves away from the landing; 0 on the first
+	 *         tick of a walk, which has no last step to read
+	 */
+	private double stepAlongLeap(Location location) {
+		return before == null ? 0 : pastTakeOff(location) - pastTakeOff(before);
+	}
+
+	/**
+	 * Whether a body on the take-off gives up this tick's press to run up again
+	 * (Story 7.24): it is due to leap, and its last step went away from the
+	 * landing. It then goes back to the take-off block's centre
+	 * ({@link #runUpYaw}), on every tick until it is level with it, and is driven
+	 * from there as any run-up is; once per take-off. A body that something stops
+	 * on the way back leaps from where it stands. A leaf's plate leaves no room to
+	 * go back on: the body only waits there, heading as it does short of its seam,
+	 * until it moves away no longer.
+	 *
+	 * @param due
+	 *            whether the body stands where it presses jump
+	 */
+	private boolean backsForARunUp(Location location, boolean due) {
+		if (track.leaves()[cursor - 1]) {
+			backing = false;
+			return due && stepAlongLeap(location) < BACKWARD_STEP;
+		}
+		if (backed != cursor) {
+			backing = due && stepAlongLeap(location) < BACKWARD_STEP;
+			if (backing) {
+				backed = cursor;
+			}
+		} else if (backing && (pastTakeOff(location) <= 0 || stepAlongLeap(location) >= BACKWARD_STEP)) {
+			backing = false;
+		}
+		return backing;
+	}
+
+	/**
+	 * @return the heading of a body going back for its run-up: to a point
+	 *         {@link #RUN_UP_BACK} behind the take-off block's centre on each axis
+	 *         the leap moves along
+	 */
+	private float runUpYaw(Location location) {
+		int from = cursor - 1;
+		double x = track.xs()[from] + 0.5 - RUN_UP_BACK * Integer.signum(track.xs()[cursor] - track.xs()[from]);
+		double z = track.zs()[from] + 0.5 - RUN_UP_BACK * Integer.signum(track.zs()[cursor] - track.zs()[from]);
+		return (float) Math.toDegrees(Math.atan2(-(x - location.getX()), z - location.getZ())) + 0f;
+	}
+
+	/**
+	 * Reads where the last leap came down, on the first tick the body stands or
+	 * floats after it, and counts it if it fell short (Story 7.24). A leap falls
+	 * short when the body is below both its ends, within {@link #OFF_PATH_DISTANCE}
+	 * of the line between them on the horizontal plane - farther, it was carried
+	 * off, not short - and on no block its track goes on to. A leap that lands
+	 * forgets its misses.
+	 *
+	 * <p>
+	 * Nothing else is counted: a body pushed or teleported off its walk, or in the
+	 * leap itself ({@link #FLIGHT_GAIN}), is only searched for again (see
+	 * {@link #offPath}).
+	 *
+	 * @return whether this is miss number {@link #LEAP_TRIES} of the same leap,
+	 *         which ends the walk
+	 */
+	private boolean leapMissedForGood(Location location, boolean onGround) {
+		if (leap == null) {
+			return false;
+		}
+		if (before != null) {
+			double stepX = location.getX() - before.getX();
+			double stepZ = location.getZ() - before.getZ();
+			// The first step holds the jump's own boost: it is only compared to.
+			leapPushed |= leapFlown && (pushed(leapStepX, stepX) || pushed(leapStepZ, stepZ));
+			leapStepX = stepX;
+			leapStepZ = stepZ;
+		}
+		if (!onGround && !afloat(location)) {
+			leapFlown = true;
+			return false;
+		}
+		var flown = leapFlown ? leap : null;
+		leap = null;
+		if (flown == null || track == null || !track.world().equals(location.getWorld())) {
+			return false;
+		}
+		int level = level(location, onGround);
+		if (level == flown.toY() && holds(flown.toX(), location.getX()) && holds(flown.toZ(), location.getZ())) {
+			leapMisses.remove(flown);
+			return false;
+		}
+		if (leapPushed || level >= Math.min(flown.fromY(), flown.toY())
+				|| besideLeap(flown, location) > OFF_PATH_DISTANCE) {
+			return false;
+		}
+		for (int i = cursor; i < track.size(); i++) {
+			if (level == track.ys()[i] && holds(track.xs()[i], location.getX())
+					&& holds(track.zs()[i], location.getZ())) {
+				return false;
+			}
+		}
+		return leapMisses.merge(flown, 1, Integer::sum) >= LEAP_TRIES;
+	}
+
+	/**
+	 * @return whether a flying body's step along one axis went past what it could
+	 *         do from the step before: keep it, lose it, or gain
+	 *         {@link #FLIGHT_GAIN}
+	 */
+	private static boolean pushed(double last, double step) {
+		return step > Math.max(last, 0) + FLIGHT_GAIN || step < Math.min(last, 0) - FLIGHT_GAIN;
+	}
+
+	/**
+	 * @return how far, horizontally, the body stands from the line between the two
+	 *         ends of a leap
+	 */
+	private static double besideLeap(Leap leap, Location location) {
+		double ux = leap.toX() - leap.fromX();
+		double uz = leap.toZ() - leap.fromZ();
+		double x = location.getX() - leap.fromX() - 0.5;
+		double z = location.getZ() - leap.fromZ() - 0.5;
+		double along = Math.clamp((x * ux + z * uz) / (ux * ux + uz * uz), 0, 1);
+		return Math.hypot(x - along * ux, z - along * uz);
 	}
 
 	/**

@@ -4230,10 +4230,11 @@ class PathWalkerTest {
 		body.at(0.5, 0, 2.5);
 		step(walker);
 		body.applied();
-		body.at(0.99, 0, 2.99);
+		// 0.32 past the centre along the line, 0.22 to its side.
+		body.at(0.688, 0, 2.84);
 		assertEquals(WalkStatus.WALKING, step(walker));
 		var seam = seam(0, 2, 2, 3, 0.3);
-		assertHopKeys(headingFrom(0.99, 2.99, seam[0], seam[1]), false, true, movement(body.applied()));
+		assertHopKeys(headingFrom(0.688, 2.84, seam[0], seam[1]), false, true, movement(body.applied()));
 		var on = seam(0, 2, 2, 3, 0.35);
 		body.at(on[0], 0, on[1]);
 		assertEquals(WalkStatus.WALKING, step(walker));
@@ -7161,5 +7162,273 @@ class PathWalkerTest {
 			assertEquals(1, finder.searches.size(), "water over a dry stand re-searched at tick " + i);
 		}
 		assertEquals(1, finder.searches.size(), "water at the head over a dry stand asked a water stray");
+	}
+
+	// Story 7.24: a body that comes onto a take-off from the landing's side stands
+	// past the seam while it still moves away from the landing. It goes back to
+	// the block's centre and runs up, once, before it leaps; and a leap that comes
+	// down short three times in one walk to a goal ends it.
+
+	@Test
+	void aBodyMovingAwayFromItsLandingGoesBackToTheCentreAndRunsUp() {
+		var walker = paced(Pace.FASTEST, gapPath(2));
+		// In from over the gap, up a ladder there: it comes down past the seam.
+		body.onGround = false;
+		body.at(0.5, 0.3, 3.05);
+		step(walker);
+		body.onGround = true;
+		body.at(0.5, 0, 2.9);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(180f, false, true), headingBack(movement(body.applied())), "leapt while moving away");
+		// Short of the seam, short of the centre: still going back.
+		body.at(0.5, 0, 2.6);
+		step(walker);
+		assertEquals(walking(180f, false, true), headingBack(movement(body.applied())), "turned before the centre");
+		// Level with the centre: the run-up, then the press where every run-up's is.
+		body.at(0.5, 0, 2.48);
+		step(walker);
+		assertEquals(walking(0f, false, true), movement(body.applied()), "did not run up from the centre");
+		body.at(0.5, 0, 2.5 + PathWalker.GAP_TAKEOFF - 0.05);
+		step(walker);
+		assertEquals(walking(0f, false, true), movement(body.applied()), "leapt short of the seam");
+		// Knocked back a hair past the seam: it went back once already, and leaps.
+		body.at(0.5, 0, 2.95);
+		body.onGround = false;
+		step(walker);
+		body.onGround = true;
+		body.at(0.5, 0, 2.9);
+		step(walker);
+		assertEquals(walking(0f, true, true), movement(body.applied()), "went back twice on one take-off");
+	}
+
+	/** A heading straight back reads -180 or 180: both are written as 180. */
+	private static List<String> headingBack(List<String> movement) {
+		return movement.stream().map(c -> c.equals("heading -180.0") ? "heading 180.0" : c).toList();
+	}
+
+	@Test
+	void aBodyAtRestPastTheSeamLeapsAtOnce() {
+		var walker = paced(Pace.FASTEST, gapPath(2));
+		body.at(0.5, 0, 2.9);
+		step(walker);
+		assertEquals(walking(0f, true, true), movement(body.applied()), "a new path held the press");
+		step(walker);
+		assertEquals(walking(0f, true, true), movement(body.applied()), "a body at rest held the press");
+	}
+
+	@Test
+	void aBodyMovingBackOnALeafPlateHoldsItsPressAndStaysThere() {
+		// The plate stands on the take-off's far edge: behind it the cell has no floor
+		// to go back on.
+		leaf(0, -1, 0, BlockModel.SOUTH);
+		var walker = hopWalker(Pace.FASTEST, path(0, 0, 0, 0, 0, 3));
+		body.at(0.5, 0, 1.0);
+		step(walker);
+		body.at(0.5, 0, 0.95);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, false, true), movement(body.applied()), "not held in place while moving back");
+		body.at(0.5, 0, 0.96);
+		step(walker);
+		assertEquals(walking(0f, true, true), movement(body.applied()), "held once it moved back no longer");
+	}
+
+	/** Puts the body on {@link #gapPath}'s seam and in the air over the gap. */
+	private void leapTheGap(PathWalker walker) {
+		body.onGround = true;
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.WALKING, step(walker), "the run-up ended the walk");
+		body.at(0.5, 0, 2.85);
+		assertEquals(WalkStatus.WALKING, step(walker), "the press ended the walk");
+		assertTrue(movement(body.applied()).contains("jump true"), "no leap to miss");
+		body.onGround = false;
+		body.at(0.5, 0.8, 4.1);
+		assertEquals(WalkStatus.WALKING, step(walker), "the flight ended the walk");
+	}
+
+	/** Leaps the gap and comes down six blocks under it. */
+	private WalkStatus missTheGap(PathWalker walker) {
+		leapTheGap(walker);
+		body.onGround = true;
+		body.at(0.5, -6, 4.2);
+		return step(walker);
+	}
+
+	private ManualFinder walkOverTheGap(PathWalker walker) {
+		var finder = new ManualFinder();
+		walker.setPace(Pace.FASTEST);
+		body.at(0.5, 0, 0.5);
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(gapPath(2));
+		return finder;
+	}
+
+	@Test
+	void theThirdMissOfOneLeapEndsTheWalkStuck() {
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		for (int miss = 1; miss < PathWalker.LEAP_TRIES; miss++) {
+			assertEquals(WalkStatus.WALKING, missTheGap(walker), "given up on miss " + miss);
+			assertEquals(miss + 1, finder.searches.size(), "miss " + miss + " was not searched again");
+			finder.searches.getLast().complete(gapPath(2));
+		}
+		assertEquals(WalkStatus.STUCK, missTheGap(walker), "missed three times and still walking");
+		assertEquals(NEUTRAL, movement(body.applied()), "keys left held");
+		assertEquals(PathWalker.LEAP_TRIES, finder.searches.size(), "the last miss was searched again");
+	}
+
+	@Test
+	void aMissCountsWhenANewPathLandsWithTheBody() {
+		// The goal moves on every try, and its answer lands in the flight: a path that
+		// goes on over the very block the body falls to. Read against that path the
+		// body would be on its way, not down short.
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		int far = 7;
+		for (int miss = 1; miss <= PathWalker.LEAP_TRIES; miss++) {
+			body.onGround = true;
+			body.at(0.5, 0, 2.4);
+			step(walker);
+			walker.walkTo(new Location(world, 0.5, 0, 0.5 + (far += 2)), finder, PathRule.ANY);
+			leapTheGap(walker);
+			finder.searches.getLast().complete(path(0, -6, 4, 0, -6, 3, 0, -6, 2));
+			body.onGround = true;
+			body.at(0.5, -6, 4.2);
+			assertEquals(miss < PathWalker.LEAP_TRIES ? WalkStatus.WALKING : WalkStatus.STUCK, step(walker),
+					"miss " + miss + " under a moving goal");
+			if (miss < PathWalker.LEAP_TRIES) {
+				walker.walkTo(new Location(world, 0.5, 0, 0.5 + (far += 2)), finder, PathRule.ANY);
+				finder.searches.getLast().complete(gapPath(2));
+			}
+		}
+	}
+
+	@Test
+	void aLandedLeapForgetsItsMisses() {
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		for (int miss = 1; miss <= 2; miss++) {
+			assertEquals(WalkStatus.WALKING, missTheGap(walker));
+			finder.searches.getLast().complete(gapPath(2));
+		}
+		leapTheGap(walker);
+		body.onGround = true;
+		body.at(0.5, 0, 5.3);
+		assertEquals(WalkStatus.WALKING, step(walker), "the landing ended the walk");
+		// Back over the same gap for a goal that moved: a third miss, the first since.
+		walker.walkTo(new Location(world, 0.5, 0, 9.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(gapPath(2));
+		assertEquals(WalkStatus.WALKING, missTheGap(walker), "a landed leap kept its misses");
+	}
+
+	@Test
+	void aNewWalkForgetsTheMissesOfTheLast() {
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		for (int miss = 1; miss <= 2; miss++) {
+			assertEquals(WalkStatus.WALKING, missTheGap(walker));
+			finder.searches.getLast().complete(gapPath(2));
+		}
+		walker.stop();
+		walkOverTheGap(walker);
+		assertEquals(WalkStatus.WALKING, missTheGap(walker), "a new walk kept the last one's misses");
+	}
+
+	@Test
+	void aBodyCarriedOffItsLeapHasNotMissedIt() {
+		// Teleported out of the flight, ten blocks aside: a stray, searched for again,
+		// however often it happens.
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		for (int i = 1; i <= PathWalker.LEAP_TRIES + 1; i++) {
+			leapTheGap(walker);
+			body.onGround = true;
+			body.at(10.5, -6, 4.2);
+			assertEquals(WalkStatus.WALKING, step(walker), "teleport " + i + " was counted as a miss");
+			assertEquals(i + 1, finder.searches.size(), "teleport " + i + " was not searched again");
+			finder.searches.getLast().complete(gapPath(2));
+		}
+	}
+
+	@Test
+	void aBodyDownOnItsPathPastTheLandingHasNotMissedIt() {
+		// The path drops on past the landing: a leap too long for it comes down where
+		// the walk goes anyway.
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		walker.stop();
+		walker.walkTo(new Location(world, 0.5, -3, 7.5), finder, PathRule.ANY);
+		for (int i = 1; i <= PathWalker.LEAP_TRIES + 1; i++) {
+			finder.searches.getLast().complete(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 5, 0, -3, 6, 0, -3, 7));
+			leapTheGap(walker);
+			body.at(0.5, 0.2, 5.3);
+			step(walker);
+			body.onGround = true;
+			body.at(0.5, -3, 6.5);
+			assertEquals(WalkStatus.WALKING, step(walker), "coming down on the path " + i + " times ended the walk");
+			// Round again for a goal that moved.
+			walker.walkTo(new Location(world, 0.5, -3, 7.5 + 2 * i), finder, PathRule.ANY);
+		}
+	}
+
+	@Test
+	void aPathAdoptedWhileTheBodyMovesAwayDoesNotReleaseTheLeap() {
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		body.at(0.5, 0, 2.5);
+		step(walker);
+		// The goal moves while the body stands: a search starts, and is still running.
+		walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+		assertEquals(2, finder.searches.size(), "the moved goal was not searched");
+		body.onGround = false;
+		body.at(0.5, 0.3, 3.1);
+		step(walker);
+		// Its answer is adopted on the very tick the body is due to leap, still moving
+		// away.
+		body.at(0.5, 0.1, 3.05);
+		step(walker);
+		finder.searches.getLast().complete(gapPath(2));
+		body.onGround = true;
+		body.at(0.5, 0, 2.95);
+		step(walker);
+		assertEquals(walking(180f, false, true), headingBack(movement(body.applied())),
+				"a new path forgot the body moved away");
+	}
+
+	@Test
+	void aBodyStoppedOnItsWayBackLeapsFromThere() {
+		var walker = paced(Pace.FASTEST, gapPath(2));
+		body.onGround = false;
+		body.at(0.5, 0.3, 3.05);
+		step(walker);
+		body.onGround = true;
+		body.at(0.5, 0, 2.95);
+		step(walker);
+		assertEquals(walking(180f, false, true), headingBack(movement(body.applied())), "did not go back");
+		// Someone stands on the centre: the body gets no further.
+		step(walker);
+		assertEquals(walking(0f, true, true), movement(body.applied()), "pushed on against what stops it");
+	}
+
+	@Test
+	void aBodyPushedInItsLeapHasNotMissedIt() {
+		// A hit in flight throws the body back, and a short teleport puts it a block
+		// aside: it comes down under the gap, near its leap, and neither is a miss.
+		for (boolean hit : new boolean[]{true, false}) {
+			var walker = walker();
+			body.onGround = true;
+			var finder = walkOverTheGap(walker);
+			for (int i = 1; i <= PathWalker.LEAP_TRIES + 1; i++) {
+				leapTheGap(walker);
+				if (hit) {
+					body.at(0.5, 0.6, 3.8);
+					step(walker);
+				}
+				body.onGround = true;
+				body.at(hit ? 0.5 : 2.5, -6, hit ? 3.5 : 4.2);
+				assertEquals(WalkStatus.WALKING, step(walker), (hit ? "hit " : "teleport ") + i + " was a miss");
+				assertEquals(i + 1, finder.searches.size(), "not searched again");
+				finder.searches.getLast().complete(gapPath(2));
+			}
+		}
 	}
 }

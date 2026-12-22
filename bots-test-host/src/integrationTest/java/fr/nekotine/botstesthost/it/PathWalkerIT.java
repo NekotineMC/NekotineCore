@@ -33,6 +33,7 @@ import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
@@ -4506,5 +4507,286 @@ class PathWalkerIT {
 	@Test
 	void theBotCrossesTheJardinHedgeOverItsTrapdoorPlatesAtFastestPace() throws Exception {
 		assertCrossedTheHedge(hedgeWalk(Pace.FASTEST), "the Jardin hedge at FASTEST", true);
+	}
+
+	// Story 7.24: a hop taken from the landing's side of its take-off, and a hop
+	// missed again and again. The course is the ladder top of Solar Industries'
+	// 129 13 149: a body climbs a ladder nailed to a slab-topped wall, on the side
+	// the next landing is, so it enters the take-off slab past the seam and moving
+	// away from the landing.
+
+	/** The feet level on the slabs over the ladder's wall. */
+	private static final int LADDER_LEDGE_Y = FEET_Y + 6;
+
+	/**
+	 * A wall four high at dx -3 to 0, dz -3 to -1, slabs on its top, a ladder up
+	 * its south face at dx 0, and a landing slab {@code a} aside and {@code b} out
+	 * from the slab the ladder leads to. The body's feet stand at
+	 * {@code FEET_Y + 5.5} on the {@code bottom} slabs of the wall, half a block
+	 * under the landing's, or at the landing's own level when they are not.
+	 */
+	private static void ladderLedge(Structure structure, int a, int b, boolean bottom) {
+		structure.platform();
+		structure.fill(-3, FEET_Y, -3, 0, FEET_Y + 4, -1);
+		var ladder = Bukkit.createBlockData("minecraft:ladder[facing=south]");
+		for (int dy = 1; dy <= 4; dy++) {
+			place(structure, 0, FEET_Y + dy, 0, ladder);
+		}
+		var slab = Bukkit.createBlockData("minecraft:smooth_quartz_slab[type=" + (bottom ? "bottom" : "top") + "]");
+		for (int dx = -3; dx <= 0; dx++) {
+			for (int dz = -3; dz <= -1; dz++) {
+				place(structure, dx, FEET_Y + 5, dz, slab);
+			}
+		}
+		place(structure, a, FEET_Y + 5, -1 + b, Bukkit.createBlockData("minecraft:andesite_slab[type=top]"));
+	}
+
+	private static void ladderLedgeHop(int a, int b, boolean bottom) throws Exception {
+		var what = "ladder ledge to " + a + " aside, " + b + " out, " + (bottom ? "half a block up" : "level");
+		var landing = new Point(a, LADDER_LEDGE_Y, -1 + b);
+		// The map's bot: 1.1 of step height, standing before it is driven.
+		var run = parkourWalk(s -> ladderLedge(s, a, b, bottom), new Point(1, FEET_Y, 9), landing, Pace.FASTEST,
+				Pace.FASTEST, 1.1, 5);
+		assertEquals(landing, run.points().getLast(), what + ": the search does not offer the landing: " + run);
+		assertTrue(run.moves().getLast() == PathMove.PARKOUR || run.moves().getLast() == PathMove.GAP_JUMP,
+				what + ": the landing is not hopped to: " + run);
+		assertCleanParkourWalk(run, what, false);
+		// A sprint coasts on over the slab after the arrival, its centre past the edge:
+		// the body still stands on it.
+		assertEquals(landing, run.arrival(), what + ": arrived away from the landing: " + run);
+		assertEquals(LADDER_LEDGE_Y, run.end().y(), what + ": slid off the landing: " + run);
+	}
+
+	@Test
+	void theBotLeapsOffALedgeItClimbedToFromTheLandingsSide() throws Exception {
+		// The map's own hop, 129 15 148 to 130 15 151.
+		ladderLedgeHop(1, 3, true);
+	}
+
+	@Test
+	void theBotLeapsOffThatLedgeStraightAndToTheOtherSide() throws Exception {
+		ladderLedgeHop(0, 3, true);
+		ladderLedgeHop(-1, 3, true);
+	}
+
+	@Test
+	void theBotLeapsAThreeBlockGapOffThatLedge() throws Exception {
+		ladderLedgeHop(0, 4, false);
+	}
+
+	@Test
+	void theBotLeapsFromAStandingStartPastTheSeam() throws Exception {
+		// A body already past GAP_TAKEOFF when its path starts presses at once, with
+		// no run-up at all: the widest gap a search offers is still landed.
+		for (int gap = 1; gap <= 3; gap++) {
+			var what = "standing 0.35 past the centre, " + gap + "-block gap";
+			var roster = roster();
+			var structure = structure();
+			var events = new MoveEvents(NAME);
+			int far = gap + 1;
+			Walk walk = null;
+			try {
+				PaperServer.onMain(
+						() -> structure.fill(0, FLOOR_Y, 0, 0, FLOOR_Y, 0).fill(0, FLOOR_Y, far, 0, FLOOR_Y, far + 2));
+				var goal = at(structure, 0, FEET_Y, far + 1);
+				var path = find(at(structure, 0, FEET_Y, 0), goal, Pace.FASTEST);
+				assertTrue(path.canReachFinalPoint(), what + ": no path: " + path.getPoints());
+				register(events);
+				walk = PaperServer.onMain(() -> {
+					var from = at(structure, 0, FEET_Y, 0);
+					from.setZ(from.getZ() + PathWalker.GAP_TAKEOFF + 0.05);
+					return start(roster.spawn(NAME, from), w -> {
+						w.setPace(Pace.FASTEST);
+						w.follow(path);
+					});
+				});
+				awaitDone(walk);
+				var w = walk;
+				var feet = PaperServer.onMain(() -> w.locations.stream().map(Location::toVector).toList());
+				assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), PaperServer.onMain(w::phases),
+						what + ": not arrived: " + feet);
+				assertTrue(feet.stream().allMatch(l -> l.getY() >= FEET_Y - 0.01), what + ": fell: " + feet);
+				assertEquals(List.of(), List.copyOf(events.fails), what + ": PlayerFailMoveEvent fired");
+			} finally {
+				cleanUp(roster, events, walk);
+				clear(structure);
+			}
+		}
+	}
+
+	/** Longest goal walk with several searches in it, in ticks. */
+	private static final int RETRY_TIMEOUT_TICKS = 4000;
+
+	/**
+	 * A walk to a goal with something going wrong on the way: the walker's phases,
+	 * the searches it asked, how often {@code trouble} struck, the block the bot
+	 * ended in relative to the centre column, and where it was on each tick.
+	 */
+	private record Retry(List<WalkStatus> phases, int searches, int troubles, Point end, String trace) {
+	}
+
+	/** What goes wrong on a tick, before the walker runs. */
+	@FunctionalInterface
+	private interface Trouble {
+
+		/** @return whether it struck on this tick */
+		boolean strike(Structure structure, Walk walk);
+	}
+
+	/**
+	 * Walks a bot that takes no damage, at the fastest pace and the map's step
+	 * height, from {@code start} to {@code goal} with the real finder and walker,
+	 * {@code trouble} running before every tick.
+	 */
+	private static Retry retryWalk(Consumer<Structure> build, Point start, Point goal, Trouble trouble)
+			throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var searches = new int[1];
+		var troubles = new int[1];
+		Walk walk = null;
+		try {
+			PaperServer.onMain(() -> {
+				build.accept(structure);
+				return null;
+			});
+			var bot = PaperServer.onMain(() -> {
+				var spawned = roster.spawn(NAME, at(structure, start.x(), start.y(), start.z()));
+				spawned.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(1.1);
+				spawned.player().setInvulnerable(true);
+				return spawned;
+			});
+			PaperServer.awaitTicks(10);
+			var to = at(structure, goal.x(), goal.y(), goal.z());
+			var real = PaperServer.onMain(PathWalkerIT::finder);
+			var counting = new PathFinder() {
+				@Override
+				public CompletableFuture<PathResult> find(Location from, Location target, PathRule rule) {
+					searches[0]++;
+					return real.find(from, target, rule);
+				}
+
+				@Override
+				public CompletableFuture<PathResult> find(Location from, Location target, PathRule rule, Pace pace,
+						double stepHeight) {
+					searches[0]++;
+					return real.find(from, target, rule, pace, stepHeight);
+				}
+			};
+			walk = start(bot, w -> {
+				w.setPace(Pace.FASTEST);
+				w.walkTo(to, counting, PathRule.ANY);
+			}, w -> {
+				if (trouble.strike(structure, w)) {
+					troubles[0]++;
+				}
+			});
+			var w = walk;
+			boolean[] ended = {true};
+			try {
+				PaperServer.awaitUntil(w::done, RETRY_TIMEOUT_TICKS);
+			} catch (Throwable late) {
+				// Reported as the walk's own phases, with no end in them.
+				ended[0] = false;
+			}
+			return PaperServer.onMain(() -> {
+				HandlerList.unregisterAll(w);
+				var end = bot.player().getLocation();
+				var trace = new StringBuilder(ended[0] ? "" : "never ended; ");
+				for (int i = Math.max(0, w.locations.size() - 250); i < w.locations.size(); i++) {
+					var l = w.locations.get(i);
+					trace.append(String.format("%n  tick %d %s at (%.2f, %.2f, %.2f) jump %b ground %b", i,
+							w.statuses.get(i), l.getX() - structure.cx, l.getY(), l.getZ() - structure.cz,
+							w.jumpHeld.get(i), w.grounded.get(i)));
+				}
+				return new Retry(w.phases(), searches[0], troubles[0],
+						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
+						trace.toString());
+			});
+		} finally {
+			cleanUp(roster, null, walk);
+			clear(structure);
+		}
+	}
+
+	/**
+	 * Takes the ledge's landing at (1, 2) away under a body flying to it, the first
+	 * {@code times} it does, and puts it back before the walker reads the fallen
+	 * body: every search sees the landing, and the hop to it comes down short.
+	 */
+	private static Trouble landingGoneInFlight(int times) {
+		var data = Bukkit.createBlockData("minecraft:andesite_slab[type=top]");
+		var gone = new boolean[1];
+		var struck = new int[1];
+		return (structure, walk) -> {
+			var player = walk.bot.player();
+			var location = player.getLocation();
+			// Past the ladder's column at the ledge's height: only the hop goes there.
+			boolean flying = !player.isOnGround() && location.getY() > FEET_Y + 5
+					&& location.getZ() - structure.cz >= 1;
+			if (!gone[0] && flying && struck[0] < times) {
+				dig(structure, 1, FEET_Y + 5, 2);
+				gone[0] = true;
+				struck[0]++;
+				return true;
+			}
+			if (gone[0] && player.isOnGround() && location.getY() < FEET_Y + 1) {
+				place(structure, 1, FEET_Y + 5, 2, data);
+				gone[0] = false;
+			}
+			return false;
+		};
+	}
+
+	@Test
+	void aLeapMissedThreeTimesEndsTheWalkStuck() throws Exception {
+		var run = retryWalk(s -> ladderLedge(s, 1, 3, true), new Point(1, FEET_Y, 9), new Point(1, LADDER_LEDGE_Y, 2),
+				landingGoneInFlight(Integer.MAX_VALUE));
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.STUCK), run.phases(), "the retry did not end: " + run);
+		assertEquals(3, run.troubles(), "not given up on the third miss: " + run);
+		assertEquals(3, run.searches(), "the first two misses were not each searched again: " + run);
+		assertEquals(FEET_Y, run.end().y(), "not stopped where the third miss came down: " + run);
+	}
+
+	@Test
+	void aLeapMissedTwiceThenLandedArrives() throws Exception {
+		var landing = new Point(1, LADDER_LEDGE_Y, 2);
+		var run = retryWalk(s -> ladderLedge(s, 1, 3, true), new Point(1, FEET_Y, 9), landing, landingGoneInFlight(2));
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertEquals(2, run.troubles(), "not missed twice: " + run);
+		assertEquals(3, run.searches(), "the two misses were not each searched again: " + run);
+		assertEquals(LADDER_LEDGE_Y, run.end().y(), "ended off the landing: " + run);
+	}
+
+	@Test
+	void aBotTeleportedOffItsWalkThreeTimesStillArrives() throws Exception {
+		var driven = new PathResult[1];
+		var from = new Location[1];
+		var struck = new int[1];
+		var goal = new Point(-5, FEET_Y, 8);
+		var run = retryWalk(Structure::platform, new Point(-5, FEET_Y, -8), goal, (structure, walk) -> {
+			var path = walk.walker.getPath();
+			var location = walk.bot.player().getLocation();
+			if (path == null || struck[0] >= 3) {
+				return false;
+			}
+			if (path != driven[0]) {
+				// The first tick on this path.
+				driven[0] = path;
+				from[0] = location;
+				return false;
+			}
+			if (from[0] == null || horizontalDistance(location, from[0]) < 3 || !walk.bot.player().isOnGround()) {
+				return false;
+			}
+			from[0] = null;
+			struck[0]++;
+			return walk.bot.player()
+					.teleport(struck[0] % 2 == 1 ? at(structure, 5, FEET_Y, -4) : at(structure, -5, FEET_Y, -8));
+		});
+		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+		assertEquals(3, run.troubles(), "not teleported three times: " + run);
+		assertEquals(4, run.searches(), "each teleport was not searched once: " + run);
+		assertEquals(goal, run.end(), "ended away from the goal: " + run);
 	}
 }
