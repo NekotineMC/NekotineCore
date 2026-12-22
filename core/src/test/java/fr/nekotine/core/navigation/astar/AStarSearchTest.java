@@ -4500,6 +4500,28 @@ class AStarSearchTest {
 		}
 	}
 
+	@Test
+	void aRubbingLineIsHeldToWhatACeilingLeavesOfItsArc() {
+		// A top slab leaves 2.5 of room, 2.50 of carry: a (2,1) beside ground flies its
+		// 2.24, 2.84 onto a far plate, and a (2,2) its 2.83. The walker replays those
+		// numbers, so a hop offered past them would be refused on the take-off.
+		for (var pace : SPRINTS) {
+			for (boolean capped : List.of(false, true)) {
+				var what = capped ? "under a slab" : "under open sky";
+				var plate = cornerPlate(2, 1, LEAF_EAST).solid(0, 4, 1, 0, 4, 1);
+				var block = cornerBlock(2, 1).solid(0, 4, 1, 0, 4, 1);
+				var wide = cornerBlock(2, 2).solid(0, 4, 1, 0, 4, 1);
+				if (capped) {
+					List.of(plate, block, wide).forEach(grid -> grid.shape(BlockModelTest.TOP_SLAB, 0, 7, 0));
+				}
+				var near = new Point(2, 5, 1);
+				assertHop(!capped, plate, pace, 0.6, PLATE_FROM, near, "the (2,1) plate " + what);
+				assertHop(true, block, pace, 0.6, PLATE_FROM, near, "the (2,1) block " + what);
+				assertHop(!capped, wide, pace, 0.6, PLATE_FROM, new Point(2, 5, 2), "the (2,2) block " + what);
+			}
+		}
+	}
+
 	/** {@link #cornerPlate} along x with a full block in place of the leaf. */
 	private static Grid cornerBlock(int a, int b) {
 		return new Grid(0, 0, 0, 4, 4).set(Cell.OPEN, 0, 0, 0, 4, 0, 4).solid(0, 4, 0, 0, 4, 0).solid(a, 4, b, a + 1, 4,
@@ -4510,10 +4532,12 @@ class AStarSearchTest {
 	void aNearPlateTakeOffAndAFarPlateLandingAreChargedTogether() {
 		record Row(int n, int dy, Pace pace) {
 		}
-		for (var row : List.of(new Row(1, 0, Pace.WALK), new Row(1, 1, Pace.SPRINT), new Row(2, 0, Pace.SPRINT))) {
+		for (var row : List.of(new Row(1, 0, Pace.WALK), new Row(1, -1, Pace.WALK), new Row(1, 1, Pace.SPRINT),
+				new Row(2, 0, Pace.SPRINT))) {
 			var to = new Point(0, 5 + row.dy, row.n + 1);
 			for (boolean wet : List.of(false, true)) {
 				var grid = plateOverShaft(row.n, row.dy, LEAF_SOUTH, wet);
+				assertHop(true, grid, row.pace, 0.6, PLATE_FROM, to, "off a block, " + row);
 				assertHop(false, grid.shape(LEAF_NORTH, 0, 4, 0), row.pace, 0.6, PLATE_FROM, to, "off a near, " + row);
 				assertHop(true, grid.shape(LEAF_SOUTH, 0, 4, 0), row.pace, 0.6, PLATE_FROM, to, "off a far, " + row);
 			}
