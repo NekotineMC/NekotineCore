@@ -1949,15 +1949,16 @@ class ParkourReachIT {
 
 		/**
 		 * The search's charge ({@code AStarSearch.farLand}): a far panel level with the
-		 * take-off or higher adds {@link #FAR_CHARGE}, unless the body can step up from
-		 * a floor below it; a leap off a rung adds {@link #FAR_RUNG_CHARGE} at every
-		 * level.
+		 * take-off or higher adds {@link #FAR_CHARGE}, and for a leap off a rung
+		 * {@link #FAR_RUNG_CHARGE} at every level, unless the body can step up from a
+		 * floor below it.
 		 */
 		double ruleCharge() {
-			if (from == FarFrom.RUNG) {
-				return charge() + FAR_RUNG_CHARGE;
+			boolean rung = from == FarFrom.RUNG;
+			if (!far() || rise < 0 && !rung || floor && stepHeight >= 1) {
+				return charge();
 			}
-			return charge() + (far() && rise >= 0 && !(floor && stepHeight >= 1) ? FAR_CHARGE : 0);
+			return charge() + (rung ? FAR_RUNG_CHARGE : FAR_CHARGE);
 		}
 
 		/**
@@ -2488,8 +2489,8 @@ class ParkourReachIT {
 						face (far) or the cell's near face (near, side) as the feet came down through
 						the landing level; min / median / max. `charge` is the hop's without a far
 						panel's share, which the hint holds; `rule` is the search's: %.1f more for a
-						far panel level with the take-off or higher, unless the body can step up from
-						a floor one step below it; %.1f more at every level for a leap off a rung.
+						far panel level with the take-off or higher, %.1f more at every level for a
+						leap off a rung, unless the body can step up from a floor one step below it.
 						`plain offers` is the offer without that share, for any straight gap in range
 						without asking its reach. `measured` offers a row all of
 						whose hops reached the landing. `rounds` counts the phases both rounds ended
