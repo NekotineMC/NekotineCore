@@ -123,7 +123,8 @@ import java.util.Arrays;
  * a landing by that leaf's edge alone: the edge facing the take-off along the
  * hop's dominant axis, unless the ground beyond the landing is as high as its
  * own feet and catches the overshoot ({@link #leafLanding}, Story 7.16's
- * Package A5).
+ * Package A5); the leaf's far edge is then charged the way to it
+ * ({@link #farLand}).
  *
  * <p>
  * A body may also sneak through a sneak cell: a {@link Cell#SOLID} floor below,
@@ -1849,6 +1850,12 @@ final class AStarSearch {
 			if (ly < y && (!gapsOpen(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
 				continue;
 			}
+			double far = farLand(dx, dz, y, lx, ly, lz, false);
+			if (far > 0 && !parkourReaches(lx, ly, lz, y - 1 + grid.high(x, y - 1, z), ParkourReach.APEX,
+					n + 1 + far + ParkourReach.takeOffBack(takeOffPlate(x, y, z, dx, dz)), false)) {
+				// The one plain gap the reach law is asked of: parkourLanding asks the same.
+				continue;
+			}
 			if (!gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
 				continue;
 			}
@@ -1983,7 +1990,9 @@ final class AStarSearch {
 			// Package A5, see leafLanding).
 			return;
 		}
-		double band = 0;
+		// What the landing adds to the flight: a far plate's extra, or a post's band,
+		// which stands on a solid floor and so never meets a plate.
+		double band = farLand(dx, dz, y, lx, ly, lz, climbing);
 		if (!parkourStand(lx, ly, lz)) {
 			// Story 7.16's Package A6: the landing may instead be a post cell the body
 			// stops short of, in the band its posts leave toward the take-off.
@@ -2068,7 +2077,8 @@ final class AStarSearch {
 	 *
 	 * @param travel
 	 *            the landing's cell distance from the column's, plus a post band's
-	 *            offset and what a plate takes off the take-off
+	 *            offset or {@link #farLand}, and what a plate takes off the
+	 *            take-off
 	 * @return what {@link #recordHop} keeps for the hop, or {@code -1} when the arc
 	 *         never reaches the landing
 	 */
@@ -2207,7 +2217,8 @@ final class AStarSearch {
 			// (Story 7.16's review T8).
 			return;
 		}
-		double band = 0;
+		double far = farLand(hx, hz, y, lx, y, lz, false);
+		double band = far;
 		boolean strip = false;
 		if (!parkourStand(lx, y, lz)) {
 			// A landing beside a post is kept to the band its posts leave toward the
@@ -2298,8 +2309,9 @@ final class AStarSearch {
 			// along onto ground beyond its landing. A pillar swung past, a line over three
 			// columns of void, or a landing hanging over the gap it has just crossed rubs
 			// the body's box on the obstacle's own face: the hop then costs its offset
-			// entire, and only a sprinting body has reach that far.
-			if (offset - EPSILON > parkourReach) {
+			// entire, a far plate's extra on top, and only a sprinting body has reach that
+			// far.
+			if (offset + far - EPSILON > parkourReach) {
 				return;
 			}
 		}
@@ -2321,9 +2333,9 @@ final class AStarSearch {
 			}
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
-		// A rubbing line keeps none of the touch credit, the raw offset the rule above
+		// A rubbing line keeps none of the touch credit, only what the rule above
 		// charged it with; a clear one is replayed on the travel the reach check read.
-		recordHop(current, lx, y, lz, rubs ? offset : ParkourReach.charged(offset + band, false), apex, plate);
+		recordHop(current, lx, y, lz, rubs ? offset + far : ParkourReach.charged(offset + band, false), apex, plate);
 	}
 
 	/**
@@ -2439,9 +2451,10 @@ final class AStarSearch {
 	 *
 	 * @param travel
 	 *            the landing's cell distance from the take-off's, planar, plus what
-	 *            {@link ParkourReach#bandOffset} adds for a post band; a line that
-	 *            rubs an obstacle's face is refused for its raw offset above, which
-	 *            is where that stricter rule lives
+	 *            {@link ParkourReach#bandOffset} adds for a post band or
+	 *            {@link #farLand} for a leaf's far edge; a line that rubs an
+	 *            obstacle's face is refused for its raw offset above, which is
+	 *            where that stricter rule lives
 	 * @param diagonal
 	 *            whether this is a diagonal hop's landing, which the press seam's
 	 *            second word also judges (Story 7.16's SEAM): a capped arc flown
@@ -2491,8 +2504,9 @@ final class AStarSearch {
 	 *
 	 * @param charged
 	 *            the distance the flight carries: {@link ParkourReach#charged} of
-	 *            the landing's travel, or the raw cell offset for a line that rubs
-	 *            an obstacle's face, which keeps none of the touch credit
+	 *            the landing's travel, or the raw cell offset, {@link #farLand}
+	 *            included, for a line that rubs an obstacle's face, which keeps
+	 *            none of the touch credit
 	 * @param apex
 	 *            how far above the floor the arc rose, which a ceiling caps
 	 * @param plate
@@ -2795,9 +2809,10 @@ final class AStarSearch {
 	 * cell just beyond it along that axis holds a real floor as high as the
 	 * landing's own feet, which catches the overshoot (Story 7.16's Jardin bank,
 	 * whose landing's leaf faces away from the pond and whose landing opens on
-	 * mycelium at the feet level). Callers have already asked {@link #holds}, so a
-	 * climb cell's rung, which holds nobody up, is never a support (Story 7.16's
-	 * Package A5).
+	 * mycelium at the feet level). That ground catches a body flying too far, not
+	 * one falling short, which {@link #farLand} charges for. Callers have already
+	 * asked {@link #holds}, so a climb cell's rung, which holds nobody up, is never
+	 * a support (Story 7.16's Package A5).
 	 */
 	private boolean leafLanding(int dx, int dz, int lx, int ly, int lz) {
 		if (grid.cell(lx, ly - 1, lz).floor()) {
@@ -2808,6 +2823,31 @@ final class AStarSearch {
 			return true;
 		}
 		return caught(dx, dz, lx, ly, lz);
+	}
+
+	/**
+	 * What a landing {@link #leafLanding} accepted adds to the hop's travel because
+	 * its panel stands on the cell's far edge, the sides read as
+	 * {@link #takeOffPlate} reads them: a body falling short of it drops into the
+	 * cell the panel leaves open. Nothing where that cell has a floor one block
+	 * under the landing's feet and the body's step height climbs back onto the
+	 * panel's top from it, nor for a landing below a floor take-off.
+	 *
+	 * @param y
+	 *            the take-off's feet level
+	 * @param climbing
+	 *            whether the body leaps off a rung
+	 * @return {@link ParkourReach#FAR_LAND}, {@link ParkourReach#CLIMB_FAR_LAND}
+	 *         off a rung, or {@code 0}
+	 */
+	private double farLand(int dx, int dz, int y, int lx, int ly, int lz, boolean climbing) {
+		if (ly < y && !climbing || takeOffPlate(lx, ly, lz, dx, dz) != ParkourReach.TAKE_OFF_FAR_PLATE) {
+			return 0;
+		}
+		if (step + EPSILON >= 1 && floored(lx, ly - 1, lz)) {
+			return 0;
+		}
+		return climbing ? ParkourReach.CLIMB_FAR_LAND : ParkourReach.FAR_LAND;
 	}
 
 	/**
