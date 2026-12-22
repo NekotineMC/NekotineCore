@@ -217,16 +217,26 @@ public final class ParkourReach {
 	public static final double NEAR_LAND_SHORT = 0.05;
 
 	/**
-	 * What a hop off a floor is charged more to land on a leaf whose panel stands on
-	 * the landing cell's far edge, in blocks. It is a fitted charge, not the extra
-	 * way, which is {@code 1 - PLATE}: {@link #REACH} and {@link #WALK_REACH} are
-	 * set below what a body flies, and this is what is left to charge. Every far
-	 * row of {@code ParkourReachIT.measureFarPlateLandings} level with the take-off
-	 * or one block up is separated by any charge above 0.414 and up to 0.65; 0.5
-	 * sits in that window. The climb exit's reaches have no such slack: a leap off
-	 * a rung is charged the whole way.
+	 * What a hop off a floor is charged more to land on a leaf whose panel stands
+	 * on the landing cell's far edge, in blocks. It is a fitted charge, not the
+	 * extra way, which is {@code 1 - PLATE}: {@link #REACH} and {@link #WALK_REACH}
+	 * are set below what a body flies, and this is what is left to charge. Every
+	 * far row of {@code ParkourReachIT.measureFarPlateLandings} level with the
+	 * take-off or one block up is separated by any charge above 0.534 and up to
+	 * 0.65. A leap off a rung is charged {@link #CLIMB_FAR_LAND}.
 	 */
-	public static final double FAR_LAND = 0.5;
+	public static final double FAR_LAND = 0.6;
+
+	/**
+	 * The same for a leap off a rung, at every level, in blocks: the climb exit's
+	 * reaches have no slack over what a hung body flies, and that suite's rung rows
+	 * miss the panel by millimetres one level down at a sprint and two down at a
+	 * walk. Those rows allow any charge above 0.849 and up to 1.086. Its cost is
+	 * the walked leap three levels down, which lands and is refused:
+	 * {@link #climbExitCarry} credits {@link #CLIMB_EXIT_MAX_DROP} levels of fall
+	 * at most.
+	 */
+	public static final double CLIMB_FAR_LAND = 0.9;
 
 	private static final double EPSILON = 1e-6;
 

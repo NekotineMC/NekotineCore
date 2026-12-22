@@ -7,6 +7,7 @@ import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -1844,11 +1845,11 @@ class ParkourReachIT {
 	private static final int FAR_AFTER_DOWN_MAX = 40;
 	private static final int FAR_AFTER_LOW = 60;
 
-	/** What the rule under test charges a far panel over any other landing. */
-	private static final double FAR_CHARGE = 0.5;
+	/** What the search charges a far panel over any other landing. */
+	private static final double FAR_CHARGE = ParkourReach.FAR_LAND;
 
-	/** The same for a leap off a rung: the panel's whole way across its cell. */
-	private static final double FAR_RUNG_CHARGE = 1 - ParkourReach.PLATE;
+	/** The same for a leap off a rung. */
+	private static final double FAR_RUNG_CHARGE = ParkourReach.CLIMB_FAR_LAND;
 
 	/** What a hop leaves: a full block, a panel on the edge behind, a ladder. */
 	private enum FarFrom {
@@ -1865,7 +1866,7 @@ class ParkourReachIT {
 		SHORT,
 		/** Short, onto the floor one step below, and never up from it. */
 		BELOW,
-		/** The walker would not press: its own law refuses the recorded charge. */
+		/** The walker would not press: its own law refuses the hint's charge. */
 		REFUSED,
 		/** Any other end: beside or past the landing, slid off it, no end in time. */
 		FELL;
@@ -1947,18 +1948,22 @@ class ParkourReachIT {
 		}
 
 		/**
-		 * The rule under test: a far panel level with the take-off or higher charges
-		 * {@link #FAR_CHARGE}, unless the body can step up from a floor below it; a
-		 * leap off a rung charges {@link #FAR_RUNG_CHARGE} at every level.
+		 * The search's charge ({@code AStarSearch.farLand}): a far panel level with the
+		 * take-off or higher adds {@link #FAR_CHARGE}, unless the body can step up from
+		 * a floor below it; a leap off a rung adds {@link #FAR_RUNG_CHARGE} at every
+		 * level.
 		 */
-		double candidateCharge() {
+		double ruleCharge() {
 			if (from == FarFrom.RUNG) {
 				return charge() + FAR_RUNG_CHARGE;
 			}
 			return charge() + (far() && rise >= 0 && !(floor && stepHeight >= 1) ? FAR_CHARGE : 0);
 		}
 
-		/** What the search records in the hint: a plain gap jump records nothing. */
+		/**
+		 * What the hint holds: {@link #charge} without the far panel's share, so that
+		 * the walker flies hops the search refuses, and nothing for a plain gap jump.
+		 */
 		double recorded() {
 			return switch (from) {
 				case BLOCK -> charge();
@@ -1975,8 +1980,8 @@ class ParkourReachIT {
 			return charge <= carry() + 1e-6;
 		}
 
-		/** Today's offer: {@code gapJumps} asks a straight gap no reach at all. */
-		boolean offeredToday() {
+		/** The offer without the share: a plain gap is asked no reach at all. */
+		boolean offeredPlain() {
 			return l == 0 && from != FarFrom.RUNG && a - 1 <= (pace == Pace.WALK ? 1 : 3) || offered(charge());
 		}
 
@@ -2005,8 +2010,9 @@ class ParkourReachIT {
 	/**
 	 * M1 of Story 7.22: which hops onto a landing held by an open trapdoor alone
 	 * the real walker lands, by the face of the cell its panel hangs on. The report
-	 * sets each row beside today's search and beside the rule under test, see
-	 * {@link FarCase#candidateCharge}.
+	 * sets each row beside the search's rule, see {@link FarCase#ruleCharge}, and
+	 * beside the same search with no charge for a far panel. The rule may refuse a
+	 * hop that lands, never offer a far one that falls at any phase.
 	 *
 	 * <p>
 	 * Which faces are far is read as {@code AStarSearch.leafLanding}'s callers ask
@@ -2019,11 +2025,12 @@ class ParkourReachIT {
 	 * panel).
 	 *
 	 * <p>
-	 * The hop's hint holds what the search records today, so a hop that law refuses
-	 * at the body's pace is {@link FarOutcome#REFUSED} on the take-off and never
-	 * measured. SPRINT and FASTEST press the same keys here: one FASTEST row stands
-	 * for the rest. The {@code near-1} hop one level up falls at SPRINT for presses
-	 * 0.49 or later past the take-off's centre, a known walker fault.
+	 * The hop's hint holds the charge without the far panel's share, so a hop too
+	 * long for the body's pace even then is {@link FarOutcome#REFUSED} on the
+	 * take-off and never measured. SPRINT and FASTEST press the same keys here: one
+	 * FASTEST row stands for the rest. The {@code near-1} hop one level up falls at
+	 * SPRINT for presses 0.49 or later past the take-off's centre, a known walker
+	 * fault.
 	 */
 	@Test
 	void measureFarPlateLandings() throws Exception {
@@ -2101,6 +2108,12 @@ class ParkourReachIT {
 				"far-(2,3) +0 shaft, step 1.1 run-up SPRINT")) {
 			assertFar(rows, hop, o -> o == FarOutcome.STANDS || o == FarOutcome.SHORT);
 			assertTrue(rows.get(hop).stream().anyMatch(r -> !r.outcome().reached()), "none fell: " + hop);
+		}
+		for (var r : runs) {
+			var c = r.aCase();
+			if (c.far() && r.outcome() != FarOutcome.REFUSED && !r.outcome().reached()) {
+				assertFalse(c.offered(c.ruleCharge()), "the search offers a hop that falls: " + r);
+			}
 		}
 	}
 
@@ -2299,7 +2312,7 @@ class ParkourReachIT {
 		}
 	}
 
-	/** The way to the take-off, then the hop, recorded as the search does today. */
+	/** The way to the take-off, then the hop, see {@link FarCase#recorded}. */
 	private static Hop farPath(FarLane lane, FarCase aCase) {
 		var points = new ArrayList<Location>();
 		for (int y = farStartY(aCase); y < FAR_TAKE_OFF_Y; y++) {
@@ -2468,20 +2481,21 @@ class ParkourReachIT {
 						first touched); STEPPED = below the panel's top on the lower floor, then up;
 						SHORT = through the landing level before the box met the panel's face (a near
 						or side panel's cell); BELOW = short, on the lower floor for good; REFUSED =
-						the walker's replay of today's charge would not press; FELL = any other end.
+						the walker's replay of `charge` would not press; FELL = any other end.
 
 						`press` is past the take-off's centre along the hop's line, `speed` the body's
 						step there in blocks a tick, `margin` how far the box was past the panel's
 						face (far) or the cell's near face (near, side) as the feet came down through
-						the landing level; min / median / max. `charge` is today's, `rule` the one
-						under test: %.1f more for a far panel level with the take-off or higher, unless
-						the body can step up from a floor one step below it; %.4f more at every level
-						for a leap off a rung. `today` offers any
-						straight gap in range without asking its reach. `measured` offers a row all of
+						the landing level; min / median / max. `charge` is the hop's without a far
+						panel's share, which the hint holds; `rule` is the search's: %.1f more for a
+						far panel level with the take-off or higher, unless the body can step up from
+						a floor one step below it; %.1f more at every level for a leap off a rung.
+						`plain offers` is the offer without that share, for any straight gap in range
+						without asking its reach. `measured` offers a row all of
 						whose hops reached the landing. `rounds` counts the phases both rounds ended
 						alike.
 
-						| row | level | under | start | pace | outcomes | held by | press | speed | margin | charge | rule | carry | today | rule offers | measured | rule agrees | rounds |
+						| row | level | under | start | pace | outcomes | held by | press | speed | margin | charge | rule | carry | plain offers | rule offers | measured | rule agrees | rounds |
 						|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 						"""
 						.formatted(FAR_PHASES, FAR_ROUNDS, FAR_CHARGE, FAR_RUNG_CHARGE));
@@ -2493,7 +2507,7 @@ class ParkourReachIT {
 			}
 			var refused = group.stream().anyMatch(r -> r.outcome() == FarOutcome.REFUSED);
 			var lands = group.stream().allMatch(r -> r.outcome().reached());
-			var candidate = c.offered(c.candidateCharge());
+			var candidate = c.offered(c.ruleCharge());
 			var alike = group.stream().filter(r -> r.round() == 1)
 					.filter(r -> group.stream()
 							.anyMatch(o -> o.round() == 2 && o.phase() == r.phase() && o.outcome() == r.outcome()))
@@ -2504,15 +2518,15 @@ class ParkourReachIT {
 							tally(group.stream().map(r -> r.outcome().name()).toList()),
 							tally(group.stream().map(FarRun::held).filter(h -> !"-".equals(h)).toList()),
 							triple(numbers(group, FarRun::press)), triple(numbers(group, FarRun::speed)),
-							triple(numbers(group, FarRun::margin)), fmt(c.charge()), fmt(c.candidateCharge()),
-							fmt(c.carry()), c.offeredToday() ? "offer" : "refuse", candidate ? "offer" : "refuse",
+							triple(numbers(group, FarRun::margin)), fmt(c.charge()), fmt(c.ruleCharge()),
+							fmt(c.carry()), c.offeredPlain() ? "offer" : "refuse", candidate ? "offer" : "refuse",
 							refused ? "-" : lands ? "offer" : "refuse", agrees, alike, FAR_PHASES);
 			table.append(line);
 			if ("NO".equals(agrees)) {
 				wrong.append(line);
 			}
 		}
-		table.append("\n## Where the rule under test and the measurement disagree\n\n")
+		table.append("\n## Where the rule and the measurement disagree\n\n")
 				.append(wrong.isEmpty() ? "Nowhere.\n" : "Columns as above.\n\n" + wrong);
 		var csv = new StringBuilder("row,level,floor,stepHeight,start,pace,phase,round,outcome,heldBy,press,speed,"
 				+ "crossAlong,crossAcross,margin,ticks,status,failedMoves\n");

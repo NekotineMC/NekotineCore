@@ -2505,8 +2505,8 @@ final class AStarSearch {
 	 * @param charged
 	 *            the distance the flight carries: {@link ParkourReach#charged} of
 	 *            the landing's travel, or the raw cell offset, {@link #farLand}
-	 *            included, for a line that rubs an obstacle's face, which keeps none
-	 *            of the touch credit
+	 *            included, for a line that rubs an obstacle's face, which keeps
+	 *            none of the touch credit
 	 * @param apex
 	 *            how far above the floor the arc rose, which a ceiling caps
 	 * @param plate
@@ -2836,10 +2836,9 @@ final class AStarSearch {
 	 * @param y
 	 *            the take-off's feet level
 	 * @param climbing
-	 *            whether the body leaps off a rung, whose carry has no slack to take
-	 *            off the extra way
-	 * @return {@link ParkourReach#FAR_LAND}, the whole way to the panel out of a
-	 *         column, or {@code 0}
+	 *            whether the body leaps off a rung
+	 * @return {@link ParkourReach#FAR_LAND}, {@link ParkourReach#CLIMB_FAR_LAND}
+	 *         off a rung, or {@code 0}
 	 */
 	private double farLand(int dx, int dz, int y, int lx, int ly, int lz, boolean climbing) {
 		if (ly < y && !climbing || takeOffPlate(lx, ly, lz, dx, dz) != ParkourReach.TAKE_OFF_FAR_PLATE) {
@@ -2848,7 +2847,7 @@ final class AStarSearch {
 		if (step + EPSILON >= 1 && floored(lx, ly - 1, lz)) {
 			return 0;
 		}
-		return climbing ? 1 - ParkourReach.PLATE : ParkourReach.FAR_LAND;
+		return climbing ? ParkourReach.CLIMB_FAR_LAND : ParkourReach.FAR_LAND;
 	}
 
 	/**

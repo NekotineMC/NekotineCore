@@ -4451,18 +4451,22 @@ class AStarSearchTest {
 
 	@Test
 	void aDiagonalHopIsChargedTheWayToAFarPlateToo() {
-		// Story 7.22, ParkourReachIT.measureFarPlateLandings: the walked (2,1) fell in
-		// 4 rounds of 16, every other row stood.
-		record Row(int a, int b, List<BoundingBox> leaf, boolean walked) {
+		// Story 7.22, ParkourReachIT.measureFarPlateLandings: of 16 hops the walked
+		// (2,1) fell 4 times, the sprinted (3,2) and (2,3) 2 and 8 times; every other
+		// row stood.
+		record Row(int a, int b, List<BoundingBox> leaf, boolean walked, boolean sprinted) {
 		}
-		for (var row : List.of(new Row(1, 1, LEAF_EAST, true), new Row(1, 1, LEAF_SOUTH, true),
-				new Row(2, 1, LEAF_EAST, false), new Row(1, 2, LEAF_SOUTH, false), new Row(2, 2, LEAF_EAST, false),
-				new Row(2, 2, LEAF_SOUTH, false), new Row(3, 1, LEAF_EAST, false))) {
+		for (var row : List.of(new Row(1, 1, LEAF_EAST, true, true), new Row(1, 1, LEAF_SOUTH, true, true),
+				new Row(2, 1, LEAF_EAST, false, true), new Row(1, 2, LEAF_SOUTH, false, true),
+				new Row(2, 2, LEAF_EAST, false, true), new Row(2, 2, LEAF_SOUTH, false, true),
+				new Row(3, 1, LEAF_EAST, false, true), new Row(3, 2, LEAF_EAST, false, false),
+				new Row(2, 3, LEAF_SOUTH, false, false))) {
 			var to = new Point(row.a, 5, row.b);
 			var grid = cornerPlate(row.a, row.b, row.leaf);
 			assertHop(row.walked, grid, Pace.WALK, 0.6, PLATE_FROM, to, row.toString());
 			for (var pace : SPRINTS) {
-				assertHop(true, grid, pace, 0.6, PLATE_FROM, to, row.toString());
+				assertHop(row.sprinted, grid, pace, 0.6, PLATE_FROM, to, row.toString());
+				assertHop(true, cornerBlock(row.a, row.b), pace, 0.6, PLATE_FROM, to, "the block, " + row);
 			}
 		}
 		// A side panel, and a floor one step under the far one, as before.
@@ -4477,7 +4481,7 @@ class AStarSearchTest {
 	@Test
 	void aRubbingLineIsChargedTheWayToAFarPlateToo() {
 		// Past a pillar beside the take-off, 1.41 of 1.85 walked; past ground beside a
-		// line over five void columns, 3.16 of 3.34 sprinted: the plate's 0.5 is over.
+		// line over five void columns, 3.16 of 3.34 sprinted: the plate's 0.6 is over.
 		var near = new Point(1, 5, 1);
 		var pillar = cornerPlate(1, 1, LEAF_EAST).solid(1, 5, 0, 1, 6, 0);
 		assertHop(false, pillar, Pace.WALK, 0.6, PLATE_FROM, near, "the plate past a pillar");
@@ -4517,15 +4521,14 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aLeapOffAVineIsChargedTheWholeWayToAFarPlate() {
-		// One gap column charges 1.2 + 0.8125: past the level carry of either pace
-		// (1.75, 1.55), and within what the fall adds to it one down at a sprint
-		// (2.05) and two down at both (2.29, 2.03).
+	void aLeapOffAVineIsChargedMoreToAFarPlate() {
+		// One gap column charges 1.2 + 0.9: within a sprinted leap's carry from two
+		// down (2.29), past it one down (2.05) and past a walked one's deepest (2.02).
 		for (var pace : Pace.values()) {
-			for (int dy = 0; dy >= -2; dy--) {
+			for (int dy = 0; dy >= -3; dy--) {
 				var to = new Point(0, 5 + dy, 2);
 				var what = "off the vine, " + dy + " up";
-				boolean offered = dy == -2 || dy == -1 && pace != Pace.WALK;
+				boolean offered = dy <= -2 && pace != Pace.WALK;
 				var plate = plateOverShaft(1, dy, LEAF_SOUTH, false).vine(0, 5, 5, 0, BlockModel.EAST);
 				assertHop(offered, plate, pace, 0.6, PLATE_FROM, to, "the plate " + what);
 				plate.solid(0, 3 + dy, 2, 0, 3 + dy, 2);
