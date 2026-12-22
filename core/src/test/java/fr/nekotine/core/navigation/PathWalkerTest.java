@@ -3710,6 +3710,127 @@ class PathWalkerTest {
 	}
 
 	@Test
+	void aDropOntoALeafPlateIsAimedClearOfTheLedge() {
+		// The map's 123 13 104 to 124 10 104: the plate hangs against the side of the
+		// ledge, and at its middle, 1.09375, the box still stands on the ledge.
+		solid.add("0 2 0");
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(0, 3, 0, 1, 0, 0));
+		body.at(0.5, 3, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertKeys(-90, false, false, movement(body.applied()));
+		// Past the plate's middle and still on the ledge: on, not back.
+		body.at(1.15, 3, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(-90, yaw(movement(body.applied())), 0.01, "turned back on the ledge");
+		body.at(1.36, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the plate does not hold the point");
+	}
+
+	@Test
+	void aDropOntoALeafPlateAlongZIsAimedClearOfTheLedge() {
+		// The ledge on the high side of z, below zero: the plate's south face.
+		solid.add("0 2 -3");
+		leaf(0, -1, -4, BlockModel.SOUTH);
+		var walker = walker();
+		walker.follow(path(0, 3, -3, 0, 0, -4));
+		body.at(0.4, 3, -2.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		// The band from -3.4375 to -3.3, clear of the ledge's face at -3.
+		assertEquals(Math.toDegrees(Math.atan2(-0.1, -3.36875 + 2.5)), yaw(movement(body.applied())), 0.01);
+	}
+
+	@Test
+	void aDropOntoALeafPlateIsAimedClearOfAFloorLevelWithTheLedge() {
+		// The ledge is left along x, but the plate hangs under a floor north of it.
+		solid.add("0 2 0");
+		solid.add("1 2 -1");
+		leaf(1, -1, 0, BlockModel.NORTH);
+		var walker = walker();
+		walker.follow(path(0, 3, 0, 1, 0, 0));
+		body.at(0.5, 3, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawToAim(1.5, 0.36875), yaw(movement(body.applied())), 0.01, "aimed under the floor");
+	}
+
+	@Test
+	void aBodyDroppingOntoALeafPlateLeavesTheLedgeSlowlyAndBrakesInTheAir() {
+		solid.add("0 2 0");
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(0, 3, 0, 1, 0, 0));
+		body.at(0.6, 3, 0.5);
+		walker.tick();
+		body.applied();
+		body.at(0.8, 3, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertTrue(movement(body.applied()).contains("forward true"), "slowed down far from the edge");
+		body.at(1.05, 3, 0.5);
+		walker.tick();
+		body.applied();
+		body.at(1.28, 3, 0.5);
+		walker.tick();
+		var edge = movement(body.applied());
+		assertTrue(edge.contains("forward false"), "ran off the ledge: " + edge);
+		// At rest over the edge, it steps on.
+		walker.tick();
+		assertTrue(movement(body.applied()).contains("forward true"), "stopped on the ledge");
+		body.onGround = false;
+		body.at(1.34, 2.9, 0.5);
+		walker.tick();
+		var falling = movement(body.applied());
+		assertTrue(falling.containsAll(List.of("forward false", "backward true")), "no brake in the air: " + falling);
+	}
+
+	@Test
+	void aStepDownFromASlabOntoALeafPlateIsAimedClearOfTheSlab() {
+		// Half a block up: the slab leaves the plate's level free to stand at, and
+		// still holds the box of the body that has to come down off it.
+		partial("0 0 0", SLAB);
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(0, 1, 0, 1, 0, 0));
+		body.at(0.5, 0.5, 0.4);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(yawTo(0.5, 0.4, 1.36875, 0.5), yaw(movement(body.applied())), 0.01, "aimed on the slab");
+	}
+
+	@Test
+	void aBodyAtRestOverThePlatesBandStillWalksToItsAim() {
+		// Held up there by a floor level with the ledge, beside the drop.
+		solid.add("0 2 0");
+		solid.add("1 2 1");
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(0, 3, 0, 1, 0, 0));
+		body.at(1.36, 3, 0.85);
+		walker.tick();
+		body.applied();
+		walker.tick();
+		var keys = movement(body.applied());
+		assertTrue(keys.contains("forward true"), "stopped beside the drop: " + keys);
+		assertEquals(yawTo(1.36, 0.85, 1.36875, 0.5), yaw(keys), 0.01);
+	}
+
+	/** The heading from one spot to another. */
+	private static double yawTo(double x, double z, double toX, double toZ) {
+		return Math.toDegrees(Math.atan2(-(toX - x), toZ - z));
+	}
+
+	@Test
+	void aDropOntoALeafPlateOnTheFarSideKeepsItsBand() {
+		// Clear of the ledge as it is: 1.90625, the middle of a plate on the far face.
+		solid.add("0 2 0");
+		leaf(1, -1, 0, BlockModel.EAST);
+		var walker = walker();
+		walker.follow(path(0, 3, 0, 1, 0, 0));
+		body.at(0.5, 3, 0.4);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertEquals(Math.toDegrees(Math.atan2(-(1.90625 - 0.5), 0.1)), yaw(movement(body.applied())), 0.01);
+	}
+
+	@Test
 	void aLeafPlateBesideAirKeepsItsBand() {
 		// The same plate with nothing beside it: no column bounds the band, and its
 		// middle is the plate's own 1.09375 (the map's 187.09).
