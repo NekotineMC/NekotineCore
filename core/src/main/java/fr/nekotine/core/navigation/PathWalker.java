@@ -690,6 +690,11 @@ public final class PathWalker {
 	/** What a walk's forward key adds to a body's step on ordinary ground. */
 	private static final double GROUND_PUSH = 0.098;
 
+	/**
+	 * The step across a plate, in a tick, under which a body has no speed to shed.
+	 */
+	private static final double AT_REST = 0.02;
+
 	/** What the forward or backward key adds to a body's step in the air. */
 	private static final double AIR_PUSH = 0.0196;
 
@@ -2572,8 +2577,14 @@ public final class PathWalker {
 				// sides, holds the box up until it is clear of it: at the middle of a plate
 				// hung against that ledge's side, the body still stands on the ledge and
 				// never falls (the map's 123 13 104 to 124 10 104).
+				int ledge = along
+						? xs[i - 1] == xs[i] ? zs[i - 1] - zs[i] : 0
+						: zs[i - 1] == zs[i] ? xs[i - 1] - xs[i] : 0;
 				for (int off = -1; off <= 1; off += 2) {
-					for (int y = ys[i] + 2; y < ys[i - 1]; y++) {
+					// The ledge's own floor counts whatever its height: a half slab one step
+					// up holds the box too.
+					int from = off == ledge ? Math.min(ys[i] + 2, ys[i - 1] - 1) : ys[i] + 2;
+					for (int y = from; y < ys[i - 1]; y++) {
 						var side = blocks.shape(along ? xs[i] : xs[i] + off, y, along ? zs[i] + off : zs[i]);
 						if (!holdsTheBox(side.reading().kind())) {
 							continue;
@@ -3813,8 +3824,10 @@ public final class PathWalker {
 	 * What a body dropping off a ledge onto a plate does about its speed (see
 	 * {@link #dropsAcrossAPlate}). On the ledge, it holds forward only when the
 	 * step that gives ends inside the plate's band, brakes when its speed alone
-	 * would carry it past the aim, and otherwise lets its speed go: at rest it
-	 * always steps again. In the air it brakes once it needs the room left to stop.
+	 * would carry it past the aim, and otherwise lets its speed go. At rest it
+	 * always walks on to the aim: something beside the drop may hold it up over the
+	 * band. In the air it brakes once it needs the room left to stop. The measures
+	 * are ordinary ground's: on ice the body still slides past.
 	 */
 	private Brake brakeOnDrop(Location location, boolean onGround) {
 		if (previous == null) {
@@ -3826,6 +3839,9 @@ public final class PathWalker {
 		room = Math.abs(room);
 		if (!onGround) {
 			return gain > 0 && room <= gain * gain / (2 * AIR_PUSH) ? Brake.BRAKE : Brake.RUN;
+		}
+		if (Math.abs(step) < AT_REST) {
+			return Brake.RUN;
 		}
 		double slack = (track.gapHi()[cursor] - track.gapLo()[cursor]) / 2;
 		double kept = gain * GROUND_KEPT;

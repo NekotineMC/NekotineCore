@@ -3601,6 +3601,31 @@ class PathWalkerIT {
 		ledgeDropWalk(1, Pace.FASTEST);
 	}
 
+	@Test
+	void theBotStepsDownFromASlabOntoALeafsPlateAgainstItsSide() throws Exception {
+		var landing = new Point(0, FEET_Y, 4);
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var run = parkourWalk(s -> {
+				ledgeOverLeaves(s, -1);
+				for (int dz = -3; dz <= -1; dz++) {
+					for (int dy = 3; dy <= 5; dy++) {
+						dig(s, -1, FEET_Y + dy, dz);
+					}
+				}
+				place(s, -1, FEET_Y + 1, -2, Bukkit.createBlockData("minecraft:stone_slab[type=bottom]"));
+				// Walled on its other sides: the straight step is the only way down.
+				for (int dy = 1; dy <= 3; dy++) {
+					place(s, -2, FEET_Y + dy, -2, Bukkit.createBlockData("minecraft:stone"));
+					place(s, -1, FEET_Y + dy, -3, Bukkit.createBlockData("minecraft:stone"));
+					place(s, -1, FEET_Y + dy, -1, Bukkit.createBlockData("minecraft:stone"));
+				}
+			}, new Point(-1, FEET_Y + 2, -2), landing, pace, pace);
+			var what = "slab step at " + pace;
+			assertTrue(run.points().contains(new Point(0, FEET_Y + 1, -2)), what + ": not onto the leaf: " + run);
+			assertParkourWalk(run, what, landing, false);
+		}
+	}
+
 	/**
 	 * The ledge's drop from many run-ups, with nothing beside the plate to catch
 	 * the body: it leaves the ledge at another point of its stride each time, and
