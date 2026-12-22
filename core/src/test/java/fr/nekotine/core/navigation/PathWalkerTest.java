@@ -5265,6 +5265,135 @@ class PathWalkerTest {
 	}
 
 	@Test
+	void aRunUpAcrossThePlateWaitsForItsLineUp() {
+		// Story 7.23's hedge, unit-sized: the plate of the leaf at (0, -1, 1) is
+		// nailed to the east, its band ending at x 0.5625, and the body crosses the
+		// take-off's seam running west at 0.284 a tick. Times HOP_BRAKE that is 0.88,
+		// over the 0.55 left to the band's edge plus the carry's 0.05: the jump waits
+		// and the body steers back at its seam.
+		floor(1, 0, 1, 0);
+		leaf(0, -1, 1, BlockModel.EAST);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(1, 0, 0, 0, 0, 1), Set.of(1)));
+		double ax = 0.90625, az = 1.5;
+		double l = Math.hypot(ax - 1.5, az - 0.5);
+		double ux = (ax - 1.5) / l, uz = (az - 0.5) / l, qx = -uz, qz = ux;
+		body.at(1.5, 0, 0.5);
+		step(walker);
+		// 0.28 past the centre, 0.05 off the line: short of the seam, no press.
+		body.at(1.5 + 0.28 * ux - 0.05 * qx, 0, 0.5 + 0.28 * uz - 0.05 * qz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "the seam jumped short of itself");
+		// Past the seam and close enough to the line to press, but crossing west at
+		// 0.284: the jump waits, forward held, the heading back at the seam the body
+		// has just overrun.
+		double px = 1.5 + 0.55 * ux + 0.12 * qx, pz = 0.5 + 0.55 * uz + 0.12 * qz;
+		body.at(px, 0, pz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var waiting = movement(body.applied());
+		assertFalse(waiting.contains("jump true"), "a run-up across the plate pressed its seam");
+		assertTrue(waiting.contains("forward true"), "the waiting run-up gave up its keys: " + waiting);
+		assertEquals(headingFrom(px, pz, 1.5 + 0.3 * ux, 0.5 + 0.3 * uz), yaw(waiting), 0.01,
+				"the wait did not line up on the seam: " + waiting);
+	}
+
+	@Test
+	void anAlignedRunUpPressesThePlateSeamUnchanged() {
+		// The course of aRunUpAcrossThePlateWaitsForItsLineUp, run along the hop's
+		// line: the step crosses the plate at 0.12 only, which its brake stops well
+		// inside the band, and the jump comes on the seam, aimed at the landing.
+		floor(1, 0, 1, 0);
+		leaf(0, -1, 1, BlockModel.EAST);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(1, 0, 0, 0, 0, 1), Set.of(1)));
+		double ax = 0.90625, az = 1.5;
+		double l = Math.hypot(ax - 1.5, az - 0.5);
+		double ux = (ax - 1.5) / l, uz = (az - 0.5) / l;
+		body.at(1.5, 0, 0.5);
+		step(walker);
+		body.at(1.5 + 0.27 * ux, 0, 0.5 + 0.27 * uz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "an aligned run-up jumped short of the seam");
+		body.at(1.5 + 0.51 * ux, 0, 0.5 + 0.51 * uz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var pressing = movement(body.applied());
+		assertTrue(pressing.contains("jump true"), "an aligned run-up waited at the seam: " + pressing);
+		assertEquals(yawToAim(ax, az), yaw(pressing), 0.01, "the press left the landing's aim: " + pressing);
+	}
+
+	@Test
+	void aRunUpAcrossThePlateJumpsOnceItsStepIsShed() {
+		// The course of aRunUpAcrossThePlateWaitsForItsLineUp, mirrored onto z and
+		// run toward the higher side: the plate of the leaf at (1, -1, 1) is nailed
+		// to the north, its band ending at z 1.4375.
+		floor(0, 0, 0, 0);
+		leaf(1, -1, 1, BlockModel.NORTH);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 1, 0, 1), Set.of(1)));
+		double ax = 1.5, az = plateAim(1);
+		double l = Math.hypot(ax - 0.5, az - 0.5);
+		double ux = (ax - 0.5) / l, uz = (az - 0.5) / l, qx = -uz, qz = ux;
+		body.at(0.5, 0, 0.5);
+		step(walker);
+		body.at(0.5 + 0.28 * ux - 0.05 * qx, 0, 0.5 + 0.28 * uz - 0.05 * qz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		double px = 0.5 + 0.55 * ux + 0.12 * qx, pz = 0.5 + 0.55 * uz + 0.12 * qz;
+		body.at(px, 0, pz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "a run-up across the plate pressed its seam");
+		// Steered back, the body now crosses at 0.02 a tick: the jump comes.
+		body.at(px, 0, pz + 0.02);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var pressing = movement(body.applied());
+		assertTrue(pressing.contains("jump true"), "the seam stayed held once the step was shed: " + pressing);
+		assertEquals(headingFrom(px, pz + 0.02, ax, az), yaw(pressing), 0.01,
+				"the press left the landing's aim: " + pressing);
+	}
+
+	@Test
+	void aPathAdoptedPastThePlateSeamWaitsForAStepToRead() {
+		// A path adopted with the body already on the seam: no step of it is known
+		// yet, so the jump waits the one tick that reads it.
+		floor(1, 0, 1, 0);
+		leaf(0, -1, 1, BlockModel.EAST);
+		double ax = 0.90625, az = 1.5;
+		double l = Math.hypot(ax - 1.5, az - 0.5);
+		double sx = 1.5 + 0.4 * (ax - 1.5) / l, sz = 0.5 + 0.4 * (az - 0.5) / l;
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(1, 0, 0, 0, 0, 1), Set.of(1)));
+		body.at(sx, 0, sz);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "the seam jumped on a step it never read");
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam stayed held once the step was read");
+	}
+
+	@Test
+	void aClippedPlateGatesOnItsOwnEdge() {
+		// W1's clipped plate: the block beside it holds the aim at 1.36875 off the
+		// panel's face at 1.0, but the panel stays where it was - the band's far
+		// edge is still plateLo's 0.75. A seam tick crossing at 0.355 bleeds 1.10
+		// over the brake's room, inside the 1.31 the plate's edge and the band's
+		// carry leave: pressed. Deriving the edge from the clipped aim instead
+		// finds 0.975, reads the flight as out of reach, and would hold the seam
+		// onto a plate the body is meant to land on.
+		solid.add("1 -1 1");
+		leaf(1, -1, 0, BlockModel.WEST);
+		solid.add("0 0 0");
+		partial("0 1 0", WEAR);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(2, 0, 1, 1, 0, 0), Set.of(1)));
+		body.at(2.5, 0, 1.5);
+		step(walker);
+		// Short of the seam.
+		body.at(2.365, 0, 1.327);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "the seam jumped short of itself");
+		// Past the seam on the line, crossing west at 0.355: a burst-sized step,
+		// bled 3.1 times, still short of the plate's edge and its carry.
+		body.at(2.01, 0, 1.067);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var pressing = movement(body.applied());
+		assertTrue(pressing.contains("jump true"), "the gate answered the clipped aim, not the plate: " + pressing);
+		assertEquals(yawToAim(1.36875, 0.5), yaw(pressing), 0.01, "the press left the landing's aim: " + pressing);
+	}
+
+	@Test
 	void aLeafNailedAlongTheFlightIsFlownWhole() {
 		// Story 7.16's pond: the leaf stands against the side of the
 		// cell the body walks onto, so its plate is thin along x
