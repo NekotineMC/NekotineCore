@@ -216,6 +216,15 @@ public final class ParkourReach {
 	 */
 	public static final double NEAR_LAND_SHORT = 0.05;
 
+	/**
+	 * How much farther than a full block's near face a body flies to land on a leaf
+	 * whose panel stands on the landing cell's far edge, in blocks. Every far row
+	 * of {@code ParkourReachIT.measureFarPlateLandings} level with the take-off or
+	 * one block up is separated by any charge above 0.414 and up to 0.65; 0.5 sits
+	 * in that window.
+	 */
+	public static final double FAR_LAND = 0.5;
+
 	private static final double EPSILON = 1e-6;
 
 	private ParkourReach() {
@@ -225,7 +234,8 @@ public final class ParkourReach {
 	 * @param travel
 	 *            the hop's distance between the take-off's cell centre and the
 	 *            point the body comes down at (the landing's centre, plus what
-	 *            {@link #bandOffset} adds for a post band)
+	 *            {@link #bandOffset} adds for a post band, or {@link #FAR_LAND} for
+	 *            a leaf's far edge)
 	 * @param rubs
 	 *            whether the line rubs an obstacle's face, which is charged entire
 	 * @return how far the body's box must fly for the hop to land

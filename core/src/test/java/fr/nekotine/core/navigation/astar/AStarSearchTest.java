@@ -4337,6 +4337,168 @@ class AStarSearchTest {
 		return new Grid(0, 3, 1, 0, 6).set(Cell.OPEN, 0, 1, 4, 0, 1, 5).shape(leaf, 0, 2, 4);
 	}
 
+	/** The paces a body sprints its hops at. */
+	private static final List<Pace> SPRINTS = List.of(Pace.SPRINT, Pace.FASTEST);
+
+	/** A step height that climbs a whole block. */
+	private static final double WHOLE_STEP = 1.1;
+
+	/** The take-off of {@link #plateOverShaft} and {@link #cornerPlate}. */
+	private static final Point PLATE_FROM = new Point(0, 5, 0);
+
+	/**
+	 * A 1-wide corridor over a void, run south from {@link #PLATE_FROM}: {@code n}
+	 * gap columns, water in the row under the body's feet when {@code wet}, a leaf
+	 * whose top stands {@code dy} levels from the take-off's floor, and a floor
+	 * beyond it as high as that top.
+	 */
+	private static Grid plateOverShaft(int n, int dy, List<BoundingBox> leaf, boolean wet) {
+		int z = n + 1;
+		return new Grid(0, 0, 0, 0, z + 1).set(Cell.OPEN, 0, 0, 1, 0, 0, z).solid(0, 4, 0, 0, 4, 0)
+				.set(wet ? Cell.LIQUID : Cell.OPEN, 0, 4, 1, 0, 4, n).shape(leaf, 0, 4 + dy, z)
+				.solid(0, 4 + dy, z + 1, 0, 4 + dy, z + 1);
+	}
+
+	/** Asserts whether a hop of any kind lands on {@code to} from the take-off. */
+	private static void assertHop(boolean offered, Grid grid, Pace pace, double step, Point from, Point to,
+			String what) {
+		var result = search(grid, pace, step, from, to);
+		assertEquals(offered, hops(result, from, to),
+				what + " at " + pace + ", step " + step + ": " + points(result) + " " + List.of(result.moves()));
+	}
+
+	/**
+	 * Asserts the hop onto the {@link #plateOverShaft} leaf over dry and wet gaps:
+	 * the plain gap jump's and the parkour one's.
+	 */
+	private static void assertPlate(boolean offered, int n, int dy, List<BoundingBox> leaf, Pace pace) {
+		var to = new Point(0, 5 + dy, n + 1);
+		var what = "the leaf " + leaf + " over " + n + " columns, " + dy + " up";
+		assertHop(offered, plateOverShaft(n, dy, leaf, false), pace, 0.6, PLATE_FROM, to, "dry, " + what);
+		if (n <= AStarSearch.MAX_PARKOUR_GAP) {
+			assertHop(offered, plateOverShaft(n, dy, leaf, true), pace, 0.6, PLATE_FROM, to, "wet, " + what);
+		}
+	}
+
+	@Test
+	void aFarPlateIsChargedTheWayToItsFarEdge() {
+		// Story 7.22, ParkourReachIT.measureFarPlateLandings, 16 hops a row.
+		for (int dy = 1; dy >= -3; dy--) {
+			assertPlate(dy < 1, 1, dy, LEAF_SOUTH, Pace.WALK);
+			for (var pace : SPRINTS) {
+				assertPlate(true, 1, dy, LEAF_SOUTH, pace);
+				assertPlate(dy < 1, 2, dy, LEAF_SOUTH, pace);
+				assertPlate(dy < 0, 3, dy, LEAF_SOUTH, pace);
+			}
+		}
+	}
+
+	@Test
+	void aNearOrSidePlateIsChargedNothingMore() {
+		for (var leaf : List.of(LEAF_EAST, LEAF_WEST)) {
+			assertPlate(true, 1, 1, leaf, Pace.WALK);
+			for (var pace : SPRINTS) {
+				assertPlate(true, 2, 1, leaf, pace);
+				assertPlate(true, 3, 0, leaf, pace);
+			}
+		}
+		// The near panel one level up is the plain gap jump's alone (see entersFree).
+		var up = new Point(0, 6, 2);
+		assertHop(true, plateOverShaft(1, 1, LEAF_NORTH, false), Pace.WALK, 0.6, PLATE_FROM, up, "the near leaf");
+		for (var pace : SPRINTS) {
+			assertPlate(true, 3, 0, LEAF_NORTH, pace);
+		}
+	}
+
+	@Test
+	void aFarPlateRecordsItsExtraCharge() {
+		var to = new Point(0, 5, 2);
+		var far = search(plateOverShaft(1, 0, LEAF_SOUTH, true), PathRule.ANY, Pace.WALK, PLATE_FROM, to);
+		assertEquals(PathMove.PARKOUR, far.moves()[1]);
+		assertEquals(ParkourReach.charged(2 + ParkourReach.FAR_LAND, false), far.hopCharged()[1], 1e-9);
+		var side = search(plateOverShaft(1, 0, LEAF_EAST, true), PathRule.ANY, Pace.WALK, PLATE_FROM, to);
+		assertEquals(ParkourReach.charged(2, false), side.hopCharged()[1], 1e-9);
+	}
+
+	@Test
+	void aFloorOneStepUnderAFarPlateSavesAShortHop() {
+		record Row(int n, int dy, Pace pace) {
+		}
+		for (var row : List.of(new Row(1, 1, Pace.WALK), new Row(2, 1, Pace.SPRINT), new Row(2, 1, Pace.FASTEST),
+				new Row(3, 0, Pace.SPRINT), new Row(3, 0, Pace.FASTEST))) {
+			int z = row.n + 1;
+			var to = new Point(0, 5 + row.dy, z);
+			for (boolean wet : row.n <= AStarSearch.MAX_PARKOUR_GAP ? List.of(false, true) : List.of(false)) {
+				var saved = plateOverShaft(row.n, row.dy, LEAF_SOUTH, wet).solid(0, 3 + row.dy, z, 0, 3 + row.dy, z);
+				assertHop(true, saved, row.pace, WHOLE_STEP, PLATE_FROM, to, "a step under, " + row);
+				assertHop(false, saved, row.pace, 0.6, PLATE_FROM, to, "a step under, " + row);
+				var deeper = plateOverShaft(row.n, row.dy, LEAF_SOUTH, wet).solid(0, 2 + row.dy, z, 0, 2 + row.dy, z);
+				assertHop(false, deeper, row.pace, WHOLE_STEP, PLATE_FROM, to, "two steps under, " + row);
+			}
+		}
+	}
+
+	/**
+	 * A lone take-off at {@link #PLATE_FROM} and, {@code a} cells east and
+	 * {@code b} south over a void, a leaf on the far edge of the hop's dominant
+	 * axis, with the floor beyond it on that axis.
+	 */
+	private static Grid cornerPlate(int a, int b, List<BoundingBox> leaf) {
+		boolean alongX = leaf == LEAF_EAST;
+		return new Grid(0, 0, 0, 4, 4).set(Cell.OPEN, 0, 0, 0, 4, 0, 4).solid(0, 4, 0, 0, 4, 0).shape(leaf, a, 4, b)
+				.solid(alongX ? a + 1 : a, 4, alongX ? b : b + 1, alongX ? a + 1 : a, 4, alongX ? b : b + 1);
+	}
+
+	@Test
+	void aDiagonalHopIsChargedTheWayToAFarPlateToo() {
+		// Story 7.22, ParkourReachIT.measureFarPlateLandings: the walked (2,1) fell in
+		// 4 rounds of 16, every other row stood.
+		record Row(int a, int b, List<BoundingBox> leaf, boolean walked) {
+		}
+		for (var row : List.of(new Row(1, 1, LEAF_EAST, true), new Row(1, 1, LEAF_SOUTH, true),
+				new Row(2, 1, LEAF_EAST, false), new Row(1, 2, LEAF_SOUTH, false), new Row(2, 2, LEAF_EAST, false),
+				new Row(2, 2, LEAF_SOUTH, false), new Row(3, 1, LEAF_EAST, false))) {
+			var to = new Point(row.a, 5, row.b);
+			var grid = cornerPlate(row.a, row.b, row.leaf);
+			assertHop(row.walked, grid, Pace.WALK, 0.6, PLATE_FROM, to, row.toString());
+			for (var pace : SPRINTS) {
+				assertHop(true, grid, pace, 0.6, PLATE_FROM, to, row.toString());
+			}
+		}
+		// A side panel, and a floor one step under the far one, as before.
+		var to = new Point(2, 5, 1);
+		var side = cornerPlate(2, 1, LEAF_EAST).shape(LEAF_SOUTH, 2, 4, 1);
+		assertHop(true, side, Pace.WALK, 0.6, PLATE_FROM, to, "the side leaf");
+		var saved = cornerPlate(2, 1, LEAF_EAST).solid(2, 3, 1, 2, 3, 1);
+		assertHop(true, saved, Pace.WALK, WHOLE_STEP, PLATE_FROM, to, "a step under");
+		assertHop(false, saved, Pace.WALK, 0.6, PLATE_FROM, to, "a step under");
+	}
+
+	@Test
+	void theSecretariatsFarPlateOneLevelUpIsNoWalkedHop() {
+		// As the map has it, west from 202 12 146 over the pit at x 201.
+		var grid = new Grid(198, 146, 10, 203, 146).solid(202, 11, 146, 203, 11, 146).shape(LEAF_WEST, 200, 11, 146)
+				.shape(LEAF_WEST, 200, 12, 146).solid(198, 11, 146, 199, 12, 146);
+		var from = new Point(202, 12, 146);
+		var to = new Point(200, 13, 146);
+		for (double step : new double[]{0.6, WHOLE_STEP}) {
+			assertHop(false, grid, Pace.WALK, step, from, to, "the Secretariat's plate");
+			assertHop(true, grid, Pace.FASTEST, step, from, to, "the Secretariat's plate");
+		}
+	}
+
+	@Test
+	void theJardinsFarPlateOverAStepIsHoppedByABodyThatClimbsIt() {
+		// As the map has it, north from 190 9 103: grass one step under the plate.
+		var grid = new Grid(190, 99, 5, 190, 104).solid(190, 8, 103, 190, 8, 104).solid(190, 8, 101, 190, 8, 101)
+				.shape(LEAF_NORTH, 190, 9, 101).solid(190, 9, 99, 190, 9, 100);
+		var from = new Point(190, 9, 103);
+		var to = new Point(190, 10, 101);
+		assertHop(true, grid, Pace.WALK, WHOLE_STEP, from, to, "the Jardin's plate");
+		assertHop(false, grid, Pace.WALK, 0.6, from, to, "the Jardin's plate");
+		assertHop(true, grid, Pace.FASTEST, 0.6, from, to, "the Jardin's plate");
+	}
+
 	@Test
 	void aLeafsTopEdgeIsStoodOnWalkedAlongAndDroppedOff() {
 		// The matrix's Leaf edge row: a row of three north-edge leaves at feet level,
