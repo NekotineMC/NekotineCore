@@ -173,6 +173,49 @@ public final class ParkourReach {
 	 */
 	public static final double GAP_TAKEOFF = 0.3;
 
+	/**
+	 * How far past the far edge of its band the brake of a FASTEST hop onto a plate
+	 * nailed near carries any tick of the flight and its settle, at most, in
+	 * blocks: Story 7.23's M1 rows (the {@code near-*} suite of
+	 * {@code ParkourReachIT}: diagonal and straight-gap hops onto a west-facing
+	 * trapdoor panel whose band runs 0.5625..1.25 about its aim 0.90625, capped and
+	 * open, off a full block and a moss carpet, the phases swept as far as this
+	 * course drives the press, three rounds each). It is the deepest come-down
+	 * measured with an aligned run-up at which the body still stood: 0.0471 past
+	 * the band's far edge, rounded here — all four diagonal families reach the same
+	 * tick, 0.5154, in their deepest phase, and there the body's box overlaps the
+	 * panel's edge by 0.0029: the panel spans 0.8125..1 of the cell and the server
+	 * holds a box that merely touches it, whatever {@code BlockModel}'s grip
+	 * demands, and a thousandth further west it would stand on nothing. The line-up
+	 * then walked it back east onto the plate. No tick of no flight rode past this
+	 * bound, and none of the 420 hops fell: the brake, not the arc, ended every
+	 * flight on the panel, never on the floor.
+	 *
+	 * <p>
+	 * These rows ran their approach along the hop's own line, and the law holds of
+	 * that alignment only: a body entering across the plate's thin axis carries
+	 * further. Story 7.23's W1 hedge trace is that case: the body reaches the
+	 * carpet moving west from its previous step (ticks 8-10 move (−0.238, −0.116),
+	 * (−0.241, −0.126), (−0.230, −0.149) a tick, about 27° off west) while the
+	 * hop's line to the aim (185.906, 102.5) runs about 59° off west, so it crosses
+	 * the plate's thin axis at ~0.23 a tick, nearly twice an aligned run-up's. The
+	 * brake presses backward along the line to the aim (yaw 149.3 at tick 11), so
+	 * only about half of it works across the plate: x bleeds −0.123, −0.099,
+	 * −0.077, and the body comes down 0.074 past the band.
+	 */
+	public static final double NEAR_LAND_CARRY = 0.05;
+
+	/**
+	 * How far short of its aim that hop can come down, in blocks: M1 measured
+	 * 0.03375 (the open straight off a block, whose come-down rides the band's near
+	 * side at up to 0.94), rounded here. Note what the rows say of a hedge roof
+	 * like the capped ones: it clipped the arc — apex feet pinned at 0.95/1.0125 of
+	 * room against the open rows' free 1.25 — and moved the come-down only a
+	 * hundredth on the diagonal, up to 0.03 on the straight; no hop it capped fell
+	 * off its plate either. A roof is not what drops a near hop.
+	 */
+	public static final double NEAR_LAND_SHORT = 0.05;
+
 	private static final double EPSILON = 1e-6;
 
 	private ParkourReach() {

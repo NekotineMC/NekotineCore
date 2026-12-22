@@ -16,6 +16,6 @@ public enum Passage {
 	/** Solid: the body may stand on it, never be in it. */
 	FLOOR,
 
-	/** Never passable and not a floor, like a liquid or a fence. */
+	/** Never passable and not a floor, like lava or a fence. */
 	BLOCKED
 }

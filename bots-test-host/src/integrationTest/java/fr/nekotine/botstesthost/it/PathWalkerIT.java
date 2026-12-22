@@ -9,6 +9,7 @@ import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -255,6 +256,16 @@ class PathWalkerIT {
 	/** The same search under the caller's {@code rule}. */
 	private static PathResult find(Location from, Location to, Pace pace, PathRule rule) throws Exception {
 		return PaperServer.onMain(() -> finder().find(from, to, rule, pace)).get(10, TimeUnit.SECONDS);
+	}
+
+	/**
+	 * The same search for a body that walks up rises of up to {@code stepHeight}
+	 * without jumping, which is what its {@link Attribute#STEP_HEIGHT} will let it
+	 * do when it is walked.
+	 */
+	private static PathResult find(Location from, Location to, Pace pace, PathRule rule, double stepHeight)
+			throws Exception {
+		return PaperServer.onMain(() -> finder().find(from, to, rule, pace, stepHeight)).get(10, TimeUnit.SECONDS);
 	}
 
 	/**
@@ -3110,10 +3121,16 @@ class PathWalkerIT {
 	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven,
 	 * the jump key it held, whether the server had it on the ground, and what the
 	 * walker answered on that same tick, and the tick-by-tick trace of the walk.
+	 * {@code end} is the block the body rests in 10 ticks after the walk is done;
+	 * {@code arrival} is the block it was in on the tick the walker answered
+	 * {@link WalkStatus#ARRIVED} (the location {@link Walk} reads before the
+	 * walker's tick, which is the one the walker judged arrival from), or
+	 * {@code null} if it never did.
 	 */
 	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Integer> takeOffs, List<Point> points,
-			double lowestFeet, Point end, double healthBefore, double healthAfter, int fails, List<Location> locations,
-			List<Boolean> jumpHeld, List<Boolean> grounded, List<WalkStatus> statuses, String trace) {
+			double lowestFeet, Point end, Point arrival, double healthBefore, double healthAfter, int fails,
+			List<Location> locations, List<Boolean> jumpHeld, List<Boolean> grounded, List<WalkStatus> statuses,
+			String trace) {
 	}
 
 	/**
@@ -3124,6 +3141,21 @@ class PathWalkerIT {
 	 */
 	private static Parkour parkourWalk(Consumer<Structure> build, Point start, Point goal, Pace searchPace,
 			Pace walkPace) throws Exception {
+		return parkourWalk(build, start, goal, searchPace, walkPace, AStarPathFinder.VANILLA_STEP_HEIGHT, 0);
+	}
+
+	/**
+	 * The same for a body that walks up higher rises than vanilla's, and for one
+	 * that stands where it starts before it is driven: it searches at
+	 * {@code stepHeight} and is given the same {@link Attribute#STEP_HEIGHT} before
+	 * the walker starts, so the step-up the search priced is the one its collision
+	 * resolves; {@code settle} ticks of idling go between the spawn and the first
+	 * drive, which is what a bot already on its feet on the ground does before it
+	 * is given a path - the stride it is on when the first step-up comes is then
+	 * the one the map's bot was on.
+	 */
+	private static Parkour parkourWalk(Consumer<Structure> build, Point start, Point goal, Pace searchPace,
+			Pace walkPace, double stepHeight, int settle) throws Exception {
 		var roster = roster();
 		var structure = structure();
 		var events = new MoveEvents(NAME);
@@ -3137,7 +3169,7 @@ class PathWalkerIT {
 			var to = at(structure, goal.x(), goal.y(), goal.z());
 			// Searched before the bot exists, so the path cannot depend on how long the
 			// search takes to run.
-			var path = find(from, to, searchPace);
+			var path = find(from, to, searchPace, PathRule.ANY, stepHeight);
 			var hinted = assertInstanceOf(HintedPathResult.class, path);
 			var moves = new ArrayList<PathMove>();
 			var takeOffs = new ArrayList<Integer>();
@@ -3147,14 +3179,27 @@ class PathWalkerIT {
 			}
 			register(events);
 			var health = new double[1];
-			walk = PaperServer.onMain(() -> {
-				var spawned = roster.spawn(NAME, from);
-				health[0] = spawned.player().getHealth();
-				return start(spawned, w -> {
-					w.setPace(walkPace);
-					w.follow(path);
+			Consumer<PathWalker> order = w -> {
+				w.setPace(walkPace);
+				w.follow(path);
+			};
+			if (settle > 0) {
+				var settled = PaperServer.onMain(() -> {
+					var spawned = roster.spawn(NAME, from);
+					spawned.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(stepHeight);
+					health[0] = spawned.player().getHealth();
+					return spawned;
 				});
-			});
+				PaperServer.awaitTicks(settle);
+				walk = PaperServer.onMain(() -> start(settled, order));
+			} else {
+				walk = PaperServer.onMain(() -> {
+					var spawned = roster.spawn(NAME, from);
+					spawned.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(stepHeight);
+					health[0] = spawned.player().getHealth();
+					return start(spawned, order);
+				});
+			}
 			var bot = walk.bot;
 			awaitDone(walk);
 			PaperServer.awaitTicks(10);
@@ -3172,9 +3217,15 @@ class PathWalkerIT {
 									i, w.statuses.get(i), l.getX(), l.getY(), l.getZ(), l.getYaw(), w.sprinting.get(i),
 									w.jumpHeld.get(i), w.grounded.get(i)));
 				}
+				var arrivedAt = w.statuses.indexOf(WalkStatus.ARRIVED);
+				Point arrival = null;
+				if (arrivedAt >= 0) {
+					var a = w.locations.get(arrivedAt);
+					arrival = new Point(a.getBlockX() - structure.cx, a.getBlockY(), a.getBlockZ() - structure.cz);
+				}
 				return new Parkour(w.phases(), moves, takeOffs, points, Math.min(lowest, end.getY()),
 						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
-						health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
+						arrival, health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
 						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), List.copyOf(w.statuses), trace.toString());
 			});
 		} finally {
@@ -3190,11 +3241,20 @@ class PathWalkerIT {
 	 * {@link PathMove#PARKOUR} stride.
 	 */
 	private static void assertParkourWalk(Parkour run, String what, Point landing, boolean parkour) {
+		assertCleanParkourWalk(run, what, parkour);
+		assertEquals(landing, run.end(), what + ": ended away from the landing: " + run);
+	}
+
+	/**
+	 * Everything {@link #assertParkourWalk} checks but where the body ends: the
+	 * phases, the PARKOUR stride if {@code parkour}, the lowest feet over the walk
+	 * and where the body rests after it, the health and the failed moves.
+	 */
+	private static void assertCleanParkourWalk(Parkour run, String what, boolean parkour) {
 		if (parkour) {
 			assertTrue(run.moves().contains(PathMove.PARKOUR), what + ": no PARKOUR move: " + run);
 		}
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
-		assertEquals(landing, run.end(), what + ": ended away from the landing: " + run);
 		assertTrue(run.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + run.lowestFeet() + ": " + run);
 		assertEquals(run.healthBefore(), run.healthAfter(), 1e-3, what + ": health changed: " + run);
 		assertEquals(0, run.fails(), what + ": PlayerFailMoveEvent fired: " + run);
@@ -4178,5 +4238,273 @@ class PathWalkerIT {
 			assertFalse(run.wentUnder(), what + ": the eyes went under in a 1-deep pond: " + run);
 			assertSearchedFromTheDrop(run, what);
 		}
+	}
+
+	// Story 7.23 (package I1): the Jardin's west hedge, the map's blocks
+	// rebuilt block for block and walked by the real walker. Before the fix
+	// the walker aimed the first plate's point at the middle of its band, the
+	// full leaves block beside it stopped the body's box, and vanilla's
+	// step-up lifted the body onto the carpet over them (R1): it circled the
+	// aim up there until it was STUCK about 40 ticks in, with no failed move.
+	// Package W1 clips the band against the neighbour, so the body stands in
+	// the room that is really there, and package W2 lines the fastest pace's
+	// run-up up before it hops onto the far plate.
+
+	/**
+	 * The map's column this course's centre stands for: the plates run along x 187.
+	 */
+	private static final int HEDGE_X = 187;
+
+	/**
+	 * The map's row this course's centre stands for: the hedge runs along z 104.
+	 */
+	private static final int HEDGE_Z = 104;
+
+	/** The map's feet level, the one this course's {@link #FEET_Y} stands for. */
+	private static final int HEDGE_Y = 9;
+
+	/**
+	 * The step height the bot that leaves the Jardin walks with: Vi6 gives a player
+	 * in the map +0.5 over the vanilla 0.6, and it is that 1.1 which lifts the body
+	 * onto the hedge's carpet instead of stopping it at the leaves (R1).
+	 */
+	private static final double HEDGE_STEP_HEIGHT = 1.1;
+
+	/** The bot's cell on the bank, the map's 187 9 104. */
+	private static final Point HEDGE_START = new Point(0, FEET_Y, 0);
+
+	/** The goal's cell past the hedge, the map's 184 9 102. */
+	private static final Point HEDGE_GOAL = new Point(-3, FEET_Y, -2);
+
+	/** The plate over the pond, the map's 187 10 103. */
+	private static final Point HEDGE_PLATE = new Point(0, FEET_Y + 1, -1);
+
+	/** The hedge's carpet top, the map's 186 11 103. */
+	private static final Point HEDGE_CARPET = new Point(-1, FEET_Y + 2, -1);
+
+	/** The far plate one cell west and one north, the map's 185 11 102. */
+	private static final Point HEDGE_FAR_PLATE = new Point(-2, FEET_Y + 2, -2);
+
+	/** How many ticks of the trace a hedge row's failure message gives. */
+	private static final int HEDGE_TRACE_TICKS = 12;
+
+	/**
+	 * The Jardin's west hedge at the Solar Industries side, as the map builds it,
+	 * placed block for block at an offset: the bot's cell 187 9 104 is this
+	 * course's centre column at {@link #FEET_Y}, so a block stands at
+	 * {@code dx = x - 187}, {@code dz = z - 104} and {@code FEET_Y + y - 9} (the
+	 * map's y 9 is the feet level, its y 8 the floor). The floor is concrete at x
+	 * 182..184, andesite at x 185, grass under the bot and the lane's north end at
+	 * 186..187 8 101 and 186..187 8 104..105, and stone at 186 8 102..103. The
+	 * hedge is one column thick at x 186 - azalea leaves and flowering azalea
+	 * leaves at y 9 and 10 with a moss carpet row along their top at 186 11
+	 * 102..105 - and its west face carries spruce trapdoors: the east-facing bottom
+	 * halves open as plates over the pond at 187 9 103 and 187 9 102, the
+	 * west-facing ones at 185 9 102..104, and a top half standing a block above the
+	 * pond's far side at 185 10 102 (with its twin at 185 10 101 and the 185 11..12
+	 * 101 pair stacked over it), which is the step the crossing walks. The map
+	 * roofs the crossing: closed top-half trapdoors over the hedge's top at 186 13
+	 * 102..104, an open one at 185 13 101, jungle leaves at y 14 and bamboo at 187
+	 * 13..14 101. That roof is what makes the fastest search hop onto 185,11,102:
+	 * it caps the arc, and a capped flight costs 3 ticks against the walked
+	 * diagonal's 1.09, while the walking pace is offered no hop under a ceiling at
+	 * all. Everything else in the box is air, so the void past its floor, the pond
+	 * under the plates and the hedge's own thickness leave the carpet's top as the
+	 * only way across: searched at the map's step height the path is the map's own,
+	 * 187,9,104 STEP_UP 187,10,103 STEP_UP 186,11,103 then 185,11,102 walked at the
+	 * walking pace and hopped as a PARKOUR stride at the fastest one, DROP
+	 * 184,9,102. Three things stand in for the map: the pond at 187 8 103 and 187 8
+	 * 102 is a plain water source where the map holds seagrass in its water, and is
+	 * sealed with stone below and at 188 8 102..103 so its source stays in those
+	 * two cells instead of flowing over the course; the bamboo at 187 13..14 101 is
+	 * placed on air, as the map has it up the wall, and stands because nothing
+	 * updates the block under it; and the hedge's walls along z 100 are left out,
+	 * the void past the course's floor doing their work. Story 7.23.
+	 */
+	private static void jardinHedge(Structure structure) {
+		var concrete = Bukkit.createBlockData("minecraft:gray_concrete");
+		var andesite = Bukkit.createBlockData("minecraft:andesite");
+		var grass = Bukkit.createBlockData("minecraft:grass_block");
+		var water = Bukkit.createBlockData("minecraft:water");
+		var leaf = Bukkit.createBlockData("minecraft:azalea_leaves[persistent=true]");
+		var flower = Bukkit.createBlockData("minecraft:flowering_azalea_leaves[persistent=true]");
+		var azalea = Bukkit.createBlockData("minecraft:azalea");
+		var carpet = Bukkit.createBlockData("minecraft:moss_carpet");
+		var plate = Bukkit.createBlockData("minecraft:spruce_trapdoor[facing=east,half=bottom,open=true]");
+		var near = Bukkit.createBlockData("minecraft:spruce_trapdoor[facing=west,half=bottom,open=true]");
+		var far = Bukkit.createBlockData("minecraft:spruce_trapdoor[facing=west,half=top,open=true]");
+		// The map's floor: x 182..184, then 185, along z 101..105.
+		for (int dz = -3; dz <= 1; dz++) {
+			for (int dx = -5; dx <= -3; dx++) {
+				place(structure, dx, FLOOR_Y, dz, concrete);
+			}
+			place(structure, -2, FLOOR_Y, dz, andesite);
+		}
+		// The bank the bot starts on, the grass at the lane's north end (186 8 101 and
+		// 187 8 101) and the stone under the hedge's foot (186 8 102..103).
+		for (int dz = 0; dz <= 1; dz++) {
+			for (int dx = -1; dx <= 0; dx++) {
+				place(structure, dx, FLOOR_Y, dz, grass);
+			}
+		}
+		place(structure, -1, FLOOR_Y, -3, grass);
+		place(structure, 0, FLOOR_Y, -3, grass);
+		structure.fill(-1, FLOOR_Y, -2, -1, FLOOR_Y, -1);
+		// The pond: a plain source where the map has seagrass in its water, sealed
+		// below and at 188 8 102..103 so it stays in its two cells, and the plates over
+		// it.
+		structure.fill(0, FLOOR_Y - 1, -2, 1, FLOOR_Y - 1, -1).fill(1, FLOOR_Y, -2, 1, FLOOR_Y, -1);
+		for (int dz = -2; dz <= -1; dz++) {
+			place(structure, 0, FLOOR_Y, dz, water);
+			place(structure, 0, FEET_Y, dz, plate);
+		}
+		// The hedge's feet level: leaves over the pond's far side, azalea on the
+		// bank's side, and the west-facing bottom halves at 185 9 102..104.
+		for (int dz = -2; dz <= -1; dz++) {
+			place(structure, -1, FEET_Y, dz, leaf);
+		}
+		for (int dz = 0; dz <= 1; dz++) {
+			place(structure, -1, FEET_Y, dz, azalea);
+		}
+		for (int dz = -2; dz <= 0; dz++) {
+			place(structure, -2, FEET_Y, dz, near);
+		}
+		// The hedge's tops at 186 10 102..105, azalea leaves and flowering azalea
+		// leaves alternating, and the far plate at 185 10 102 with its twin north of
+		// it, then the carpet row along the hedge's top at 186 11 102..105.
+		place(structure, -1, FEET_Y + 1, -2, leaf);
+		place(structure, -1, FEET_Y + 1, -1, flower);
+		place(structure, -1, FEET_Y + 1, 0, leaf);
+		place(structure, -1, FEET_Y + 1, 1, flower);
+		place(structure, -2, FEET_Y + 1, -2, far);
+		place(structure, -2, FEET_Y + 1, -3, far);
+		for (int dz = -2; dz <= 1; dz++) {
+			place(structure, -1, FEET_Y + 2, dz, carpet);
+		}
+		place(structure, -2, FEET_Y + 2, -3, near);
+		place(structure, -2, FEET_Y + 3, -3, far);
+		// The map's roof over the crossing: closed top-half spruce trapdoors along
+		// 186 13 102..104, an open west-facing top half at 185 13 101, jungle leaves at
+		// y 14, and bamboo up at 187 13..14 101. That roof is what makes the fastest
+		// search hop the stride to 185,11,102 instead of walking it: it caps the arc,
+		// and a capped flight costs 3 ticks against the walked diagonal's 1.09 walk
+		// units, while the walking pace is offered no hop under a ceiling at all.
+		var roof = Bukkit.createBlockData("minecraft:spruce_trapdoor[facing=north,half=top,open=false]");
+		var canopy = Bukkit.createBlockData("minecraft:jungle_leaves[persistent=true]");
+		var cane = Bukkit.createBlockData("minecraft:bamboo");
+		for (int dz = -2; dz <= 0; dz++) {
+			place(structure, -1, FEET_Y + 4, dz, roof);
+		}
+		place(structure, -2, FEET_Y + 4, -3, far);
+		place(structure, 0, FEET_Y + 4, -3, cane);
+		place(structure, -2, FEET_Y + 5, -3, canopy);
+		place(structure, 0, FEET_Y + 5, -3, cane);
+		place(structure, -1, FEET_Y + 5, -2, canopy);
+		place(structure, 0, FEET_Y + 5, -2, canopy);
+		place(structure, 0, FEET_Y + 5, -1, canopy);
+		place(structure, -3, FEET_Y + 5, 0, canopy);
+		place(structure, -2, FEET_Y + 5, 0, canopy);
+	}
+
+	/**
+	 * The hedge crossed at {@code pace}: searched and walked at the map's step
+	 * height, from the bank's cell to the goal's past the hedge, with the bot
+	 * standing settled on the bank for 10 ticks before the walker takes it - as the
+	 * map's bot stood, and far enough into its stride for the step-up onto the
+	 * plate to come on the tick it came on there. Driven from a cold spawn the
+	 * first stride is a tick shorter, and that one tick is what carries the body
+	 * into the carpet's cell beside the leaves instead of leaving it on the plate's
+	 * column: the course is then crossed today and the walk shows nothing.
+	 */
+	private static Parkour hedgeWalk(Pace pace) throws Exception {
+		return parkourWalk(PathWalkerIT::jardinHedge, HEDGE_START, HEDGE_GOAL, pace, pace, HEDGE_STEP_HEIGHT, 10);
+	}
+
+	/**
+	 * The crossing the story asks for: the path is the map's, passing the plate at
+	 * 187 10 103, the carpet at 186 11 103 and the far plate at 185 11 102 - the
+	 * fastest pace hopped onto that last cell as {@link PathMove#PARKOUR} does, the
+	 * walking one walks it - and the walker arrives on 184 9 102 having never
+	 * reported STUCK, never failed a move, never left the feet level and never lost
+	 * health. Before Story 7.23 the body was lifted onto the carpet beside the
+	 * leaves and circled the plate's aim until it was STUCK about 40 ticks in, with
+	 * no failed move (R1).
+	 * <p>
+	 * Where the body is is read on the tick the walker reports ARRIVED, not after
+	 * the 10 settle ticks: on arrival the walker releases its keys and a body that
+	 * landed off the 2-block drop at sprint speed coasts on, about 0.4 of a block
+	 * at FASTEST, out of the goal cell. That coast is deferred work, not this
+	 * crossing: the body only has to rest on the goal's floor, a cell away at most.
+	 */
+	private static void assertCrossedTheHedge(Parkour run, String what, boolean parkour) {
+		assertFalse(run.statuses().isEmpty(), what + ": the walker never ticked: " + hedgeReport(run));
+		for (var cell : List.of(HEDGE_PLATE, HEDGE_CARPET, HEDGE_FAR_PLATE)) {
+			assertTrue(run.points().contains(cell),
+					what + ": the path misses " + hedgeCell(cell) + ": " + hedgeReport(run));
+		}
+		var stride = run.moves().get(run.points().indexOf(HEDGE_FAR_PLATE));
+		if (parkour) {
+			assertEquals(PathMove.PARKOUR, stride, what + ": the stride to " + hedgeCell(HEDGE_FAR_PLATE) + " is not "
+					+ PathMove.PARKOUR + ": " + hedgeReport(run));
+		} else {
+			assertNotEquals(PathMove.PARKOUR, stride, what + ": the stride to " + hedgeCell(HEDGE_FAR_PLATE) + " is "
+					+ PathMove.PARKOUR + " at the walking pace: " + hedgeReport(run));
+		}
+		var stuck = run.statuses().indexOf(WalkStatus.STUCK);
+		assertEquals(-1, stuck, what + ": STUCK on tick " + stuck + ": " + hedgeReport(run));
+		assertEquals(WalkStatus.ARRIVED, run.statuses().getLast(), what + ": not arrived: " + hedgeReport(run));
+		assertCleanParkourWalk(run, what, parkour);
+		assertEquals(HEDGE_GOAL, run.arrival(), what + ": arrived away from the goal: " + hedgeReport(run));
+		assertTrue(run.grounded().get(run.statuses().indexOf(WalkStatus.ARRIVED)),
+				what + ": arrived in the air: " + hedgeReport(run));
+		var rest = run.end();
+		assertTrue(
+				rest.y() == HEDGE_GOAL.y() && Math.abs(rest.x() - HEDGE_GOAL.x()) <= 1
+						&& Math.abs(rest.z() - HEDGE_GOAL.z()) <= 1,
+				what + ": came to rest away from the goal: " + hedgeReport(run));
+	}
+
+	/** The map's cell a course-relative point stands for. */
+	private static Point hedgeCell(Point relative) {
+		return new Point(HEDGE_X + relative.x(), HEDGE_Y + relative.y() - FEET_Y, HEDGE_Z + relative.z());
+	}
+
+	/**
+	 * A hedge row's failure report: the searched path with the move of every point
+	 * and the cells it had to pass, where the walk ended and where the body rested
+	 * after it in the map's own coordinates, and the last ticks of the trace -
+	 * position, keys and whether the server had it on the ground.
+	 */
+	private static String hedgeReport(Parkour run) {
+		var report = new StringBuilder("\n  path:");
+		for (int i = 0; i < run.points().size(); i++) {
+			report.append(' ').append(run.moves().get(i)).append(' ').append(hedgeCell(run.points().get(i)));
+		}
+		report.append("\n  must pass ")
+				.append(List.of(hedgeCell(HEDGE_PLATE), hedgeCell(HEDGE_CARPET), hedgeCell(HEDGE_FAR_PLATE)));
+		report.append("\n  statuses ").append(run.statuses());
+		report.append("\n  health ").append(run.healthBefore()).append(" -> ").append(run.healthAfter());
+		report.append(", fails ").append(run.fails()).append(", rested in the cell ").append(hedgeCell(run.end()));
+		if (!run.locations().isEmpty()) {
+			var start = run.locations().getFirst();
+			var end = run.locations().getLast();
+			report.append(", the walk's last tick at the map's (").append(end.getX() - start.getX() + HEDGE_X + 0.5)
+					.append(", ").append(end.getY() - start.getY() + HEDGE_Y).append(", ")
+					.append(end.getZ() - start.getZ() + HEDGE_Z + 0.5).append(')');
+		}
+		var trace = run.trace().lines().toList();
+		return report.append("\n  the last ticks:")
+				.append(String.join("\n", trace.subList(Math.max(0, trace.size() - HEDGE_TRACE_TICKS), trace.size())))
+				.toString();
+	}
+
+	@Test
+	void theBotCrossesTheJardinHedgeOverItsTrapdoorPlatesAtWalkingPace() throws Exception {
+		assertCrossedTheHedge(hedgeWalk(Pace.WALK), "the Jardin hedge at WALK", false);
+	}
+
+	@Test
+	void theBotCrossesTheJardinHedgeOverItsTrapdoorPlatesAtFastestPace() throws Exception {
+		assertCrossedTheHedge(hedgeWalk(Pace.FASTEST), "the Jardin hedge at FASTEST", true);
 	}
 }
