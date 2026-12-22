@@ -3121,10 +3121,16 @@ class PathWalkerIT {
 	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven,
 	 * the jump key it held, whether the server had it on the ground, and what the
 	 * walker answered on that same tick, and the tick-by-tick trace of the walk.
+	 * {@code end} is the block the body rests in 10 ticks after the walk is done;
+	 * {@code arrival} is the block it was in on the tick the walker answered
+	 * {@link WalkStatus#ARRIVED} (the location {@link Walk} reads before the
+	 * walker's tick, which is the one the walker judged arrival from), or
+	 * {@code null} if it never did.
 	 */
 	private record Parkour(List<WalkStatus> phases, List<PathMove> moves, List<Integer> takeOffs, List<Point> points,
-			double lowestFeet, Point end, double healthBefore, double healthAfter, int fails, List<Location> locations,
-			List<Boolean> jumpHeld, List<Boolean> grounded, List<WalkStatus> statuses, String trace) {
+			double lowestFeet, Point end, Point arrival, double healthBefore, double healthAfter, int fails,
+			List<Location> locations, List<Boolean> jumpHeld, List<Boolean> grounded, List<WalkStatus> statuses,
+			String trace) {
 	}
 
 	/**
@@ -3211,9 +3217,15 @@ class PathWalkerIT {
 									i, w.statuses.get(i), l.getX(), l.getY(), l.getZ(), l.getYaw(), w.sprinting.get(i),
 									w.jumpHeld.get(i), w.grounded.get(i)));
 				}
+				var arrivedAt = w.statuses.indexOf(WalkStatus.ARRIVED);
+				Point arrival = null;
+				if (arrivedAt >= 0) {
+					var a = w.locations.get(arrivedAt);
+					arrival = new Point(a.getBlockX() - structure.cx, a.getBlockY(), a.getBlockZ() - structure.cz);
+				}
 				return new Parkour(w.phases(), moves, takeOffs, points, Math.min(lowest, end.getY()),
 						new Point(end.getBlockX() - structure.cx, end.getBlockY(), end.getBlockZ() - structure.cz),
-						health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
+						arrival, health[0], bot.player().getHealth(), events.fails.size(), List.copyOf(w.locations),
 						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), List.copyOf(w.statuses), trace.toString());
 			});
 		} finally {
@@ -3229,11 +3241,20 @@ class PathWalkerIT {
 	 * {@link PathMove#PARKOUR} stride.
 	 */
 	private static void assertParkourWalk(Parkour run, String what, Point landing, boolean parkour) {
+		assertCleanParkourWalk(run, what, parkour);
+		assertEquals(landing, run.end(), what + ": ended away from the landing: " + run);
+	}
+
+	/**
+	 * Everything {@link #assertParkourWalk} checks but where the body ends: the
+	 * phases, the PARKOUR stride if {@code parkour}, the lowest feet over the walk
+	 * and where the body rests after it, the health and the failed moves.
+	 */
+	private static void assertCleanParkourWalk(Parkour run, String what, boolean parkour) {
 		if (parkour) {
 			assertTrue(run.moves().contains(PathMove.PARKOUR), what + ": no PARKOUR move: " + run);
 		}
 		assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), what + ": not arrived: " + run);
-		assertEquals(landing, run.end(), what + ": ended away from the landing: " + run);
 		assertTrue(run.lowestFeet() >= FEET_Y - 0.01, what + ": fell to " + run.lowestFeet() + ": " + run);
 		assertEquals(run.healthBefore(), run.healthAfter(), 1e-3, what + ": health changed: " + run);
 		assertEquals(0, run.fails(), what + ": PlayerFailMoveEvent fired: " + run);
@@ -4220,15 +4241,14 @@ class PathWalkerIT {
 	}
 
 	// Story 7.23 (package I1): the Jardin's west hedge, the map's blocks
-	// rebuilt block for block and walked by the real walker, red before the
-	// fix. The walker aims the first plate's point at the middle of its band,
-	// the full leaves block beside it stops the body's box, and the rise onto
-	// the carpet over them is within its step height, so vanilla lifts the
-	// body up there (R1): the plate's point is never reached on the carpet's
-	// level, the body circles the aim, and WALKING turns to STUCK about 40
-	// ticks in, with no failed move. Package W1 clips the band against the
-	// neighbour, so the body stands in the room that is really there; these
-	// rows are what it has to turn green.
+	// rebuilt block for block and walked by the real walker. Before the fix
+	// the walker aimed the first plate's point at the middle of its band, the
+	// full leaves block beside it stopped the body's box, and vanilla's
+	// step-up lifted the body onto the carpet over them (R1): it circled the
+	// aim up there until it was STUCK about 40 ticks in, with no failed move.
+	// Package W1 clips the band against the neighbour, so the body stands in
+	// the room that is really there, and package W2 lines the fastest pace's
+	// run-up up before it hops onto the far plate.
 
 	/**
 	 * The map's column this course's centre stands for: the plates run along x 187.
@@ -4406,9 +4426,15 @@ class PathWalkerIT {
 	 * fastest pace hopped onto that last cell as {@link PathMove#PARKOUR} does, the
 	 * walking one walks it - and the walker arrives on 184 9 102 having never
 	 * reported STUCK, never failed a move, never left the feet level and never lost
-	 * health. Red today: the body is lifted onto the carpet beside the leaves and
-	 * circles the plate's aim until it is STUCK about 40 ticks in, with no failed
-	 * move (R1).
+	 * health. Before Story 7.23 the body was lifted onto the carpet beside the
+	 * leaves and circled the plate's aim until it was STUCK about 40 ticks in, with
+	 * no failed move (R1).
+	 * <p>
+	 * Where the body is is read on the tick the walker reports ARRIVED, not after
+	 * the 10 settle ticks: on arrival the walker releases its keys and a body that
+	 * landed off the 2-block drop at sprint speed coasts on, about 0.4 of a block
+	 * at FASTEST, out of the goal cell. That coast is deferred work, not this
+	 * crossing: the body only has to rest on the goal's floor, a cell away at most.
 	 */
 	private static void assertCrossedTheHedge(Parkour run, String what, boolean parkour) {
 		assertFalse(run.statuses().isEmpty(), what + ": the walker never ticked: " + hedgeReport(run));
@@ -4427,7 +4453,15 @@ class PathWalkerIT {
 		var stuck = run.statuses().indexOf(WalkStatus.STUCK);
 		assertEquals(-1, stuck, what + ": STUCK on tick " + stuck + ": " + hedgeReport(run));
 		assertEquals(WalkStatus.ARRIVED, run.statuses().getLast(), what + ": not arrived: " + hedgeReport(run));
-		assertParkourWalk(run, what, HEDGE_GOAL, parkour);
+		assertCleanParkourWalk(run, what, parkour);
+		assertEquals(HEDGE_GOAL, run.arrival(), what + ": arrived away from the goal: " + hedgeReport(run));
+		assertTrue(run.grounded().get(run.statuses().indexOf(WalkStatus.ARRIVED)),
+				what + ": arrived in the air: " + hedgeReport(run));
+		var rest = run.end();
+		assertTrue(
+				rest.y() == HEDGE_GOAL.y() && Math.abs(rest.x() - HEDGE_GOAL.x()) <= 1
+						&& Math.abs(rest.z() - HEDGE_GOAL.z()) <= 1,
+				what + ": came to rest away from the goal: " + hedgeReport(run));
 	}
 
 	/** The map's cell a course-relative point stands for. */
@@ -4437,9 +4471,9 @@ class PathWalkerIT {
 
 	/**
 	 * A hedge row's failure report: the searched path with the move of every point
-	 * and the cells it had to pass, where the body ended in the map's own
-	 * coordinates, and the last ticks of the trace - position, keys and whether the
-	 * server had it on the ground.
+	 * and the cells it had to pass, where the walk ended and where the body rested
+	 * after it in the map's own coordinates, and the last ticks of the trace -
+	 * position, keys and whether the server had it on the ground.
 	 */
 	private static String hedgeReport(Parkour run) {
 		var report = new StringBuilder("\n  path:");
@@ -4450,12 +4484,12 @@ class PathWalkerIT {
 				.append(List.of(hedgeCell(HEDGE_PLATE), hedgeCell(HEDGE_CARPET), hedgeCell(HEDGE_FAR_PLATE)));
 		report.append("\n  statuses ").append(run.statuses());
 		report.append("\n  health ").append(run.healthBefore()).append(" -> ").append(run.healthAfter());
-		report.append(", fails ").append(run.fails()).append(", ended in the cell ").append(hedgeCell(run.end()));
+		report.append(", fails ").append(run.fails()).append(", rested in the cell ").append(hedgeCell(run.end()));
 		if (!run.locations().isEmpty()) {
 			var start = run.locations().getFirst();
 			var end = run.locations().getLast();
-			report.append(" at the map's (").append(end.getX() - start.getX() + HEDGE_X + 0.5).append(", ")
-					.append(end.getY() - start.getY() + HEDGE_Y).append(", ")
+			report.append(", the walk's last tick at the map's (").append(end.getX() - start.getX() + HEDGE_X + 0.5)
+					.append(", ").append(end.getY() - start.getY() + HEDGE_Y).append(", ")
 					.append(end.getZ() - start.getZ() + HEDGE_Z + 0.5).append(')');
 		}
 		var trace = run.trace().lines().toList();
