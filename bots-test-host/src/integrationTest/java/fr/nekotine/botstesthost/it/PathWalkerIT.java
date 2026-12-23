@@ -90,7 +90,8 @@ import org.junit.jupiter.api.Test;
  * a ledge no fall reaches, and steps off its side onto the platform when the
  * search costs the fall as cheaper; its ladder and vine descents take that same
  * fall off the rungs, straight down or diagonally off a rung into the air
- * beside the column.
+ * beside the column. Story 7.19: it walks off an edge 6 high where falls do no
+ * damage, and goes round it where they do.
  */
 class PathWalkerIT {
 
@@ -5029,5 +5030,26 @@ class PathWalkerIT {
 		};
 		assertLeapsAtEveryStride("a leap off a near plate", build, FEET_Y, 2, FEET_Y - 1, Pace.FASTEST);
 		assertLeapsAtEveryStride("a leap off a near plate", build, FEET_Y, 1, FEET_Y, Pace.WALK);
+	}
+
+	@Test
+	void theBotDropsOffADeepEdgeOrGoesRoundItByTheFallDamageRule() throws Exception {
+		var was = PathFinderIT.fallDamage(true);
+		try {
+			for (var hurts : List.of(true, false)) {
+				PathFinderIT.fallDamage(hurts);
+				for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+					var run = swimWalk(PathFinderIT::deepEdge, 0, -1, new Point(0, FEET_Y - 6, 3), pace, null, 0);
+					var what = "falls hurt " + hurts + ", at " + pace;
+					assertSwamClean(run, what);
+					assertEquals(20, run.healthAfter(), 1e-3, what);
+					// One drop of 6, or the two of 3 of the way round.
+					assertEquals(hurts ? 2 : 1, run.firstMoves().stream().filter(m -> m == PathMove.DROP).count(),
+							what + ": " + run);
+				}
+			}
+		} finally {
+			PathFinderIT.fallDamage(was);
+		}
 	}
 }
