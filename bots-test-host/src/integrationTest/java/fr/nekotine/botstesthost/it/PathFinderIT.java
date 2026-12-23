@@ -36,6 +36,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.bukkit.Axis;
 import org.bukkit.Bukkit;
+import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -86,7 +87,8 @@ import org.junit.jupiter.api.Test;
  * swum through and waded across, its banks dropped into and climbed out of, a
  * body stood in the water floats up to its surface, the water plants float it
  * like water, lava and a rule's ban keep it out, and a plate's or a scaffolding
- * course is no bank to climb.
+ * course is no bank to climb. Story 7.19: drops follow the world's
+ * {@link GameRules#FALL_DAMAGE} rule.
  */
 class PathFinderIT {
 
@@ -2637,6 +2639,82 @@ class PathFinderIT {
 			assertFalse(points(path).stream().anyMatch(p -> p.z() >= cz + 2 && p.z() <= cz + 4 && p.y() >= FEET_Y - 1),
 					"stood in the pool, " + where);
 		} finally {
+			clear(structure);
+		}
+	}
+
+	/**
+	 * Sets whether falls hurt in the world of the courses.
+	 *
+	 * @return whether they did, to be set back in a finally
+	 */
+	static boolean fallDamage(boolean hurts) throws Exception {
+		return PaperServer.onMain(() -> {
+			var world = Bukkit.getWorlds().getFirst();
+			boolean was = world.getGameRuleValue(GameRules.FALL_DAMAGE);
+			world.setGameRule(GameRules.FALL_DAMAGE, hurts);
+			return was;
+		});
+	}
+
+	/**
+	 * A ledge at dx 0..6, dz -1..0, its edge 6 above the floor under it at dz 1..4,
+	 * and past its end a step half way down (dx 7..8): the way round, by two drops
+	 * of 3.
+	 */
+	static void deepEdge(Structure s) {
+		deepEdgeAlone(s);
+		s.fill(7, FLOOR_Y - 6, -1, 8, FLOOR_Y - 3, 0);
+	}
+
+	/** The same with no step: the edge is the only way down. */
+	private static void deepEdgeAlone(Structure s) {
+		s.fill(-1, FLOOR_Y - 6, -1, 9, FLOOR_Y - 6, 4).fill(0, FLOOR_Y - 5, -1, 6, FLOOR_Y, 0);
+	}
+
+	@Test
+	void dropsFollowTheWorldsFallDamageRule() throws Exception {
+		var structure = structure();
+		var was = fallDamage(true);
+		try {
+			int low = FEET_Y - 6;
+			var edge = point(structure, 0, FEET_Y, 0);
+			var foot = point(structure, 0, low, 1);
+			var paces = List.of(Pace.WALK, Pace.FASTEST);
+			for (var pace : paces) {
+				var stopped = findAt(structure, PathFinderIT::deepEdgeAlone, 0, -1, 0, low, 3, pace);
+				assertFalse(stopped.canReachFinalPoint(), "falls hurt, at " + pace + ": " + points(stopped));
+				assertEquals(edge, Point.of(stopped.getFinalPoint()), "not at the top: " + points(stopped));
+			}
+			for (var pace : paces) {
+				var round = findAt(structure, PathFinderIT::deepEdge, 0, -1, 0, low, 3, pace);
+				assertTrue(round.canReachFinalPoint(), "falls hurt, at " + pace + ": " + points(round));
+				assertAdjacent(round);
+			}
+			fallDamage(false);
+			for (var pace : paces) {
+				var down = findAt(structure, PathFinderIT::deepEdge, 0, -1, 0, low, 3, pace);
+				var where = "falls do not hurt, at " + pace + ": " + points(down) + " " + moves(down);
+				assertTrue(down.canReachFinalPoint(), where);
+				assertTrue(hops(down, edge, foot), where);
+				assertEquals(PathMove.DROP, moves(down).get(points(down).indexOf(foot)), where);
+			}
+			// The deepest drop, and one more.
+			for (int depth = 16; depth <= 17; depth++) {
+				int dx = depth == 16 ? -8 : -5;
+				int floor = FLOOR_Y - depth;
+				Consumer<Structure> shaft = s -> s.fill(dx, FLOOR_Y, 0, dx, FLOOR_Y, 0).fill(dx, floor, 1, dx, floor,
+						2);
+				var fall = findAt(structure, shaft, dx, 0, dx, floor + 1, 1, Pace.WALK);
+				assertEquals(depth == 16, fall.canReachFinalPoint(), depth + " down: " + points(fall));
+				// Both ends in the air over it: the start falls to a floor 17 under both, as
+				// deep as the snapshot goes.
+				var air = findAt(structure, shaft, dx, 1, dx, FEET_Y, 1, Pace.WALK);
+				assertEquals(point(structure, dx, depth == 16 ? floor + 1 : FEET_Y, 1), points(air).getFirst(),
+						"started " + depth + " up");
+			}
+		} finally {
+			fallDamage(was);
 			clear(structure);
 		}
 	}

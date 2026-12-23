@@ -216,6 +216,28 @@ public final class ParkourReach {
 	 */
 	public static final double NEAR_LAND_SHORT = 0.05;
 
+	/**
+	 * What a hop off a floor is charged more to land on a leaf whose panel stands
+	 * on the landing cell's far edge, in blocks. It is a fitted charge, not the
+	 * extra way, which is {@code 1 - PLATE}: {@link #REACH} and {@link #WALK_REACH}
+	 * are set below what a body flies, and this is what is left to charge. Every
+	 * charged far row of {@code ParkourReachIT.measureFarPlateLandings} is
+	 * separated by any charge above 0.534 and up to 0.65. A leap off a rung is
+	 * charged {@link #CLIMB_FAR_LAND}.
+	 */
+	public static final double FAR_LAND = 0.6;
+
+	/**
+	 * The same for a leap off a rung, at every level, in blocks: the climb exit's
+	 * reaches have no slack over what a hung body flies, and that suite's rung rows
+	 * miss the panel by millimetres one level down at a sprint and two down at a
+	 * walk. Each of those rows is one trajectory. They allow any charge above 0.849
+	 * and up to 1.086, apart from the walked leap three levels down, which lands
+	 * and is refused: {@link #climbExitCarry} credits {@link #CLIMB_EXIT_MAX_DROP}
+	 * levels of fall at most.
+	 */
+	public static final double CLIMB_FAR_LAND = 0.9;
+
 	private static final double EPSILON = 1e-6;
 
 	private ParkourReach() {
@@ -225,7 +247,8 @@ public final class ParkourReach {
 	 * @param travel
 	 *            the hop's distance between the take-off's cell centre and the
 	 *            point the body comes down at (the landing's centre, plus what
-	 *            {@link #bandOffset} adds for a post band)
+	 *            {@link #bandOffset} adds for a post band, or {@link #FAR_LAND} for
+	 *            a leaf's far edge)
 	 * @param rubs
 	 *            whether the line rubs an obstacle's face, which is charged entire
 	 * @return how far the body's box must fly for the hop to land
