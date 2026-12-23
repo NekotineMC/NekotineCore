@@ -182,13 +182,13 @@ import org.bukkit.inventory.EquipmentSlot;
  * take-off level at least {@value #GAP_TAKEOFF} block past the take-off block's
  * centre along the gap's axis (sooner off a leaf's plate, see
  * {@link #seamTakeOffs}), up to the tick after the step that leaves the block
- * at a straight gap, on which a jump still takes, and reaches the landing only once landed in it
- * (a {@link PathMove#PARKOUR} point is the same leap, off both axes or under a
- * low ceiling, and that hint is the only one the walker needs for a move its
- * own geometry does not tell it). A body that is there but still moving away
- * from the landing, because it came onto the take-off from the landing's side,
- * does not jump on that speed: it goes back to the block's centre first and
- * runs up from there, once per take-off (Story 7.24, see
+ * at a straight gap, on which a jump still takes, and reaches the landing only
+ * once landed in it (a {@link PathMove#PARKOUR} point is the same leap, off
+ * both axes or under a low ceiling, and that hint is the only one the walker
+ * needs for a move its own geometry does not tell it). A body that is there but
+ * still moving away from the landing, because it came onto the take-off from
+ * the landing's side, does not jump on that speed: it goes back to the block's
+ * centre first and runs up from there, once per take-off (Story 7.24, see
  * {@link #backsForARunUp}); a closed wooden door in the next point's feet or
  * head block is right-clicked, at most once every {@value #DOOR_RETRY_TICKS}
  * ticks. A point is a sneak point when its head block is a {@link Kind#FLOOR}
