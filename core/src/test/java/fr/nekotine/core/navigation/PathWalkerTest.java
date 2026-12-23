@@ -8052,4 +8052,113 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(second));
 		assertEquals(walking(0f, false), movement(body.applied()));
 	}
+
+	// Story 7.22: the last tick a leap may be pressed on, and the seam of a plate
+	// whose aim a post took over.
+
+	/** The walker on the run-up of {@link #gapPath}, falling to its take-off. */
+	private PathWalker fallingToTheTakeOff(int gap, double z) {
+		var walker = paced(Pace.FASTEST, gapPath(gap));
+		body.at(0.5, 0, 2.5);
+		walker.tick();
+		body.onGround = false;
+		body.at(0.5, 0.04, z);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped in the air");
+		body.onGround = true;
+		return walker;
+	}
+
+	@Test
+	void aBodyWhoseLastStepLeftTheTakeOffStillJumpsTheGap() {
+		// The map's 103 16 146: down half a block onto the take-off at a run, the box
+		// is off the block on the only tick with the ground flag set.
+		var walker = fallingToTheTakeOff(3, 3.166);
+		body.at(0.5, 0, 3.361);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the last tick to jump on was not used");
+		// One tick later the block is gone from under the step before too.
+		body.at(0.5, 0, 3.6);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped a step past the block");
+	}
+
+	@Test
+	void aBodyOverTheLandingDoesNotJumpFromTheBlockItsStepLeft() {
+		var walker = fallingToTheTakeOff(1, 3.25);
+		body.at(0.5, 0, 3.75);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped with the box over the landing");
+	}
+
+	@Test
+	void aBodyTeleportedOffTheTakeOffDoesNotJump() {
+		var walker = fallingToTheTakeOff(3, 2.7);
+		body.at(0.5, 0, 3.9);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped where a teleport put it down");
+	}
+
+	@Test
+	void aBodyThatStartsPastTheTakeOffDoesNotJump() {
+		body.at(0.5, 0, 3.4);
+		var walker = paced(Pace.FASTEST, gapPath(3));
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "jumped with no step before");
+	}
+
+	@Test
+	void aBodyWhoseLastStepLeftTheTakeOffOfADiagonalHopDoesNotJump() {
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3), Set.of(3)));
+		body.at(0.5, 0, 1.5);
+		step(walker);
+		body.at(0.5, 0, 2.5);
+		step(walker);
+		body.onGround = false;
+		body.at(1.15, 0.04, 2.825);
+		step(walker);
+		body.onGround = true;
+		// On the hop's line and past its seam, the box off the block along x.
+		body.at(1.4, 0, 2.95);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertFalse(movement(body.applied()).contains("jump true"), "a diagonal hop left from past its block");
+	}
+
+	@Test
+	void aNearLeafPlateAPostAimsAsideIsStillJumpedFromInsideThePlate() {
+		// The map's 188 10 101: a post by the point before the plate aims both beside
+		// it, across the walk. The panel still ends 0.1875 into its cell.
+		floor(0, 0, 0, 1);
+		posts.put("0 0 1", FENCE);
+		leaf(0, -1, 2, BlockModel.NORTH);
+		floor(0, 5, 0, 5);
+		var walker = paced(Pace.FASTEST, path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 5));
+		body.at(FENCE_GAP, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(yawToAim(FENCE_GAP, 2.5), false, true), movement(body.applied()),
+				"the post does not aim the plate");
+		body.at(FENCE_GAP, 0, 2.2);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(walking(yawToAim(0.5, 5.5), true, true), movement(body.applied()),
+				"the plate was left for a full block's seam");
+	}
+
+	@Test
+	void aBodyMovingBackOnAPlateAPostAimsAsideHoldsItsPressAndStaysThere() {
+		floor(0, 0, 0, 1);
+		posts.put("0 0 1", FENCE);
+		leaf(0, -1, 2, BlockModel.NORTH);
+		floor(0, 5, 0, 5);
+		var walker = paced(Pace.FASTEST, path(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 5));
+		body.at(FENCE_GAP, 0, 1.5);
+		step(walker);
+		body.onGround = false;
+		body.at(FENCE_GAP, 0.1, 2.3);
+		step(walker);
+		body.onGround = true;
+		body.at(FENCE_GAP, 0, 2.2);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		// Toward the landing, not back to the cell's centre, which is over nothing.
+		assertEquals(walking(yawToAim(0.5, 5.5), false, true), movement(body.applied()));
+	}
 }

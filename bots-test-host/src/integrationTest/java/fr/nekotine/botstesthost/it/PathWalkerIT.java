@@ -4918,4 +4918,116 @@ class PathWalkerIT {
 		assertEquals(4, run.searches(), "each teleport was not searched once: " + run);
 		assertEquals(goal, run.end(), "ended away from the goal: " + run);
 	}
+
+	// Story 7.22: the leaps a run-up lost at some strides, or at all of them.
+
+	/** Starts of a run-up, spread over one stride. */
+	private static final int STRIDES = 12;
+
+	/** A sprint's stride, in blocks a tick; a walk's is shorter. */
+	private static final double SPRINT_STRIDE = 0.2806;
+
+	/** The run-up's cells before the take-off, at dz 0. */
+	private static final int RUN_UP = 5;
+
+	/**
+	 * Walks a run-up along z, a take-off at dz 0 and a leap over {@code gap} blocks
+	 * onto a 4-block floor {@code landingY} high, from {@link #STRIDES} starts, and
+	 * asserts each pressed jump once past the run-up, and never came down short.
+	 */
+	private static void assertLeapsAtEveryStride(String what, Consumer<Structure> build, double startY, int gap,
+			int landingY, Pace pace) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var failures = new ArrayList<String>();
+		try {
+			PaperServer.onMain(() -> {
+				build.accept(structure);
+				structure.fill(0, landingY - 1, gap + 1, 0, landingY - 1, gap + 4);
+				// Catches a body that misses, too low to step up from.
+				structure.fill(-3, FLOOR_Y - 5, -RUN_UP, 3, FLOOR_Y - 5, gap + 8);
+				return null;
+			});
+			var points = new ArrayList<Location>();
+			for (int dz = -RUN_UP; dz < 0; dz++) {
+				points.add(at(structure, 0, (int) Math.ceil(startY), dz));
+			}
+			points.add(at(structure, 0, FEET_Y, 0));
+			for (int dz = gap + 1; dz <= gap + 3; dz++) {
+				points.add(at(structure, 0, landingY, dz));
+			}
+			var bot = PaperServer.onMain(() -> {
+				var from = at(structure, 0, 0, -RUN_UP);
+				from.setY(startY);
+				var spawned = roster.spawn(NAME, from);
+				spawned.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(1.1);
+				spawned.player().setInvulnerable(true);
+				return spawned;
+			});
+			for (int stride = 0; stride < STRIDES; stride++) {
+				double shift = stride * SPRINT_STRIDE / STRIDES;
+				PaperServer.onMain(() -> {
+					var from = at(structure, 0, 0, -RUN_UP).add(0, 0, shift);
+					from.setY(startY);
+					bot.player().teleport(from);
+					bot.player().setVelocity(new Vector());
+					return null;
+				});
+				PaperServer.awaitTicks(10);
+				var walk = start(bot, w -> {
+					w.setPace(pace);
+					w.follow(new Plain(points, true));
+				});
+				awaitDone(walk);
+				PaperServer.onMain(() -> {
+					double low = Math.min(FEET_Y, landingY) - 0.01;
+					double lowest = walk.locations.stream().mapToDouble(Location::getY).min().orElse(0);
+					// Held on a tick, jump was pressed where the body was on the one before. A
+					// sprint-jump on the run-up is no leap.
+					int presses = 0;
+					for (int i = 1; i < walk.locations.size(); i++) {
+						double z = walk.locations.get(i - 1).getZ() - structure.cz;
+						presses += walk.jumpHeld.get(i) && z >= 0 && z < gap + 1 ? 1 : 0;
+					}
+					if (presses != 1 || lowest < low || walk.statuses.getLast() != WalkStatus.ARRIVED) {
+						failures.add("start " + shift + ": " + walk.statuses.getLast() + ", " + presses
+								+ " presses, lowest " + (lowest - FEET_Y) + ", z " + walk.locations.stream()
+										.map(l -> String.format("%.2f", l.getZ() - structure.cz)).toList());
+					}
+					return null;
+				});
+			}
+		} finally {
+			cleanUp(roster);
+			clear(structure);
+		}
+		assertEquals(List.of(), failures, what + " at " + pace);
+	}
+
+	@Test
+	void theBotLeapsRightAfterAHalfBlockStepDownAtEveryStride() throws Exception {
+		// The map's 103 16 146: a slab, then the take-off half a block lower.
+		var slab = Bukkit.createBlockData("minecraft:stone_slab[type=bottom]");
+		assertLeapsAtEveryStride("a leap after a half step down", s -> {
+			for (int dz = -RUN_UP; dz < 0; dz++) {
+				place(s, 0, FEET_Y, dz, slab);
+			}
+			s.fill(0, FLOOR_Y, 0, 0, FLOOR_Y, 0);
+		}, FEET_Y + 0.5, 3, FEET_Y, Pace.FASTEST);
+	}
+
+	@Test
+	void theBotLeapsOffANearTrapdoorPlateBehindIronBarsAtEveryStride() throws Exception {
+		// The map's 188 10 101: an open trapdoor on the side the body comes from, bars
+		// at head height beside the point before it.
+		var plate = Bukkit.createBlockData("minecraft:spruce_trapdoor[facing=south,half=bottom,open=true]");
+		var bars = Bukkit.createBlockData("minecraft:iron_bars[west=true]");
+		Consumer<Structure> build = s -> {
+			s.fill(0, FLOOR_Y, -RUN_UP, 0, FLOOR_Y, -1);
+			place(s, 0, FLOOR_Y, 0, plate);
+			place(s, 0, FEET_Y + 1, -1, bars);
+		};
+		assertLeapsAtEveryStride("a leap off a near plate", build, FEET_Y, 2, FEET_Y - 1, Pace.FASTEST);
+		assertLeapsAtEveryStride("a leap off a near plate", build, FEET_Y, 1, FEET_Y, Pace.WALK);
+	}
 }
