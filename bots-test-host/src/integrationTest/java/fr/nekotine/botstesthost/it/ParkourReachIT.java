@@ -67,6 +67,7 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 /**
  * Story 7.16: measures how far, how high and how long a real bot's jumps go, so
@@ -162,6 +163,7 @@ import org.junit.jupiter.api.Test;
  * {@code build/reports/walked-drops.md} and {@code disturbed-drops.md}.
  * </p>
  */
+@EnabledIfSystemProperty(named = "nekotine.measureJumps", matches = "true", disabledReason = "run with -Pnekotine.measureJumps")
 class ParkourReachIT {
 
 	private static final String NAME = "Bot_Reach";

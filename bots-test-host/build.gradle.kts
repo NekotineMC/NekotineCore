@@ -45,6 +45,19 @@ paperJunitServer {
             .orElse(1000f)
 }
 
+// ParkourReachIT measures jump physics for about 4 minutes: it only runs with
+// -Pnekotine.measureJumps.
+tasks.named<Test>("integrationTest") {
+    systemProperty(
+        "nekotine.measureJumps",
+        providers
+            .gradleProperty("nekotine.measureJumps")
+            .map { it != "false" }
+            .orElse(false)
+            .get(),
+    )
+}
+
 // Guards the shading layout: descriptor, Core and bots unrelocated, CommandAPI
 // under Core's package, no NMS classes.
 val verifyShadowJarLayout by tasks.registering {

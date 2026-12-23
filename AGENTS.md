@@ -49,3 +49,11 @@ Utility library for PaperMC plugins (French README and Javadoc), consumed as sou
 - No interface with a single implementation, no wrapper that only forwards calls and no dispatch layer, unless there is a concrete need today.
 - Choose names good enough that the code needs no documentation. Comment only what the code cannot say: an external fact or measured value, a workaround and its link, a threading or ordering constraint, the reason behind a surprising choice.
 - Apply this to the code you write or modify; don't refactor unrelated existing code. Before finishing, reread your diff: inline the single-use private functions it adds that don't meet these criteria, and delete the comments it adds that repeat the code.
+
+## How often to run the tests
+
+- Full checks run once per story, on the final code, after the review fixes: `gradlew build` and the full `integrationTest` in each repository the story changes.
+- `ParkourReachIT` (about 4 minutes) only runs with `-Pnekotine.measureJumps`. Run it once when `PathWalker`, the path search, bot physics or the Paper version changes.
+- New or changed test classes run 3 times in a row, those classes only (`--tests '*ClassIT'`). While working, run only the classes a change touches.
+- A failure is never dismissed by a green rerun: run it alone and explain it, or record it in Vi6Clean's `_bmad-output/implementation-artifacts/deferred-work.md`.
+- Vi6Clean runs everything 3 times in a row once per epic, in its last story.
