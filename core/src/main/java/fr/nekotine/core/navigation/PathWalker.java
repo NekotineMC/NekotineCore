@@ -407,14 +407,15 @@ import org.bukkit.inventory.EquipmentSlot;
  * lands; the walker adopts it at its next tick (never in the search's
  * callback), or at the landing of the gap or drop the body is in the air over,
  * resuming at the first point after the one nearest the body, with no neutral
- * tick and without restarting its stuck delay. While a newer goal is being
- * searched, the end of the old path is neither an arrival nor stuck. A failed
- * search keeps the old path, or reports {@link WalkStatus#STUCK} when there is
- * none - save the one asked because the body strayed off its track, which ends
- * the walk however the path is held: the path it would keep is the stray the
- * search was asked to answer (Story 7.17's Package W3, see Tick above).
- * {@link #rewalkTo} starts a new walk, under another rule say, without stopping
- * the body: it carries on along the old path until the new one lands.
+ * tick and without restarting its stuck delay - save for a path the walk needs,
+ * its first or a strayed body's, which starts it anew. While a newer goal is
+ * being searched, the end of the old path is neither an arrival nor stuck. A
+ * failed search keeps the old path, or reports {@link WalkStatus#STUCK} when
+ * there is none - save the one asked because the body strayed off its track,
+ * which ends the walk however the path is held: the path it would keep is the
+ * stray the search was asked to answer (Story 7.17's Package W3, see Tick
+ * above). {@link #rewalkTo} starts a new walk, under another rule say, without
+ * stopping the body: it carries on along the old path until the new one lands.
  *
  * <p>
  * The same world and inputs give the same walk. Main thread only:
@@ -702,6 +703,14 @@ public final class PathWalker {
 
 	/** What the forward or backward key adds to a body's step in the air. */
 	private static final double AIR_PUSH = 0.0196;
+
+	/**
+	 * How far above the bottom of an edge's floor block a body still stands at the
+	 * edge's level: between a carpet (0.0625), which a path reads as nothing, so a
+	 * body landed on one a block below the edge stands that much above its point,
+	 * and the lowest floors (0.125, a repeater or two layers of snow).
+	 */
+	private static final double LOWEST_EDGE = 0.1;
 
 	/** Half the body's width, a hair less so a box flush with a block skips it. */
 	private static final double BODY_HALF_WIDTH = 0.3 - 1e-6;
@@ -1306,8 +1315,8 @@ public final class PathWalker {
 	private int generation;
 
 	/**
-	 * A search result waiting for the next tick, or for the landing of the hop it
-	 * flies over: see {@link #tick()}.
+	 * A search result waiting for the next tick, or for the landing of the gap or
+	 * drop the body is in the air over: see {@link #midFlight}.
 	 */
 	private Landed pending;
 
@@ -1558,9 +1567,8 @@ public final class PathWalker {
 		// the body, which there is past the landing, so the landing is never asked for,
 		// and the neo swing or the band aim it flies with it (Story 7.16). The first
 		// grounded tick adopts it. This is the window searchIfMoved refuses to start a
-		// search in: a
-		// body floating at the water's surface (Story 7.17's Package W2) never lands,
-		// and is adopted on its bob rather than waiting out the flight.
+		// search in: a body floating at the water's surface (Story 7.17's Package W2)
+		// never lands, and is adopted on its bob rather than waiting out the flight.
 		if (pending != null && !midFlight(location)) {
 			var result = pending;
 			pending = null;
@@ -1722,20 +1730,30 @@ public final class PathWalker {
 	 * Whether the body is in the air over the gap or the drop its cursor asks for:
 	 * a path adopted there would skip the landing, and a search would start from a
 	 * column with no floor. A body floating has landed. One that never lands is not
-	 * waited for longer than the stuck delay, which its track still counts.
+	 * waited for longer than the stuck delay, which its track still counts - but
+	 * for a strayed body (see {@link #offPathPending}), which is waited for until
+	 * it lands.
 	 *
 	 * <p>
-	 * A drop begins with the body still at the edge's level, its centre over the
-	 * column it falls down, whatever the body reports: on its first tick off an
-	 * edge a body still reports the ground its feet left ({@code ParkourReachIT}).
+	 * A drop begins with the body still at the edge's level, its centre off the
+	 * edge's block and over the column it falls down, or over one of the two beside
+	 * a diagonal drop, whatever the body reports: on its first tick off an edge a
+	 * body still reports the ground its feet left ({@code ParkourReachIT}).
 	 */
 	private boolean midFlight(Location location) {
 		if (track == null || !track.isGap(cursor) && !track.isDrop(cursor)) {
 			return false;
 		}
 		if (body.isOnGround()) {
-			return track.isDrop(cursor) && location.getBlockX() == track.xs()[cursor]
-					&& location.getBlockZ() == track.zs()[cursor] && location.getY() > track.ys()[cursor - 1] - 1;
+			if (!track.isDrop(cursor) || location.getY() <= track.ys()[cursor - 1] - 1 + LOWEST_EDGE) {
+				return false;
+			}
+			int x = location.getBlockX();
+			int z = location.getBlockZ();
+			int fromX = track.xs()[cursor - 1];
+			int fromZ = track.zs()[cursor - 1];
+			return (x == fromX || x == track.xs()[cursor]) && (z == fromZ || z == track.zs()[cursor])
+					&& (x != fromX || z != fromZ);
 		}
 		return !afloat(location);
 	}

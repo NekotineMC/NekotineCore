@@ -3068,6 +3068,12 @@ class ParkourReachIT {
 
 	private static final int UPSET_WATCH = 300;
 
+	/**
+	 * The moment, in place of an air tick, when the body's centre is past the edge
+	 * of a walk along a and the body still stands on it.
+	 */
+	private static final int PAST_EDGE = 0;
+
 	/** What comes before the walkTo that gives a walk its new rule. */
 	private enum Restart {
 		NONE, STOP,
@@ -3112,8 +3118,8 @@ class ParkourReachIT {
 	 * the second search's start and answer.
 	 */
 	private record UpsetRun(UpsetCase aCase, int phase, int round, String status, int ticks, int fall, String landed,
-			String plan, int searches, String second, boolean airborne, boolean ruled, int fails, double health,
-			List<String> trace) {
+			String plan, int searches, String second, boolean airborne, boolean searched, boolean ruled, int fails,
+			double health, List<String> trace) {
 
 		boolean clean() {
 			return "ARRIVED".equals(status) && fails == 0;
@@ -3179,6 +3185,7 @@ class ParkourReachIT {
 				assertEquals("ARRIVED", r.status(), "did not arrive: " + r);
 			}
 			assertTrue(stopped || !r.airborne(), "took a path in the fall: " + r);
+			assertTrue(stopped || !r.searched(), "searched in the fall: " + r);
 		}
 	}
 
@@ -3199,6 +3206,10 @@ class ParkourReachIT {
 				var hatch = upset("hatch " + depth, pace, lane -> hatch(lane, depth), depth, FAR_RUN_UP, 0.5);
 				cases.add(hatch);
 				int[] moments = {1, DROP_FALLS[depth - 1] / 2, DROP_FALLS[depth - 1] - 1};
+				for (int delay : new int[]{0, 5, 20}) {
+					cases.add(hatch.upset("rewalkTo past the edge, answer after " + delay, delay,
+							drive -> drive.restart(PAST_EDGE, Restart.REWALK)));
+				}
 				for (int moment : moments) {
 					for (int delay : new int[]{0, 5, 20}) {
 						cases.add(hatch.upset("stop and walkTo at air tick " + moment + ", answer after " + delay,
@@ -3225,6 +3236,10 @@ class ParkourReachIT {
 							pace, lane -> edge(lane, depth, g), depth, FAR_RUN_UP, 0.5).to(5);
 					cases.add(walk);
 					if (gap > 0) {
+						for (int delay : new int[]{0, 5}) {
+							cases.add(walk.upset("rewalkTo past the edge, answer after " + delay, delay,
+									drive -> drive.restart(PAST_EDGE, Restart.REWALK)));
+						}
 						for (int moment : new int[]{1, half}) {
 							for (int delay : new int[]{0, 5}) {
 								cases.add(
@@ -3235,16 +3250,20 @@ class ParkourReachIT {
 							}
 						}
 					}
-					for (int delay : new int[]{0, 5, 20}) {
-						cases.add(walk.upset("goal 3 further at half, answer after " + delay, delay,
-								drive -> drive.air == half && drive.walkTo(drive.lane.at(8.5, FEET_Y, 0.5))));
-						if (pace == Pace.WALK) {
-							cases.add(walk.upset("pace FASTEST at half, answer after " + delay, delay, drive -> {
-								if (drive.air == half) {
-									drive.walker.setPace(Pace.FASTEST);
-								}
-								return drive.air == half;
-							}));
+					for (int moment : new int[]{PAST_EDGE, half}) {
+						var when = moment == half ? " at half, answer after " : " past the edge, answer after ";
+						for (int delay : new int[]{0, 5, 20}) {
+							cases.add(walk.upset("goal 3 further" + when + delay, delay,
+									drive -> drive.due(moment) && drive.walkTo(drive.lane.at(8.5, FEET_Y, 0.5))));
+							if (pace == Pace.WALK) {
+								cases.add(walk.upset("pace FASTEST" + when + delay, delay, drive -> {
+									boolean due = drive.due(moment);
+									if (due) {
+										drive.walker.setPace(Pace.FASTEST);
+									}
+									return due;
+								}));
+							}
 						}
 					}
 				}
@@ -3452,7 +3471,12 @@ class ParkourReachIT {
 		int searches;
 		PathResult path;
 		boolean struck;
+		/** Past the edge and not landed, whatever the body reports of the ground. */
+		boolean falling;
+		/** Took a later path in the fall. */
 		boolean airborne;
+		/** Searched again in the fall. */
+		boolean searched;
 		boolean ruled;
 		double health = Double.MAX_VALUE;
 		String status = "-";
@@ -3489,6 +3513,7 @@ class ParkourReachIT {
 				plan = fell;
 				return CompletableFuture.completedFuture(found);
 			}
+			searched |= falling;
 			if (searches == 2) {
 				second = "%s, %s".formatted(
 						found.canReachFinalPoint() ? "reaches" : "PARTIAL to " + cell(found.getFinalPoint()), fell);
@@ -3511,8 +3536,13 @@ class ParkourReachIT {
 					(int) Math.floor(lane.l(at)));
 		}
 
+		/** @return whether this tick is that air tick, or {@link #PAST_EDGE} */
+		boolean due(int moment) {
+			return moment == PAST_EDGE ? falling && air == 0 : air == moment;
+		}
+
 		boolean restart(int moment, Restart how) {
-			if (air != moment) {
+			if (!due(moment)) {
 				return false;
 			}
 			PathRule rule = (view, x, y, z) -> ruled = true;
@@ -3558,6 +3588,7 @@ class ParkourReachIT {
 				// A bot's place is a tick behind its contacts.
 				landing = "%s at %.2f".formatted(cell(here), level);
 			}
+			falling = landed < 0 && (level < aCase.start()[1] - 0.6 || aCase.runA() == 1 && lane.a(here) >= 1);
 			var due = answers.remove(ticks);
 			if (due != null) {
 				due.run();
@@ -3566,7 +3597,7 @@ class ParkourReachIT {
 			struck |= now;
 			status = walker.tick().name();
 			var adopted = walker.getPath() != null && walker.getPath() != path;
-			airborne |= adopted && landed < 0 && !grounded;
+			airborne |= adopted && falling && searches > 1;
 			path = walker.getPath();
 			trace.add("%3d  a %7.3f  y %7.3f  l %7.3f  %s  %-3s look %4.0f  %s%s%s".formatted(ticks, lane.a(here),
 					level, lane.l(here), grounded ? "ground" : "air   ",
@@ -3583,7 +3614,7 @@ class ParkourReachIT {
 
 		UpsetRun result(int phase, int round, int fails) {
 			return new UpsetRun(aCase, phase, round, status, ticks, fall, landing, plan, searches, second, airborne,
-					ruled, fails, health, trace);
+					searched, ruled, fails, health, trace);
 		}
 	}
 
@@ -3598,21 +3629,22 @@ class ParkourReachIT {
 						landing floor; for the Prototype hatch from its middle column, x along a, z
 						along l. `plan` is the first path's first fall, `lands` where the body first
 						came down below the edge, `second search` whether it reaches the goal and its
-						first fall. `in air`: hops that took a later path before landing. `rule`: hops
-						whose new rule was asked anything. `alike`: phases both rounds drove alike.
+						first fall. `in air`: hops that took a later path between the edge and the
+						landing, by the body's place; `sought`: hops that searched again there. `rule`:
+						hops whose new rule was asked anything. `alike`: phases both rounds drove alike.
 
-						| row | arrived | outcomes | plan | lands | fall | searches | second search | in air | rule | refused | ticks | alike |
-						|---|---|---|---|---|---|---|---|---|---|---|---|---|
+						| row | arrived | outcomes | plan | lands | fall | searches | second search | in air | sought | rule | refused | ticks | alike |
+						|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 						""");
 		var traces = new StringBuilder("\n## First failure of each row\n");
 		var all = new StringBuilder();
 		var csv = new StringBuilder(
-				"row;phase;round;status;ticks;fall;lands;plan;searches;second;inAir;ruled;failedMoves;minHealth\n");
+				"row;phase;round;status;ticks;fall;lands;plan;searches;second;inAir;sought;ruled;failedMoves;minHealth\n");
 		for (var rows : runs.stream()
 				.collect(Collectors.groupingBy(r -> r.aCase().key(), LinkedHashMap::new, Collectors.toList()))
 				.entrySet()) {
 			var row = rows.getValue();
-			table.append("| %s | %d/%d | %s | %s | %s | %s | %s | %s | %d | %d | %d | %s | %d/%d |\n".formatted(
+			table.append("| %s | %d/%d | %s | %s | %s | %s | %s | %s | %d | %d | %d | %d | %s | %d/%d |\n".formatted(
 					rows.getKey(), row.stream().filter(UpsetRun::clean).count(), row.size(),
 					tally(row.stream().map(UpsetRun::status).toList()),
 					tally(row.stream().map(UpsetRun::plan).toList()),
@@ -3620,8 +3652,8 @@ class ParkourReachIT {
 					tripleI(row.stream().map(UpsetRun::fall).toList()),
 					tripleI(row.stream().map(UpsetRun::searches).toList()),
 					tally(row.stream().map(UpsetRun::second).toList()), row.stream().filter(UpsetRun::airborne).count(),
-					row.stream().filter(UpsetRun::ruled).count(), row.stream().mapToInt(UpsetRun::fails).sum(),
-					tripleI(row.stream().map(UpsetRun::ticks).toList()),
+					row.stream().filter(UpsetRun::searched).count(), row.stream().filter(UpsetRun::ruled).count(),
+					row.stream().mapToInt(UpsetRun::fails).sum(), tripleI(row.stream().map(UpsetRun::ticks).toList()),
 					row.stream()
 							.filter(r -> r.round() == 1 && row.stream()
 									.anyMatch(o -> o.round() == 2 && o.phase() == r.phase()
@@ -3637,9 +3669,9 @@ class ParkourReachIT {
 					all.append("\n### %s, phase %d: %s\n%s\n".formatted(rows.getKey(), r.phase(), r.status(),
 							String.join("\n", r.trace())));
 				}
-				csv.append(String.format(Locale.ROOT, "%s;%d;%d;%s;%d;%d;%s;%s;%d;%s;%s;%s;%d;%.1f\n", rows.getKey(),
+				csv.append(String.format(Locale.ROOT, "%s;%d;%d;%s;%d;%d;%s;%s;%d;%s;%s;%s;%s;%d;%.1f\n", rows.getKey(),
 						r.phase(), r.round(), r.status(), r.ticks(), r.fall(), r.landed(), r.plan(), r.searches(),
-						r.second(), r.airborne(), r.ruled(), r.fails(), r.health()));
+						r.second(), r.airborne(), r.searched(), r.ruled(), r.fails(), r.health()));
 			}
 		}
 		var reports = Path.of("build/reports");
