@@ -326,19 +326,21 @@ import org.bukkit.inventory.EquipmentSlot;
  * share an axis. The blocks are read as a line reads them, through the walk's
  * rule, and the aim is frozen with the path. How the body moves there is
  * unchanged: the pace still sprints, and jumps where a jump is allowed. Only a
- * hop whose landing is such a plate brakes: its arc flies some three and a half
- * blocks from the seam, further than the band is wide, and the shaft behind the
- * leaf catches nothing, so once the room left to the aim is no more than
- * {@link #HOP_BRAKE} times the body's step of the last tick, the air holds the
- * backward key instead of the forward one, and neither once the body stops
- * gaining on the aim, which sets it down at the middle of the band with no
- * speed left to slide it off the plate's far edge (Story 7.16's Package B6b). A
- * braking hop keeps the heading of its line rather than the aim's, which would
- * turn about as the body came level with it; its seam and its sprint are its
- * own still. A diagonal hop onto such a plate is pressed only once the body's
- * step across the plate's thin axis is one that brake can be expected to stop
- * inside the band; until then the body steers back at its seam, which sheds the
- * step (Story 7.23, see {@link #runUpCrossesThePlate}).
+ * hop onto such a plate, or onto a landing with nothing behind it that it would
+ * slide off (Story 7.25, see {@link #brakeOnLanding}), brakes. The arc onto a
+ * plate flies some three and a half blocks from the seam, further than the band
+ * is wide, and the shaft behind the leaf catches nothing, so once the room left
+ * to the aim is no more than {@link #HOP_BRAKE} times the body's step of the
+ * last tick, the air holds the backward key instead of the forward one, and
+ * neither once the body stops gaining on the aim, which sets it down at the
+ * middle of the band with no speed left to slide it off the plate's far edge
+ * (Story 7.16's Package B6b). A braking hop keeps the heading of its line
+ * rather than the aim's, which would turn about as the body came level with it;
+ * its seam and its sprint are its own still. A diagonal hop onto such a plate
+ * is pressed only once the body's step across the plate's thin axis is one that
+ * brake can be expected to stop inside the band; until then the body steers
+ * back at its seam, which sheds the step (Story 7.23, see
+ * {@link #runUpCrossesThePlate}).
  *
  * <h2>Lines</h2>
  *
@@ -713,6 +715,16 @@ public final class PathWalker {
 
 	/** What the forward or backward key adds to a body's step in the air. */
 	private static final double AIR_PUSH = 0.0196;
+
+	/** What the forward key adds to a sprinting body's step in the air. */
+	private static final double SPRINT_AIR_PUSH = 0.0255;
+
+	/** What a tick in the air leaves of a body's step. */
+	private static final double AIR_KEPT = 0.91;
+
+	/** What a tick takes from a body's rise, and what it leaves of the result. */
+	private static final double GRAVITY = 0.08;
+	private static final double FALL_KEPT = 0.98;
 
 	/**
 	 * How far above the bottom of an edge's floor block a body still stands at the
@@ -1244,9 +1256,13 @@ public final class PathWalker {
 	/**
 	 * Where the body stood on the previous tick that drove it, or {@code null}
 	 * before the first: the hop braking for a leaf's plate reads the step of its
-	 * own last tick off this (see {@link #brakeOnPlate}).
+	 * own last tick off this (see {@link #brakeOnPlate}), and so does the one
+	 * braking for a short landing (see {@link #brakeOnLanding}).
 	 */
 	private Location previous;
+
+	/** Whether the body stood on the ground at {@link #previous}. */
+	private boolean previousOnGround;
 
 	/**
 	 * What the body in the air does about the plate it comes down on this tick (see
@@ -1709,6 +1725,7 @@ public final class PathWalker {
 			}
 		}
 		previous = location;
+		previousOnGround = onGround;
 		searchIfMoved();
 		return status;
 	}
@@ -3437,6 +3454,11 @@ public final class PathWalker {
 				air = brakeOnPlate(location);
 			} else {
 				brake = Brake.RUN;
+				// Not on a neo: its heading swings, so its flight does not follow the line
+				// the brake reckons on.
+				if (!onGround && !fromRungs && neo == null) {
+					air = brakeOnLanding(location);
+				}
 			}
 			if (air != Brake.RUN) {
 				// The heading must stay on the hop's line: aimed at the aim, it turns
@@ -3973,6 +3995,64 @@ public final class PathWalker {
 			brake = Brake.RUN;
 		}
 		return brake;
+	}
+
+	/**
+	 * What a hop in the air does about a landing with nothing past it to catch the
+	 * body (Story 7.25): it brakes on each tick from which forward, held to the
+	 * touch-down, would leave the body to coast to rest further than
+	 * {@link #ARRIVAL_RADIUS} past the landing's aim. A hop that comes down short
+	 * of that keeps every key, so the longest ones lose nothing. The coast is
+	 * ordinary ground's: on ice the body still slides off.
+	 */
+	private Brake brakeOnLanding(Location location) {
+		var world = track.world();
+		int x = track.xs()[cursor];
+		int y = track.ys()[cursor];
+		int z = track.zs()[cursor];
+		var floor = clearance.read(world, x, y - 1, z);
+		double top = y - 1 + floor.low();
+		if (previous == null || floor.kind() != Kind.FLOOR && floor.kind() != Kind.SCAFFOLD || location.getY() < top) {
+			return Brake.RUN;
+		}
+		double ax = track.ax()[cursor];
+		double az = track.az()[cursor];
+		double ux = ax - (track.xs()[cursor - 1] + 0.5);
+		double uz = az - (track.zs()[cursor - 1] + 0.5);
+		double length = Math.hypot(ux, uz);
+		ux /= length;
+		uz /= length;
+
+		// WHAT CATCHES A BODY ONE BLOCK PAST THE AIM: a floor no lower than a step
+		// down, or a wall
+		for (int cx = (int) Math.floor(ax + ux - BODY_HALF_WIDTH); cx <= ax + ux + BODY_HALF_WIDTH; cx++) {
+			for (int cz = (int) Math.floor(az + uz - BODY_HALF_WIDTH); cz <= az + uz + BODY_HALF_WIDTH; cz++) {
+				for (int cy = y - 2; cy <= y + 1 && (cx != x || cz != z); cy++) {
+					var kind = clearance.read(world, cx, cy, cz).kind();
+					if (kind == Kind.FLOOR || kind == Kind.SCAFFOLD || kind == Kind.POST) {
+						return Brake.RUN;
+					}
+				}
+			}
+		}
+
+		// THE REST OF THE FLIGHT, FORWARD HELD
+		double past = (location.getX() - ax) * ux + (location.getZ() - az) * uz;
+		double step = (location.getX() - previous.getX()) * ux + (location.getZ() - previous.getZ()) * uz;
+		double kept = previousOnGround ? GROUND_KEPT : AIR_KEPT;
+		double push = canSprintForGaps() ? SPRINT_AIR_PUSH : AIR_PUSH;
+		double height = location.getY();
+		double rise = height - previous.getY();
+		while (height > top) {
+			rise = (rise - GRAVITY) * FALL_KEPT;
+			height += rise;
+			step = step * kept + push;
+			past += step;
+			kept = AIR_KEPT;
+		}
+		// The first tick after the touch-down still slides as in the air.
+		double coast = step * AIR_KEPT / (1 - GROUND_KEPT);
+		return past + coast > ARRIVAL_RADIUS ? Brake.BRAKE : Brake.RUN;
 	}
 
 	/**
