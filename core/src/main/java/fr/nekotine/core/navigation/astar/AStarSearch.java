@@ -150,11 +150,11 @@ import java.util.Arrays;
  * block is climbable (a ladder, which reads {@link Cell#EDGE}, or a vine, which
  * reads open) and has no floor below settles down the climbable column to its
  * foot (the first block with a floor below, or where the column stops), then
- * takes the usual drop, as deep as a walked one, from there. Given an exact
- * position, one with no floor below its feet moves to the neighbouring column
- * its box overlaps and stands on first (see {@link #search}): a body leaning in
- * the gap beside a post starts and ends on the ledge it leans back to, not over
- * the void.
+ * takes the usual drop from there: a start as deep as a walked one, a goal
+ * {@link #MAX_DROP} blocks at most. Given an exact position, one with no floor
+ * below its feet moves to the neighbouring column its box overlaps and stands
+ * on first (see {@link #search}): a body leaning in the gap beside a post
+ * starts and ends on the ledge it leans back to, not over the void.
  *
  * <p>
  * A body may also pass a post cell: a {@link Cell#SOLID} floor below with feet
@@ -549,9 +549,9 @@ final class AStarSearch {
 	private final double step;
 
 	/**
-	 * The highest drop this search walks off, or settles a start or a goal by, in
-	 * blocks: {@link #MAX_DROP}, or {@link #MAX_HARMLESS_DROP} where the world does
-	 * no fall damage. Jumps keep {@link #MAX_DROP}.
+	 * The highest drop this search walks off, or settles a start by, in blocks:
+	 * {@link #MAX_DROP}, or {@link #MAX_HARMLESS_DROP} where the world does no fall
+	 * damage. Jumps and the goal keep {@link #MAX_DROP}.
 	 */
 	private final int maxDrop;
 
@@ -714,11 +714,11 @@ final class AStarSearch {
 	 */
 	private int sweptVoids = -1;
 
-	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
+	private AStarSearch(PassageGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
 			int maxDrop) {
 		this.weight = weight;
 		this.maxDrop = maxDrop;
-		this.grid = new PassageGrid(grid, view, rule);
+		this.grid = grid;
 		this.view = view;
 		this.rule = rule;
 		this.step = stepHeight;
@@ -795,11 +795,12 @@ final class AStarSearch {
 	 * a non-passable block whose two blocks above are passable (e.g. standing on a
 	 * slab or a dirt path) moves up one block first; one with no floor below (e.g.
 	 * mid-jump) moves down to the first standable block within {@link #maxDrop}
-	 * blocks, if any; one whose feet block is climbable (a ladder or vine) settles
-	 * down its column first, then drops as before. One standing in a scaffolding
-	 * block keeps its level (the block below holds it) unless it is a column's foot
-	 * over a void, and then drops as any other. One whose feet or head block is a
-	 * post over a floor (passing a post) keeps its level.
+	 * blocks for a start, {@link #MAX_DROP} for a goal, if any; one whose feet
+	 * block is climbable (a ladder or vine) settles down its column first, then
+	 * drops as before. One standing in a scaffolding block keeps its level (the
+	 * block below holds it) unless it is a column's foot over a void, and then
+	 * drops as any other. One whose feet or head block is a post over a floor
+	 * (passing a post) keeps its level.
 	 *
 	 * @param pace
 	 *            the pace the path is for: which gap jumps it may take, and the
@@ -833,14 +834,15 @@ final class AStarSearch {
 		return search(grid, view, rule, pace, stepHeight, weight, MAX_DROP, sx, sy, sz, gx, gy, gz, budget);
 	}
 
-	/** The same, walking off drops of up to {@code maxDrop} blocks. */
+	/**
+	 * The same, walking off drops of up to {@code maxDrop} blocks (see
+	 * {@link #answer}).
+	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
 			int maxDrop, int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
 		check(budget, pace, stepHeight);
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight, weight, maxDrop);
-		var cells = search.grid;
-		return search.run(sx, settle(cells, maxDrop, sx, sy, sz), sz, gx, settle(cells, maxDrop, gx, gy, gz), gz,
-				budget);
+		return new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, weight, maxDrop)
+				.answer(pace, sx, sy, sz, gx, gy, gz, budget);
 	}
 
 	/**
@@ -863,17 +865,33 @@ final class AStarSearch {
 	/**
 	 * The same, walking off drops of up to {@code maxDrop} blocks:
 	 * {@link #MAX_DROP}, or {@link #MAX_HARMLESS_DROP} where the world does no fall
-	 * damage.
+	 * damage (see {@link #answer}).
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int maxDrop,
 			double sx, double sy, double sz, double gx, double gy, double gz, int budget) {
 		check(budget, pace, stepHeight);
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight, WEIGHT, maxDrop);
-		var cells = search.grid;
+		var search = new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, WEIGHT, maxDrop);
 		int[] start = search.stoodOn(sx, sy, sz);
 		int[] goal = search.stoodOn(gx, gy, gz);
-		return search.run(start[0], settle(cells, maxDrop, start[0], start[1], start[2]), start[2], goal[0],
-				settle(cells, maxDrop, goal[0], goal[1], goal[2]), goal[2], budget);
+		return search.answer(pace, start[0], start[1], start[2], goal[0], goal[1], goal[2], budget);
+	}
+
+	/**
+	 * Settles both ends and runs the search. A goal keeps {@link #MAX_DROP}: a
+	 * player jumping over a shaft is not at its bottom. A search with deeper drops
+	 * that does not reach the goal is run again at {@link #MAX_DROP}, from the same
+	 * settled start and with a budget of its own, and that answer is given: the
+	 * position nearest an unreachable goal may be the bottom of a pit with no way
+	 * out (Story 7.19).
+	 */
+	private Result answer(Pace pace, int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
+		int startY = settle(grid, maxDrop, sx, sy, sz);
+		int goalY = settle(grid, MAX_DROP, gx, gy, gz);
+		var result = run(sx, startY, sz, gx, goalY, gz, budget);
+		return result.reached() || maxDrop == MAX_DROP
+				? result
+				: new AStarSearch(grid, view, rule, pace, step, weight, MAX_DROP).run(sx, startY, sz, gx, goalY, gz,
+						budget);
 	}
 
 	/**
@@ -973,6 +991,11 @@ final class AStarSearch {
 	 *         a goal in water. A waterlogged block is not {@link Cell#LIQUID} (it
 	 *         reads {@link Cell#BLOCKED} or as its own shape), so nothing changes
 	 *         for one.
+	 *
+	 *         <p>
+	 *         A body in the air falls to the first floor within {@code maxDrop}
+	 *         blocks, or, where that is deeper than {@link #MAX_DROP}, to the
+	 *         surface cell its fall ends on (Story 7.19).
 	 */
 	private static int settle(CellGrid grid, int maxDrop, int x, int y, int z) {
 		// A body whose feet or head is in a post cell over a floor (in the gap by a
@@ -998,6 +1021,9 @@ final class AStarSearch {
 		}
 		if (!holds(grid, x, y - 1, z)) {
 			for (int drop = 1; drop <= maxDrop; drop++) {
+				if (maxDrop > MAX_DROP && swimCell(grid, x, y - drop, z)) {
+					return y - drop;
+				}
 				if (!grid.cell(x, y - drop, z).passable()) {
 					break;
 				}

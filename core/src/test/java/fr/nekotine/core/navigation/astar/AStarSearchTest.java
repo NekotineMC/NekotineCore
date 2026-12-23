@@ -6231,8 +6231,9 @@ class AStarSearchTest {
 
 	// Story 7.19: where the world does no fall damage, a body walks off drops of
 	// up to MAX_HARMLESS_DROP blocks, straight, diagonal or into water, and a start
-	// or a goal in the air settles as deep. A jump still lands MAX_DROP lower at
-	// most.
+	// in the air settles as deep. A jump still lands MAX_DROP lower at most, a goal
+	// in the air settles no deeper, and a goal not reached is answered as where
+	// falls do damage.
 
 	private static final int DEEP = AStarSearch.MAX_HARMLESS_DROP;
 
@@ -6381,7 +6382,7 @@ class AStarSearchTest {
 		// Under a lid there is no surface cell: the fall ends on nothing, and lands on
 		// no floor under the water either.
 		var lidded = dropPool(6).set(Cell.POST, 0, 2, 2, 2, 2, 3);
-		assertFalse(search(lidded, PathRule.ANY, Pace.WALK, DEEP, from, to).reached(), "fell through a lid");
+		assertStays(search(lidded, PathRule.ANY, Pace.WALK, DEEP, from, to), from, "fell onto or through a lid");
 		var liquidHead = dropPool(6).set(Cell.LIQUID, 0, 1, 2, 2, 6, 3).solid(0, 7, 2, 2, 7, 3).set(Cell.OPEN, 0, 7, 2,
 				2, 7, 2);
 		var surface = search(liquidHead, PathRule.ANY, Pace.WALK, DEEP, from, new Point(1, 6, 2));
@@ -6429,7 +6430,7 @@ class AStarSearchTest {
 	}
 
 	@Test
-	void aStartOrGoalInMidAirSettlesAsDeepAsTheBound() {
+	void aStartInMidAirSettlesAsDeepAsTheBoundAndAGoalThreeBlocks() {
 		var floor = new Point(0, 1, 0);
 		for (int up : new int[]{AStarSearch.MAX_DROP, 6, DEEP, DEEP + 1}) {
 			var grid = new Grid(0, 0, 0, 2, 0, 25);
@@ -6439,7 +6440,7 @@ class AStarSearchTest {
 				var start = search(grid, PathRule.ANY, Pace.WALK, bound, air, new Point(2, 1, 0));
 				assertEquals(up <= bound ? floor : air, points(start).getFirst(), message);
 				var goal = search(grid, PathRule.ANY, Pace.WALK, bound, new Point(2, 1, 0), air);
-				assertEquals(up <= bound, goal.reached(), message + ": " + points(goal));
+				assertEquals(up <= AStarSearch.MAX_DROP, goal.reached(), message + ": " + points(goal));
 				// And from exact positions, the finder's own overload.
 				var exact = AStarSearch.search(grid, NO_BLOCKS, PathRule.ANY, Pace.WALK,
 						AStarPathFinder.VANILLA_STEP_HEIGHT, bound, 0.5, 1.4 + up, 0.5, 2.5, 1.0, 0.5, BUDGET);
@@ -6469,5 +6470,105 @@ class AStarSearchTest {
 			var harmful = search(roofHatch(), PathRule.ANY, pace, AStarSearch.MAX_DROP, rim, floor);
 			assertFalse(harmful.reached(), "6 down where falls hurt: " + points(harmful));
 		}
+	}
+
+	/**
+	 * Two ledges 8 high, x 0..2 and x 10..12, across a pit no jump clears, whose
+	 * walls no body climbs.
+	 */
+	private static Grid chasm() {
+		return new Grid(0, 0, 0, 12, 0, 13).solid(0, 1, 0, 2, 8, 0).solid(10, 1, 0, 12, 8, 0);
+	}
+
+	private static void assertSameAnswer(AStarSearch.Result expected, AStarSearch.Result actual, String message) {
+		assertEquals(points(expected), points(actual), message);
+		assertEquals(List.of(expected.moves()), List.of(actual.moves()), message);
+		assertEquals(expected.reached(), actual.reached(), message);
+		assertEquals(expected.cost(), actual.cost(), 0, message);
+		assertEquals(expected.expanded(), actual.expanded(), message);
+	}
+
+	@Test
+	void anUnreachableGoalTakesNoBodyDownAPit() {
+		var from = new Point(0, 9, 0);
+		var to = new Point(11, 9, 0);
+		for (var pace : Pace.values()) {
+			// The pit's far foot is nearer the goal than the rim, and has no way out.
+			var stopped = search(chasm(), PathRule.ANY, pace, DEEP, from, to);
+			assertFalse(stopped.reached(), "crossed the chasm: " + points(stopped));
+			assertEquals(new Point(2, 9, 0), last(stopped), "not on the rim: " + points(stopped));
+			assertSameAnswer(search(chasm(), PathRule.ANY, pace, AStarSearch.MAX_DROP, from, to), stopped,
+					"not the answer where falls do damage, at " + pace);
+			// A ladder up the far wall makes the same goal worth the drop.
+			var climbed = search(chasm().ladder(9, 1, 8, 0, BlockModel.EAST), PathRule.ANY, pace, DEEP, from, to);
+			assertTrue(climbed.reached(), "the ladder is not used: " + points(climbed));
+			assertTrue(hops(climbed, new Point(2, 9, 0), new Point(3, 1, 0)), "no drop: " + points(climbed));
+		}
+	}
+
+	@Test
+	void anUnreachableGoalIsAnsweredFromWhereTheStartFellTo() {
+		// In mid-fall 12 over the pit's floor: the body lands there whatever the goal.
+		var result = search(chasm(), PathRule.ANY, Pace.WALK, DEEP, new Point(5, 13, 0), new Point(11, 9, 0));
+		assertFalse(result.reached(), "climbed out: " + points(result));
+		assertEquals(new Point(5, 1, 0), points(result).getFirst(), "the start hangs in the air");
+		assertEquals(new Point(9, 1, 0), last(result), "not at the wall under the goal");
+	}
+
+	@Test
+	void aGoalJumpingOverAShaftIsNotTheShaftsFloor() {
+		var grid = new Grid(0, 0, 0, 6, 0, 13).solid(0, 1, 0, 2, 8, 0).solid(4, 1, 0, 6, 8, 0);
+		for (int y = 9; y <= 10; y++) {
+			var result = search(grid, PathRule.ANY, Pace.WALK, DEEP, new Point(0, 9, 0), new Point(3, y, 0));
+			assertFalse(result.reached(), "went down the shaft: " + points(result));
+			assertEquals(new Point(2, 9, 0), last(result), "not on the rim: " + points(result));
+		}
+	}
+
+	@Test
+	void aStartInMidFallOverWaterSettlesOnItsSurface() {
+		var to = new Point(1, 1, 3);
+		for (int up = 1; up <= 6; up++) {
+			var from = new Point(1, 1 + up, 2);
+			var result = search(dropPool(6), PathRule.ANY, Pace.WALK, DEEP, from, to);
+			var message = up + " over the water: " + points(result) + " " + List.of(result.moves());
+			assertTrue(result.reached(), message);
+			assertEquals(List.of(new Point(1, 1, 2), to), points(result), message);
+			assertEquals(List.of(PathMove.START, PathMove.SWIM), List.of(result.moves()), message);
+			assertEquals(wade(Pace.WALK), result.cost(), 1e-9, message);
+			// Where falls do damage the start stays where it is, as before.
+			var harmful = search(dropPool(6), PathRule.ANY, Pace.WALK, AStarSearch.MAX_DROP, from, to);
+			assertEquals(from, points(harmful).getFirst(), "the start settled at MAX_DROP");
+		}
+	}
+
+	/** The hatch's search as the finder runs it, at the default weight. */
+	private static AStarSearch.Result throughTheHatch(Pace pace, Point from, Point to) {
+		return AStarSearch.search(roofHatch(), NO_BLOCKS, PathRule.ANY, pace, AStarPathFinder.VANILLA_STEP_HEIGHT,
+				AStarSearch.WEIGHT, DEEP, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
+	}
+
+	@Test
+	void theHatchOverTheLeafLandsOnItsTopEdge() {
+		// What the search answers today off the two rims beside the leaf's column: the
+		// fall stops on the leaf's top edge (Story 7.16's holds), feet at y 10, one
+		// over the floor. Whether a body falling 5 holds there is the walker's to tell.
+		var leaf = new Point(171, 10, 158);
+		var west = new Point(170, 15, 158);
+		var south = new Point(171, 15, 159);
+		for (var pace : Pace.values()) {
+			assertDrop(throughTheHatch(pace, west, leaf), west, leaf, dropCost(5, false, pace), "east at " + pace);
+			assertDrop(throughTheHatch(pace, south, leaf), south, leaf, dropCost(5, false, pace), "north at " + pace);
+		}
+		// A walking body is sent over it on the way to the floor beyond...
+		var carpet = new Point(172, 9, 158);
+		var north = new Point(171, 9, 157);
+		assertEquals(List.of(west, leaf, carpet), points(throughTheHatch(Pace.WALK, west, carpet)));
+		assertEquals(List.of(south, leaf, north), points(throughTheHatch(Pace.WALK, south, north)));
+		// ...a faster one falls past it, by the columns that reach the floor.
+		assertEquals(List.of(west, new Point(171, 15, 157), new Point(172, 9, 157), carpet),
+				points(throughTheHatch(Pace.SPRINT, west, carpet)));
+		assertEquals(List.of(south, new Point(172, 9, 159), carpet),
+				points(throughTheHatch(Pace.WALK, south, carpet)));
 	}
 }

@@ -4,7 +4,10 @@ package fr.nekotine.core.navigation.astar;
  * Read-only diagnostics of one {@link AStarPathFinder} search, implemented by
  * the paths it returns: cast a result of {@link AStarPathFinder#find} to read
  * them. They describe the search that produced the path and change nothing in
- * it.
+ * it. Where the world does no fall damage, a goal the search does not reach is
+ * searched again with drops of up to 3 blocks only: the path and both numbers
+ * are then that second search's, and the first one's work, up to a node budget
+ * more, is not counted.
  */
 public interface SearchStats {
 
