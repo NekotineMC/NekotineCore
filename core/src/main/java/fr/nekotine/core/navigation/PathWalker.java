@@ -153,7 +153,8 @@ import org.bukkit.inventory.EquipmentSlot;
  * no gap that needs sprint to a body that cannot sprint for it. A pace changed
  * while walking to a goal starts a new search at the next tick; the old path is
  * followed until the new one lands, as for a moved goal. No search starts while
- * the body is in the air over a gap: it starts on its first tick on the ground.
+ * the body is in the air over a gap or a drop: it starts on its first tick on
+ * the ground.
  *
  * <h2>Paths</h2>
  *
@@ -404,20 +405,24 @@ import org.bukkit.inventory.EquipmentSlot;
  * {@value #RESEARCH_DISTANCE} block or more from the last searched goal and no
  * search is in flight. The body keeps following the old path until the new one
  * lands; the walker adopts it at its next tick (never in the search's
- * callback), resuming at the first point after the one nearest the body, with
- * no neutral tick and without restarting its stuck delay. While a newer goal is
+ * callback), or at the landing of the gap or drop the body is in the air over,
+ * resuming at the first point after the one nearest the body, with no neutral
+ * tick and without restarting its stuck delay - save for a path the walk needs,
+ * its first or a strayed body's, which starts it anew. While a newer goal is
  * being searched, the end of the old path is neither an arrival nor stuck. A
  * failed search keeps the old path, or reports {@link WalkStatus#STUCK} when
  * there is none - save the one asked because the body strayed off its track,
  * which ends the walk however the path is held: the path it would keep is the
  * stray the search was asked to answer (Story 7.17's Package W3, see Tick
- * above).
+ * above). {@link #rewalkTo} starts a new walk, under another rule say, without
+ * stopping the body: it carries on along the old path until the new one lands.
  *
  * <p>
  * The same world and inputs give the same walk. Main thread only:
- * {@link #follow}, {@link #walkTo}, {@link #stop}, {@link #setPace} and
- * {@link #tick} throw {@link IllegalStateException} off it. Exceptions thrown
- * while ticking (by the body or the finder) propagate to the caller.
+ * {@link #follow}, {@link #walkTo}, {@link #rewalkTo}, {@link #stop},
+ * {@link #setPace} and {@link #tick} throw {@link IllegalStateException} off
+ * it. Exceptions thrown while ticking (by the body or the finder) propagate to
+ * the caller.
  */
 public final class PathWalker {
 
@@ -698,6 +703,14 @@ public final class PathWalker {
 
 	/** What the forward or backward key adds to a body's step in the air. */
 	private static final double AIR_PUSH = 0.0196;
+
+	/**
+	 * How far above the bottom of an edge's floor block a body still stands at the
+	 * edge's level: between a carpet (0.0625), which a path reads as nothing, so a
+	 * body landed on one a block below the edge stands that much above its point,
+	 * and the lowest floors (0.125, a repeater or two layers of snow).
+	 */
+	private static final double LOWEST_EDGE = 0.1;
 
 	/** Half the body's width, a hair less so a box flush with a block skips it. */
 	private static final double BODY_HALF_WIDTH = 0.3 - 1e-6;
@@ -1302,8 +1315,8 @@ public final class PathWalker {
 	private int generation;
 
 	/**
-	 * A search result waiting for the next tick, or for the landing of the hop it
-	 * flies over: see {@link #tick()}.
+	 * A search result waiting for the next tick, or for the landing of the gap or
+	 * drop the body is in the air over: see {@link #midFlight}.
 	 */
 	private Landed pending;
 
@@ -1316,6 +1329,12 @@ public final class PathWalker {
 	 * and counts nothing toward the stuck delay.
 	 */
 	private boolean offPathPending;
+
+	/**
+	 * Whether the track is the path of the walk before, which the body carries on
+	 * along until the first path of this one lands (see {@link #rewalkTo}).
+	 */
+	private boolean carrying;
 
 	/**
 	 * Whether the body has stood on the ground since this walk started: a walk that
@@ -1434,26 +1453,55 @@ public final class PathWalker {
 	 */
 	public void walkTo(Location goal, PathFinder finder, PathRule rule) {
 		requireMainThread();
-		if (goal == null || finder == null || rule == null) {
-			throw new IllegalArgumentException("goal, finder and rule must not be null");
-		}
-		var world = body.getLocation().getWorld();
-		if (goal.getWorld() == null || !goal.getWorld().equals(world)) {
-			throw new IllegalArgumentException(
-					"goal is in world " + worldName(goal.getWorld()) + ", not in the body's " + worldName(world));
-		}
-		boolean fresh = status != WalkStatus.WALKING;
-		if (fresh) {
+		requireGoal(goal, finder, rule);
+		if (status != WalkStatus.WALKING) {
 			leaveGoalMode();
-			track = null;
-			line = null;
-			cursor = 0;
-			stall = 0;
-			best = Double.POSITIVE_INFINITY;
-			// A new walk: its descent rule is armed until the body first lands.
-			landed = false;
-			before = null;
+			awaitFirstPath();
 			status = WalkStatus.WALKING;
+		}
+		this.goal = goal.clone();
+		this.finder = finder;
+		this.rule = rule;
+		searchIfMoved();
+	}
+
+	/**
+	 * Starts a new walk to {@code goal}, as {@link #stop()} then {@link #walkTo}
+	 * do, but lets go of no key: a {@link WalkStatus#WALKING} body carries on along
+	 * its present path until the new one lands. For a caller whose rule changes in
+	 * the middle of a walk; each call starts the search over, so call it once per
+	 * change.
+	 *
+	 * <p>
+	 * Any older search is dropped, and the new one starts now, or at the landing of
+	 * the gap or drop the body is in the air over. Until its path is adopted,
+	 * {@link #getPath()} is {@code null}, as for a walk waiting for its first path:
+	 * the old path is not the new walk's. It never ends the new walk either, even
+	 * at the goal: at its end, or with no way on along it, the body waits with
+	 * neutral keys, and a whole stuck delay starts there. A new search that fails
+	 * ends the walk {@link WalkStatus#STUCK}. Without a path to carry on along (not
+	 * walking, waiting for a first path, strayed off its path), this is a
+	 * {@link #walkTo} from {@link WalkStatus#IDLE}.
+	 *
+	 * @throws IllegalStateException
+	 *             if not called on the main thread, or as the finder throws
+	 * @throws IllegalArgumentException
+	 *             if an argument is {@code null}, or {@code goal} is not in the
+	 *             body's world
+	 */
+	public void rewalkTo(Location goal, PathFinder finder, PathRule rule) {
+		requireMainThread();
+		requireGoal(goal, finder, rule);
+		if (status != WalkStatus.WALKING || track == null || offPathPending || !track.world().equals(goal.getWorld())) {
+			leaveGoalMode();
+			awaitFirstPath();
+			status = WalkStatus.WALKING;
+		} else {
+			// What the body is in the middle of goes on: its landing rule, its brake, its
+			// run-up and the leap it flies, which counts in the new walk if missed.
+			forgetSearches();
+			stall = 0;
+			carrying = true;
 		}
 		this.goal = goal.clone();
 		this.finder = finder;
@@ -1512,44 +1560,36 @@ public final class PathWalker {
 		if (leapMissedForGood(location, onGround)) {
 			// Asked before a landed search is adopted: the leap is read against the track
 			// it was flown on.
-			return finish(WalkStatus.STUCK);
+			return endOfTrack(WalkStatus.STUCK, location);
 		}
-		// A path that lands while the body flies a hop waits for its landing: adopting
-		// it in the air resumes the new path after the point nearest the body, which
-		// there is past the landing, so the landing is never asked for, and the neo
-		// swing or the band aim it flies with it (Story 7.16). The first grounded tick
-		// adopts it. This is the window searchIfMoved refuses to start a search in: a
-		// body floating at the water's surface (Story 7.17's Package W2) never lands,
-		// and is adopted on its bob rather than waiting out the flight.
-		boolean midFlight = track != null && !onGround && !afloat(location) && track.isGap(cursor);
-		if (pending != null && !midFlight) {
+		// A path that lands while the body flies a hop or falls a drop waits for its
+		// landing: adopting it in the air resumes the new path after the point nearest
+		// the body, which there is past the landing, so the landing is never asked for,
+		// and the neo swing or the band aim it flies with it (Story 7.16). The first
+		// grounded tick adopts it. This is the window searchIfMoved refuses to start a
+		// search in: a body floating at the water's surface (Story 7.17's Package W2)
+		// never lands, and is adopted on its bob rather than waiting out the flight.
+		if (pending != null && !midFlight(location)) {
 			var result = pending;
 			pending = null;
 			// Whether this is the answer to a stray: the walk the body was on is not the
 			// one it stands in, so a search that brings nothing back leaves the walker
 			// holding a track it cannot walk, and the walk ends as a failed first search
-			// does (Story 7.17's Package W3).
-			boolean strayed = offPathPending;
+			// does (Story 7.17's Package W3). So does the first search of a walk, whether
+			// the body waited for it or carried on along the path of the walk before.
+			boolean needed = track == null || carrying || offPathPending;
 			if (!take(result, location)) {
-				if (track == null || strayed) {
+				if (needed) {
 					return finish(WalkStatus.STUCK);
 				}
-			} else if (strayed) {
+			} else if (needed) {
 				// The track the body stands on, at last: the watchdog starts on a fresh
 				// budget, as it does when the bank exit hands its body back.
 				stall = 0;
 			}
 		}
 		if (track == null) {
-			// Waiting for the first path of a goal.
-			if (++stall >= stuckTicks) {
-				return finish(WalkStatus.STUCK);
-			}
-			// Story 7.17's Package W0: in water deep enough to swim, the wait keeps
-			// its neutral keys but holds jump, so a body whose search is still
-			// running keeps its head up instead of sinking.
-			writeMovement(null, false, swimsUp(location), false, false, false);
-			return status;
+			return waitForPath(location);
 		}
 		if (!track.world().equals(location.getWorld())) {
 			return finish(WalkStatus.STUCK);
@@ -1576,8 +1616,8 @@ public final class PathWalker {
 			// Past the line's end.
 			line = null;
 		}
-		if (cursor == last && arrived(location, level, onGround) && !newerGoalPending()) {
-			return finish(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK);
+		if (cursor == last && arrived(location, level, onGround) && (carrying || !newerGoalPending())) {
+			return endOfTrack(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK, location);
 		}
 		if ((track.hopUnflyable(cursor) || track.hopRefused(cursor, hopReach(), canSprintForGaps()))
 				&& onTakeOff(location, level, onGround)) {
@@ -1590,7 +1630,7 @@ public final class PathWalker {
 			// The predicate is the one the leap itself asks: a body the flight carried
 			// onto the landing holds no take-off, so a refused hop stops the body on its
 			// block, not wherever it came down (review W3).
-			return finish(WalkStatus.STUCK);
+			return endOfTrack(WalkStatus.STUCK, location);
 		}
 		followLine(location, level, onGround);
 		// Story 7.17's Package W0b: the bank exit is decided before the stall
@@ -1601,7 +1641,7 @@ public final class PathWalker {
 		boolean exitWas = exitBank >= 0;
 		var exit = exitDrive(location, onGround, climb);
 		if (exit == Exit.STUCK) {
-			return finish(WalkStatus.STUCK);
+			return endOfTrack(WalkStatus.STUCK, location);
 		}
 		if (exit != Exit.KEYS) {
 			if (offPathPending) {
@@ -1643,7 +1683,7 @@ public final class PathWalker {
 				best = distance;
 				stall = 0;
 			} else if (++stall >= stuckTicks) {
-				return finish(WalkStatus.STUCK);
+				return endOfTrack(WalkStatus.STUCK, location);
 			}
 			if (climb == Climb.SLIDE || descending(level, onGround, location)) {
 				// Off the ground on a column its path goes down, or up a ladder above it
@@ -1657,6 +1697,65 @@ public final class PathWalker {
 		previous = location;
 		searchIfMoved();
 		return status;
+	}
+
+	/** One tick of the wait for the first path of a goal. */
+	private WalkStatus waitForPath(Location location) {
+		if (++stall >= stuckTicks) {
+			return finish(WalkStatus.STUCK);
+		}
+		// Story 7.17's Package W0: in water deep enough to swim, the wait keeps
+		// its neutral keys but holds jump, so a body whose search is still
+		// running keeps its head up instead of sinking.
+		writeMovement(null, false, swimsUp(location), false, false, false);
+		return status;
+	}
+
+	/**
+	 * Ends the walk where its track does - or, on the track of the walk before,
+	 * drops that track and waits for this walk's own (see {@link #rewalkTo}), whose
+	 * search starts here if the body was in the air until now.
+	 */
+	private WalkStatus endOfTrack(WalkStatus end, Location location) {
+		if (!carrying) {
+			return finish(end);
+		}
+		awaitFirstPath();
+		var waited = waitForPath(location);
+		searchIfMoved();
+		return waited;
+	}
+
+	/**
+	 * Whether the body is in the air over the gap or the drop its cursor asks for:
+	 * a path adopted there would skip the landing, and a search would start from a
+	 * column with no floor. A body floating has landed. One that never lands is not
+	 * waited for longer than the stuck delay, which its track still counts - but
+	 * for a strayed body (see {@link #offPathPending}), which is waited for until
+	 * it lands.
+	 *
+	 * <p>
+	 * A drop begins with the body still at the edge's level, its centre off the
+	 * edge's block and over the column it falls down, or over one of the two beside
+	 * a diagonal drop, whatever the body reports: on its first tick off an edge a
+	 * body still reports the ground its feet left ({@code ParkourReachIT}).
+	 */
+	private boolean midFlight(Location location) {
+		if (track == null || !track.isGap(cursor) && !track.isDrop(cursor)) {
+			return false;
+		}
+		if (body.isOnGround()) {
+			if (!track.isDrop(cursor) || location.getY() <= track.ys()[cursor - 1] - 1 + LOWEST_EDGE) {
+				return false;
+			}
+			int x = location.getBlockX();
+			int z = location.getBlockZ();
+			int fromX = track.xs()[cursor - 1];
+			int fromZ = track.zs()[cursor - 1];
+			return (x == fromX || x == track.xs()[cursor]) && (z == fromZ || z == track.zs()[cursor])
+					&& (x != fromX || z != fromZ);
+		}
+		return !afloat(location);
 	}
 
 	/**
@@ -1872,16 +1971,28 @@ public final class PathWalker {
 
 	/**
 	 * @return the path being followed, or {@code null} with none (idle, or waiting
-	 *         for the first path of a goal); after an arrival or stuck, the last
-	 *         path followed
+	 *         for the first path of a goal, also while the body carries on along
+	 *         the path of the walk before: see {@link #rewalkTo}); after an arrival
+	 *         or stuck, the last path followed
 	 */
 	public PathResult getPath() {
-		return track == null ? null : track.source();
+		return track == null || carrying ? null : track.source();
 	}
 
 	private void requireMainThread() {
 		if (!mainThread.getAsBoolean()) {
 			throw new IllegalStateException("PathWalker must be used on the main thread");
+		}
+	}
+
+	private void requireGoal(Location goal, PathFinder finder, PathRule rule) {
+		if (goal == null || finder == null || rule == null) {
+			throw new IllegalArgumentException("goal, finder and rule must not be null");
+		}
+		var world = body.getLocation().getWorld();
+		if (goal.getWorld() == null || !goal.getWorld().equals(world)) {
+			throw new IllegalArgumentException(
+					"goal is in world " + worldName(goal.getWorld()) + ", not in the body's " + worldName(world));
 		}
 	}
 
@@ -2770,6 +2881,7 @@ public final class PathWalker {
 		exitRising = false;
 		exitTicks = 0;
 		exitTries = 0;
+		carrying = false;
 		offPathPending = false;
 		previous = null;
 	}
@@ -2807,18 +2919,38 @@ public final class PathWalker {
 	}
 
 	private void leaveGoalMode() {
-		generation++;
+		forgetSearches();
 		goal = null;
 		finder = null;
 		rule = null;
+		carrying = false;
+		offPathPending = false;
+		previous = null;
+		leap = null;
+	}
+
+	/** Drops the searches, and what the walk to a goal counted. */
+	private void forgetSearches() {
+		generation++;
 		searchedGoal = null;
 		trackGoal = null;
 		searching = false;
 		pending = null;
-		offPathPending = false;
-		previous = null;
-		leap = null;
 		leapMisses.clear();
+	}
+
+	/** Leaves the walk with no path, waiting for its first from now on. */
+	private void awaitFirstPath() {
+		track = null;
+		carrying = false;
+		offPathPending = false;
+		line = null;
+		cursor = 0;
+		stall = 0;
+		best = Double.POSITIVE_INFINITY;
+		// A new walk: its descent rule is armed until the body first lands.
+		landed = false;
+		before = null;
 	}
 
 	/** Starts a search to the current goal. */
@@ -2849,7 +2981,7 @@ public final class PathWalker {
 			return;
 		}
 		var location = body.getLocation();
-		if (track != null && track.isGap(cursor) && !body.isOnGround() && !afloat(location)) {
+		if (midFlight(location)) {
 			// A search from mid-air would start in the pit: wait for the landing,
 			// unless the body floats on the water there: its bob is the landing
 			// (Story 7.17's Package W2).
@@ -2872,9 +3004,9 @@ public final class PathWalker {
 	 * the episode is the {@link #offPathPending} flag this question refuses to
 	 * re-ask. Never in the air: a body off the ground is flying the leap, drop or
 	 * push it was driven to, and where it comes down is where it reads itself - the
-	 * same gate {@link #searchIfMoved} asks of a gap, with Package W2's float
-	 * standing in place of the ground it never finds. Past that, the leaving itself
-	 * is two readings of the settled body: the measure of
+	 * same gate {@link #searchIfMoved} asks of a gap or a drop, with Package W2's
+	 * float standing in place of the ground it never finds. Past that, the leaving
+	 * itself is two readings of the settled body: the measure of
 	 * {@link #distanceToTrack(location)} against {@link #OFF_PATH_DISTANCE}, and,
 	 * since Story 7.17's Package W3b, the water question of
 	 * {@link #strayedIntoWater(location)}; either asks the one search.

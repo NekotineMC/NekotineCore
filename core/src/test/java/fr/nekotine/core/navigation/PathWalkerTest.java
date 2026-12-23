@@ -7552,4 +7552,504 @@ class PathWalkerTest {
 			}
 		}
 	}
+
+	// Story 7.19: a walk goes on through a drop, and through a new rule.
+
+	private static final PathRule ANOTHER_RULE = (view, x, y, z) -> true;
+
+	/** A ledge six levels up, a drop off it onto one block, a gap of 1 past it. */
+	private Path dropThenGap() {
+		return path(0, 6, 0, 0, 6, 1, 0, 6, 2, 0, 0, 3, 0, 0, 5, 0, 0, 6);
+	}
+
+	/** Walks {@link #dropThenGap} to the ledge's edge. */
+	private ManualFinder walkToTheLedge(PathWalker walker) {
+		var finder = new ManualFinder();
+		body.at(0.5, 6, 0.5);
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(dropThenGap());
+		step(walker);
+		body.at(0.5, 6, 2.9);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		return finder;
+	}
+
+	/** Moves the body to the ground or the air there, for one tick. */
+	private WalkStatus stepAt(PathWalker walker, boolean onGround, double y, double z) {
+		body.applied();
+		body.onGround = onGround;
+		body.at(0.5, y, z);
+		return step(walker);
+	}
+
+	@Test
+	void aSearchThatLandsInMidDropWaitsForTheLanding() {
+		var walker = walker();
+		var finder = walkToTheLedge(walker);
+		var first = walker.getPath();
+		walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+		assertEquals(2, finder.searches.size());
+		stepAt(walker, false, 5, 3.2);
+		var second = dropThenGap();
+		finder.searches.getLast().complete(second);
+		stepAt(walker, false, 2, 3.5);
+		assertSame(first, walker.getPath(), "a path was adopted in the fall");
+		stepAt(walker, true, 0, 3.85);
+		assertSame(second, walker.getPath(), "the landing did not adopt the path");
+		assertEquals(walking(0f, true), movement(body.applied()), "the gap after the landing was not jumped");
+	}
+
+	@Test
+	void aGoalMovedOrAPaceChangedInMidDropSearchesFromTheGround() {
+		for (boolean moved : new boolean[]{true, false}) {
+			var walker = walker();
+			body.onGround = true;
+			var finder = walkToTheLedge(walker);
+			stepAt(walker, false, 5, 3.2);
+			if (moved) {
+				walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+			} else {
+				walker.setPace(Pace.FASTEST);
+			}
+			stepAt(walker, false, 2, 3.4);
+			assertEquals(1, finder.searches.size(), "searched in the fall, moved goal " + moved);
+			stepAt(walker, true, 0, 3.6);
+			assertEquals(2, finder.searches.size(), "no search once landed, moved goal " + moved);
+			assertEquals(0, finder.froms.getLast().getY(), 1e-9);
+		}
+	}
+
+	@Test
+	void aBodyOverTheEdgeIsInItsDropThoughItStillReportsTheGround() {
+		// On its first tick off the ledge a body still reports the ground its feet
+		// left: a search from there would start on the floor below.
+		for (boolean rewalk : new boolean[]{true, false}) {
+			var walker = walker();
+			body.onGround = true;
+			var finder = walkToTheLedge(walker);
+			body.at(0.5, 6, 3.4);
+			if (rewalk) {
+				walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+			} else {
+				walker.setPace(Pace.FASTEST);
+			}
+			step(walker);
+			assertEquals(1, finder.searches.size(), "searched off the edge, rewalk " + rewalk);
+			stepAt(walker, false, 3, 3.5);
+			stepAt(walker, true, 0, 3.6);
+			assertEquals(2, finder.searches.size(), "no search once landed, rewalk " + rewalk);
+		}
+		var walker = walker();
+		body.onGround = true;
+		var finder = walkToTheLedge(walker);
+		var first = walker.getPath();
+		walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(dropThenGap());
+		stepAt(walker, true, 6, 3.4);
+		assertSame(first, walker.getPath(), "a path was adopted off the edge");
+	}
+
+	@Test
+	void aBodyHeldInMidDropWithAnAnswerWaitingEndsStuck() {
+		var walker = walker(5);
+		var finder = walkToTheLedge(walker);
+		walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(dropThenGap());
+		for (int i = 0; i < 5; i++) {
+			assertEquals(WalkStatus.WALKING, stepAt(walker, false, 3, 3.5), "given up at tick " + i);
+		}
+		assertEquals(WalkStatus.STUCK, stepAt(walker, false, 3, 3.5));
+	}
+
+	@Test
+	void aRewalkOnTheRunUpStillJumpsTheGap() {
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		body.at(0.5, 0, 2.5);
+		step(walker);
+		body.applied();
+		walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+		assertEquals(List.of(), body.applied(), "the keys were let go");
+		assertEquals(2, finder.searches.size(), "no search under the new rule");
+		assertNull(walker.getPath(), "the old path passes for the new walk's");
+		assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 2.85));
+		assertEquals(walking(0f, true, true), movement(body.applied()), "the due jump was not pressed");
+		assertNull(walker.getPath(), "the old path passes for the new walk's");
+		// The answer lands in the flight, and is adopted on the landing.
+		var second = gapPath(2);
+		finder.searches.getLast().complete(second);
+		stepAt(walker, false, 0.8, 4.1);
+		assertEquals(walking(0f, false, true), movement(body.applied()));
+		assertNull(walker.getPath());
+		stepAt(walker, true, 0, 5.3);
+		assertSame(second, walker.getPath());
+	}
+
+	@Test
+	void aRewalkInMidJumpKeepsTheKeysAndSearchesFromTheLanding() {
+		var walker = walker();
+		var finder = walkOverTheGap(walker);
+		leapTheGap(walker);
+		body.applied();
+		walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+		assertEquals(List.of(), body.applied(), "the keys were let go");
+		stepAt(walker, false, 0.6, 4.6);
+		assertEquals(walking(0f, false, true), movement(body.applied()), "forward or sprint not held in the air");
+		assertEquals(1, finder.searches.size(), "searched in the air over the gap");
+		stepAt(walker, true, 0, 5.3);
+		assertEquals(2, finder.searches.size(), "no search once landed");
+		assertEquals(5.3, finder.froms.getLast().getZ(), 1e-9);
+		assertNull(walker.getPath());
+		var second = path(0, 0, 5, 0, 0, 6);
+		finder.searches.getLast().complete(second);
+		stepAt(walker, true, 0, 5.5);
+		assertSame(second, walker.getPath());
+		assertEquals(WalkStatus.ARRIVED, stepAt(walker, true, 0, 6.5));
+	}
+
+	@Test
+	void aRewalkWaitsAtTheEndOfTheOldPath() {
+		// The old path ends on the goal: the new walk still waits for its own path,
+		// and its stuck delay counts from there.
+		var walker = walker(5);
+		var finder = new ManualFinder();
+		var goal = new Location(world, 0.5, 0, 2.5);
+		walker.walkTo(goal, finder, PathRule.ANY);
+		finder.searches.getLast().complete(straight(2));
+		step(walker);
+		walker.rewalkTo(goal, finder, ANOTHER_RULE);
+		for (int i = 0; i < 3; i++) {
+			assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 0.5));
+		}
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 2.5), "ended the wait at tick " + i);
+			assertEquals(NEUTRAL, movement(body.applied()), "keys held in the wait");
+			assertNull(walker.getPath());
+		}
+		assertEquals(2, finder.searches.size());
+		var second = path(0, 0, 2, 0, 0, 3, 0, 0, 4);
+		finder.searches.getLast().complete(second);
+		assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 2.5));
+		assertSame(second, walker.getPath());
+		assertEquals(walking(0f, false), movement(body.applied()), "did not go on");
+	}
+
+	@Test
+	void aRewalkNeverAnsweredIsStuckAtTheEndOfTheOldPath() {
+		var walker = walker(5);
+		var finder = new ManualFinder();
+		var goal = new Location(world, 0.5, 0, 2.5);
+		walker.walkTo(goal, finder, PathRule.ANY);
+		finder.searches.getLast().complete(straight(2));
+		step(walker);
+		walker.rewalkTo(goal, finder, ANOTHER_RULE);
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 2.5));
+		}
+		assertEquals(WalkStatus.STUCK, stepAt(walker, true, 0, 2.5));
+		assertNull(walker.getPath(), "stuck on a path the new walk never had");
+	}
+
+	@Test
+	void aRewalkWithNoWayOnAlongTheOldPathWaits() {
+		// A gap the new pace cannot jump, then a body that something holds back.
+		for (boolean gap : new boolean[]{true, false}) {
+			var walker = walker(5);
+			body.onGround = true;
+			var finder = walkOverTheGap(walker);
+			stepAt(walker, true, 0, gap ? 2.5 : 1.5);
+			if (gap) {
+				walker.setPace(Pace.WALK);
+			}
+			walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+			for (int i = 0; i < (gap ? 4 : 8); i++) {
+				assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, gap ? 2.5 : 1.5),
+						"gave up at tick " + i + ", gap " + gap);
+			}
+			assertEquals(NEUTRAL, movement(body.applied()), "keys held in the wait, gap " + gap);
+			var second = gapPath(1);
+			finder.searches.getLast().complete(second);
+			assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, gap ? 2.5 : 1.5));
+			assertSame(second, walker.getPath());
+		}
+	}
+
+	@Test
+	void aRewalkLandingOnTheEndOfItsOldPathSearchesThere() {
+		var walker = walker();
+		var finder = new ManualFinder();
+		body.at(0.5, 6, 2.5);
+		walker.walkTo(new Location(world, 0.5, 0, 3.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(path(0, 6, 2, 0, 0, 3));
+		step(walker);
+		stepAt(walker, false, 5, 3.2);
+		walker.rewalkTo(new Location(world, 0.5, 0, 3.5), finder, ANOTHER_RULE);
+		stepAt(walker, false, 2, 3.4);
+		assertEquals(1, finder.searches.size(), "searched in the fall");
+		assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 3.5));
+		assertEquals(2, finder.searches.size(), "no search from the old path's end");
+		finder.searches.getLast().complete(path(0, 0, 3));
+		assertEquals(WalkStatus.ARRIVED, stepAt(walker, true, 0, 3.5));
+	}
+
+	@Test
+	void aRewalkWhoseSearchFailsEndsStuck() {
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(straight(6));
+		step(walker);
+		walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+		assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 1.5));
+		assertEquals(walking(0f, false), movement(body.applied()), "did not carry on along the old path");
+		finder.searches.getLast().completeExceptionally(new IllegalStateException("rule bug"));
+		assertEquals(WalkStatus.STUCK, stepAt(walker, true, 0, 1.7));
+		assertEquals(NEUTRAL, movement(body.applied()));
+	}
+
+	@Test
+	void aRewalkIgnoresTheAnswersOfOlderSearches() {
+		for (boolean waiting : new boolean[]{true, false}) {
+			var walker = walker();
+			var finder = new ManualFinder();
+			body.at(0.5, 0, 0.5);
+			walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+			finder.searches.getLast().complete(straight(6));
+			step(walker);
+			walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+			assertEquals(2, finder.searches.size());
+			if (waiting) {
+				finder.searches.get(1).complete(straight(8));
+			}
+			walker.rewalkTo(new Location(world, 0.5, 0, 8.5), finder, ANOTHER_RULE);
+			assertEquals(3, finder.searches.size(), "the new walk did not search");
+			finder.searches.get(1).complete(straight(8));
+			assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 1.5));
+			assertEquals(walking(0f, false), movement(body.applied()), "did not carry on along the old path");
+			assertNull(walker.getPath(), "an older search was adopted, its answer waiting: " + waiting);
+			var last = straight(8);
+			finder.searches.getLast().complete(last);
+			stepAt(walker, true, 0, 1.7);
+			assertSame(last, walker.getPath());
+		}
+	}
+
+	@Test
+	void aRewalkWithNoPathToCarryOnAlongIsAWalkTo() {
+		var goal = new Location(world, 0.5, 0, 6.5);
+		var walker = walker();
+		var finder = new ManualFinder();
+		// Idle.
+		walker.rewalkTo(goal, finder, PathRule.ANY);
+		assertEquals(1, finder.searches.size());
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(NEUTRAL, movement(body.applied()));
+		// Waiting for its first path.
+		walker.rewalkTo(goal, finder, ANOTHER_RULE);
+		assertEquals(2, finder.searches.size());
+		finder.searches.getFirst().complete(straight(6));
+		step(walker);
+		assertNull(walker.getPath(), "the first search was adopted");
+		finder.searches.getLast().complete(straight(6));
+		stepAt(walker, true, 0, 0.5);
+		assertEquals(walking(0f, false), movement(body.applied()));
+		// Off its path, waiting for the way back.
+		body.at(10.5, 0, 1.5);
+		step(walker);
+		assertEquals(3, finder.searches.size());
+		walker.rewalkTo(goal, finder, PathRule.ANY);
+		assertEquals(4, finder.searches.size());
+		assertNull(walker.getPath());
+		finder.searches.getLast().complete(path(10, 0, 1, 10, 0, 2));
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertThrows(IllegalArgumentException.class, () -> walker.rewalkTo(null, finder, PathRule.ANY));
+	}
+
+	@Test
+	void aFirstPathOnTheLastTickOfTheWaitIsWalked() {
+		var walker = walker(5);
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 0.5, 0, 6.5), finder, PathRule.ANY);
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, walker.tick());
+		}
+		finder.searches.getLast().complete(straight(6));
+		for (int i = 0; i < 4; i++) {
+			assertEquals(WalkStatus.WALKING, walker.tick(), "stuck on the path's tick " + i);
+		}
+	}
+
+	@Test
+	void aBodyLandedOnACarpetIsNotInMidDrop() {
+		// A path reads a carpet as nothing: the drop's point is the block it lies in,
+		// and the body stands 0.0625 over that point.
+		var walker = walker();
+		var finder = new ManualFinder();
+		body.at(0.5, 1, 0.5);
+		walker.walkTo(new Location(world, 0.5, 0, 1.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(path(0, 1, 0, 0, 0, 1));
+		step(walker);
+		stepAt(walker, false, 0.4, 1.3);
+		body.onGround = true;
+		body.at(0.5, 0.0625, 1.4);
+		walker.walkTo(new Location(world, 0.5, 0, 4.5), finder, PathRule.ANY);
+		assertEquals(2, finder.searches.size(), "no search from the carpet");
+		var second = path(0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4);
+		finder.searches.getLast().complete(second);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(second, walker.getPath(), "the path was not adopted on the carpet");
+	}
+
+	@Test
+	void aBodyOffTheLowestEdgeIsInItsDrop() {
+		// Off a repeater or two layers of snow, an eighth of a block high.
+		var walker = walker();
+		var finder = new ManualFinder();
+		body.at(0.5, 0.125, 0.5);
+		walker.walkTo(new Location(world, 0.5, -3, 1.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(path(0, 1, 0, 0, -3, 1));
+		step(walker);
+		stepAt(walker, true, 0.125, 1.35);
+		walker.walkTo(new Location(world, 0.5, -3, 4.5), finder, PathRule.ANY);
+		assertEquals(1, finder.searches.size(), "searched off the edge");
+	}
+
+	@Test
+	void aBodyOffTheEdgeOfADiagonalDropIsInItInAnyOfItsColumns() {
+		for (double[] at : new double[][]{{1.35, 0.7}, {0.7, 1.35}, {1.2, 1.2}, {0.9, 0.9}}) {
+			var walker = walker();
+			var finder = new ManualFinder();
+			body.onGround = true;
+			body.at(0.5, 6, 0.5);
+			walker.walkTo(new Location(world, 1.5, 0, 1.5), finder, PathRule.ANY);
+			finder.searches.getLast().complete(path(0, 6, 0, 1, 0, 1));
+			step(walker);
+			body.at(at[0], 6, at[1]);
+			walker.walkTo(new Location(world, 4.5, 0, 1.5), finder, PathRule.ANY);
+			assertEquals(at[0] < 1 && at[1] < 1 ? 2 : 1, finder.searches.size(), "at " + at[0] + " " + at[1]);
+		}
+	}
+
+	/** A walk along six points, begun again on its first with a search running. */
+	private ManualFinder carryOn(PathWalker walker) {
+		var finder = new ManualFinder();
+		var goal = new Location(world, 0.5, 0, 6.5);
+		walker.walkTo(goal, finder, PathRule.ANY);
+		finder.searches.getLast().complete(straight(6));
+		step(walker);
+		walker.rewalkTo(goal, finder, ANOTHER_RULE);
+		assertEquals(2, finder.searches.size());
+		stepAt(walker, true, 0, 1.5);
+		assertNull(walker.getPath());
+		return finder;
+	}
+
+	@Test
+	void aGoalMovedInARewalkIsSearchedOnceItsPathLanded() {
+		var walker = walker();
+		var finder = carryOn(walker);
+		walker.walkTo(new Location(world, 0.5, 0, 9.5), finder, ANOTHER_RULE);
+		assertEquals(WalkStatus.WALKING, stepAt(walker, true, 0, 1.7));
+		assertEquals(walking(0f, false), movement(body.applied()), "let the old path go");
+		assertEquals(2, finder.searches.size(), "two searches at once");
+		assertNull(walker.getPath());
+		var second = straight(6);
+		finder.searches.getLast().complete(second);
+		stepAt(walker, true, 0, 1.9);
+		assertSame(second, walker.getPath());
+		assertEquals(3, finder.searches.size(), "the moved goal was not searched");
+		assertEquals(9.5, finder.goals.getLast().getZ(), 1e-9);
+	}
+
+	@Test
+	void stopAndFollowEndARewalk() {
+		for (boolean follow : new boolean[]{true, false}) {
+			var walker = walker();
+			body.at(0.5, 0, 0.5);
+			var finder = carryOn(walker);
+			body.applied();
+			var followed = straight(4);
+			if (follow) {
+				walker.follow(followed);
+			} else {
+				walker.stop();
+				assertEquals(NEUTRAL, movement(body.applied()));
+			}
+			finder.searches.getLast().complete(straight(6));
+			assertEquals(follow ? WalkStatus.WALKING : WalkStatus.IDLE, stepAt(walker, true, 0, 1.7));
+			assertSame(follow ? followed : null, walker.getPath(), "follow " + follow);
+			if (follow) {
+				stepAt(walker, true, 0, 2.5);
+				stepAt(walker, true, 0, 3.5);
+				assertEquals(WalkStatus.ARRIVED, stepAt(walker, true, 0, 4.5), "waits for a search still");
+			}
+		}
+	}
+
+	@Test
+	void aPaceChangedInARewalkAppliesAtOnceAndIsSearchedNext() {
+		var walker = walker();
+		var finder = carryOn(walker);
+		walker.setPace(Pace.SPRINT);
+		stepAt(walker, true, 0, 1.7);
+		assertEquals(walking(0f, false, true), movement(body.applied()), "not at the new pace");
+		assertEquals(2, finder.searches.size());
+		assertNull(walker.getPath());
+		var second = straight(6);
+		finder.searches.getLast().complete(second);
+		stepAt(walker, true, 0, 1.9);
+		assertSame(second, walker.getPath());
+		assertEquals(List.of(Pace.WALK, Pace.WALK, Pace.SPRINT), finder.paces);
+	}
+
+	@Test
+	void aBodyStrayedInARewalkIsSearchedFromWhereItStands() {
+		// Begun again in mid-jump, its search waits for the landing, which is ten
+		// blocks aside.
+		var walker = walker(5);
+		var finder = walkOverTheGap(walker);
+		leapTheGap(walker);
+		walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+		body.onGround = true;
+		body.at(10.5, 0, 4.5);
+		body.applied();
+		for (int i = 0; i < 10; i++) {
+			assertEquals(WalkStatus.WALKING, step(walker), "gave the stray up at tick " + i);
+			assertEquals(NEUTRAL, movement(body.applied()), "drove the path it left");
+		}
+		assertEquals(2, finder.searches.size(), "not searched once");
+		assertEquals(10.5, finder.froms.getLast().getX(), 1e-9);
+		assertNull(walker.getPath());
+		var second = path(10, 0, 4, 10, 0, 5, 10, 0, 6);
+		finder.searches.getLast().complete(second);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertSame(second, walker.getPath());
+	}
+
+	@Test
+	void aRewalkInAnotherWorldLeavesTheOldPath() {
+		// The body changes world while it carries on.
+		var walker = walker();
+		carryOn(walker);
+		var other = world("other");
+		body.world = other;
+		assertEquals(WalkStatus.STUCK, step(walker));
+		assertNull(walker.getPath());
+		// And before the new walk is asked for.
+		body.world = world;
+		var second = walker();
+		body.at(0.5, 0, 0.5);
+		var finder = carryOn(second);
+		body.applied();
+		body.world = other;
+		second.rewalkTo(new Location(other, 0.5, 0, 6.5), finder, PathRule.ANY);
+		assertEquals(3, finder.searches.size());
+		assertEquals(WalkStatus.WALKING, step(second));
+		assertEquals(NEUTRAL, movement(body.applied()), "drove a path of the world it left");
+		finder.searches.getLast().complete(new Path(
+				List.of(new Location(other, 0, 0, 0), new Location(other, 0, 0, 1), new Location(other, 0, 0, 2)),
+				true));
+		assertEquals(WalkStatus.WALKING, step(second));
+		assertEquals(walking(0f, false), movement(body.applied()));
+	}
 }
