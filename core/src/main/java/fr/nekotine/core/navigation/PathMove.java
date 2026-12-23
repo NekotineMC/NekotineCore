@@ -20,9 +20,9 @@ public enum PathMove {
 	STEP_UP,
 
 	/**
-	 * A walk off an edge, straight or diagonal, landing up to 3 blocks lower. A
-	 * straight one lands on water too, the surface of a pool under its bank (Story
-	 * 7.17's package S2b).
+	 * A walk off an edge, straight or diagonal, landing up to 3 blocks lower, 16
+	 * where the world does no fall damage (Story 7.19). A straight one lands on
+	 * water too, the surface of a pool under its bank (Story 7.17's package S2b).
 	 */
 	DROP,
 

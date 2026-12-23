@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
@@ -18,12 +19,16 @@ import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
+import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
+import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
+import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -34,12 +39,19 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
+import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Server;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -51,6 +63,8 @@ import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -140,6 +154,13 @@ import org.junit.jupiter.api.Test;
  * panel on any face of the cell, far ones first: see
  * {@link #measureFarPlateLandings}. Its table goes to
  * {@code build/reports/parkour-reach-far-plate.md}.
+ * </p>
+ *
+ * <p>
+ * The sixth suite (Story 7.19) walks the same walker off edges 1 to 16 blocks
+ * high: see {@link #measureWalkedDrops}, and {@link #measureDisturbedDrops} for
+ * walks disturbed in the fall. Their tables go to
+ * {@code build/reports/walked-drops.md} and {@code disturbed-drops.md}.
  * </p>
  */
 class ParkourReachIT {
@@ -1269,9 +1290,10 @@ class ParkourReachIT {
 	}
 
 	/**
-	 * A hand-built hinted path: {@code hopAt} is the PARKOUR point, else all walk.
+	 * A hand-built hinted path: {@code hopAt} is the one point of {@code move},
+	 * else all walk.
 	 */
-	private record Hop(List<Location> points, int hopAt, double charged, double apex,
+	private record Hop(List<Location> points, PathMove move, int hopAt, double charged, double apex,
 			int takeOff) implements HintedPathResult {
 
 		@Override
@@ -1279,7 +1301,7 @@ class ParkourReachIT {
 			if (index == 0) {
 				return PathMove.START;
 			}
-			return index == hopAt ? PathMove.PARKOUR : PathMove.WALK;
+			return index == hopAt ? move : PathMove.WALK;
 		}
 
 		@Override
@@ -1557,8 +1579,8 @@ class ParkourReachIT {
 		var apex = aCase.capped()
 				? Math.min(ParkourReach.APEX, FEET_Y + 4 + 0.8125 - feet - ParkourReach.BODY)
 				: ParkourReach.APEX;
-		return new Hop(points, points.size() - 1, ParkourReach.charged(Math.hypot(takeOff, z), false), apex,
-				ParkourReach.TAKE_OFF_BLOCK);
+		return new Hop(points, PathMove.PARKOUR, points.size() - 1, ParkourReach.charged(Math.hypot(takeOff, z), false),
+				apex, ParkourReach.TAKE_OFF_BLOCK);
 	}
 
 	/**
@@ -2041,18 +2063,7 @@ class ParkourReachIT {
 		var bots = new ArrayList<Bot>();
 		var events = new ArrayList<MoveEvents>();
 		try {
-			PaperServer.onMain(() -> {
-				for (int phase = 0; phase < FAR_PHASES; phase++) {
-					var moves = new MoveEvents(NAME + phase);
-					Bukkit.getPluginManager().registerEvents(moves, PaperServer.plugin());
-					events.add(moves);
-					var bot = roster.spawn(NAME + phase, new Location(structure.world,
-							structure.cx + 0.5 + 2 * phase - FAR_PHASES, FAR_TAKE_OFF_Y, structure.cz + 0.5));
-					bot.player().setInvulnerable(true);
-					bots.add(bot);
-				}
-				return null;
-			});
+			spawnLanes(roster, structure, bots, events, true);
 			for (int round = 1; round <= FAR_ROUNDS; round++) {
 				for (var aCase : farCases()) {
 					runs.addAll(farRuns(bots, events, structure, aCase, round));
@@ -2116,6 +2127,42 @@ class ParkourReachIT {
 				assertFalse(c.offered(c.ruleCharge()), "the search offers a hop that falls: " + r);
 			}
 		}
+	}
+
+	/**
+	 * Spawns one bot per lane, kept from case to case, and listens to its moves.
+	 */
+	private static void spawnLanes(BotRoster roster, Structure structure, List<Bot> bots, List<MoveEvents> events,
+			boolean invulnerable) throws Exception {
+		PaperServer.onMain(() -> {
+			for (int phase = 0; phase < FAR_PHASES; phase++) {
+				var moves = new MoveEvents(NAME + phase);
+				Bukkit.getPluginManager().registerEvents(moves, PaperServer.plugin());
+				events.add(moves);
+				var bot = roster.spawn(NAME + phase, new Location(structure.world,
+						structure.cx + 0.5 + 2 * phase - FAR_PHASES, FAR_TAKE_OFF_Y, structure.cz + 0.5));
+				bot.player().setInvulnerable(invulnerable);
+				bots.add(bot);
+			}
+			return null;
+		});
+	}
+
+	/** Takes the last case's blocks away, and keeps its chunks. */
+	private static void wipe(Structure structure) {
+		// The blocks only: Structure.clear() also lets go of the chunks.
+		structure.placed.forEach(b -> b.setType(Material.AIR, false));
+		structure.placed.clear();
+	}
+
+	/** Sets a lane's bot down at rest for its next run. */
+	private static void setDown(Bot bot, MoveEvents events, Location at, double stepHeight) {
+		var player = bot.player();
+		player.teleport(at);
+		player.setVelocity(new Vector());
+		player.setFoodLevel(20);
+		player.getAttribute(Attribute.STEP_HEIGHT).setBaseValue(stepHeight);
+		events.fails.clear();
 	}
 
 	/** Asserts one row flew, and every hop of it ended as wanted. */
@@ -2217,21 +2264,14 @@ class ParkourReachIT {
 			int round) throws Exception {
 		var drives = new ArrayList<FarDrive>();
 		PaperServer.onMain(() -> {
-			// The blocks only: Structure.clear() also lets go of the chunks.
-			structure.placed.forEach(b -> b.setType(Material.AIR, false));
-			structure.placed.clear();
+			wipe(structure);
 			for (int phase = 0; phase < FAR_PHASES; phase++) {
 				var lane = new FarLane(structure, FAR_LANES[phase][0], FAR_LANES[phase][1]);
 				farCourse(lane, aCase);
 				// On a ladder's foot, clear of the rungs' own plate.
 				double from = aCase.runup() ? FAR_RUN_UP : aCase.from() == FarFrom.RUNG ? 0 : FAR_STANDING;
 				var start = 0.5 + from + phase * aCase.stride() / FAR_PHASES;
-				var player = bots.get(phase).player();
-				player.teleport(lane.at(start, farStartY(aCase), 0.5));
-				player.setVelocity(new Vector());
-				player.setFoodLevel(20);
-				player.getAttribute(Attribute.STEP_HEIGHT).setBaseValue(aCase.stepHeight());
-				events.get(phase).fails.clear();
+				setDown(bots.get(phase), events.get(phase), lane.at(start, farStartY(aCase), 0.5), aCase.stepHeight());
 			}
 			return null;
 		});
@@ -2323,7 +2363,8 @@ class ParkourReachIT {
 			points.add(lane.at(a + 0.5, FAR_TAKE_OFF_Y, 0.5));
 		}
 		points.add(lane.at(aCase.a() + 0.5, aCase.landingY(), aCase.l() + 0.5));
-		return new Hop(points, points.size() - 1, aCase.recorded(), ParkourReach.APEX, ParkourReach.TAKE_OFF_BLOCK);
+		return new Hop(points, PathMove.PARKOUR, points.size() - 1, aCase.recorded(), ParkourReach.APEX,
+				ParkourReach.TAKE_OFF_BLOCK);
 	}
 
 	/** Ticks one lane's walker and reads its hop off the body's own contacts. */
@@ -2557,6 +2598,1037 @@ class ParkourReachIT {
 				? "-"
 				: counts.entrySet().stream().map(e -> e.getKey() + " " + e.getValue())
 						.collect(Collectors.joining(", "));
+	}
+
+	// Story 7.19: walked drops, off an edge without a jump, in the lanes and frame
+	// of the far-plate suite. Every landing is at FEET_Y, the edge above it.
+
+	/**
+	 * Ticks a walked drop of 1 to 16 blocks falls, from the last ground tick to the
+	 * landing tick. The search prices each 8 more: its 13, 15 and 17 for 1 to 3
+	 * blocks stood in no table of this class when they were written, whose jumped
+	 * {@code drop-n} rows read 13, 14, 16 and whose {@code run-off-n} rows 4, 6, 8.
+	 */
+	private static final int[] DROP_FALLS = {5, 7, 9, 10, 12, 13, 14, 15, 16, 17, 18, 18, 19, 20, 21, 22};
+
+	/** Lanes for a run-up on the diagonal: parallel lines, two blocks apart. */
+	private static final int[][] DIAGONAL_LANES = {{6, -6}, {4, -5}, {3, -3}, {1, -2}, {0, 0}, {-2, 1}, {-3, 3},
+			{-5, 4}};
+
+	/**
+	 * The path from the edge cell (0, 0): the landing, then the cells walked on.
+	 */
+	private enum DropWay {
+		STRAIGHT(0, new int[][]{{1, 0}, {2, 0}, {3, 0}, {4, 0}}),
+		/** Straight up to the edge, off it at 45 degrees, straight on. */
+		CORNER(0, new int[][]{{1, 1}, {2, 1}, {3, 1}, {4, 1}}),
+		/** On the diagonal all the way. */
+		DIAGONAL(1, new int[][]{{1, 1}, {2, 2}, {3, 3}, {4, 4}}),
+		/** Turns 90 degrees at the landing. */
+		TURN(0, new int[][]{{1, 0}, {1, 1}, {1, 2}, {1, 3}}),
+		/** Turns back under the edge. */
+		BACK(0, new int[][]{{1, 0}, {0, 0}, {-1, 0}, {-2, 0}});
+
+		final int runL;
+		final int[][] cells;
+
+		DropWay(int runL, int[][] cells) {
+			this.runL = runL;
+			this.cells = cells;
+		}
+	}
+
+	/** What the body falls through, and onto. */
+	private enum DropOnto {
+		FLOOR,
+		/** Through a 1x1 hole in a roof one block thick, into an open room. */
+		HATCH, SLAB, CARPET,
+		/** The far panel of an open trapdoor over the void, the floor beyond. */
+		PANEL,
+		/** The surface of water 3 deep, swum on. */
+		WATER
+	}
+
+	private record DropCase(DropWay way, DropOnto onto, int depth, boolean runup, Pace pace) {
+
+		String key() {
+			return "%s %s %d%s %s".formatted(way, onto, depth, runup ? "" : " standing", pace);
+		}
+
+		int[][] lanes() {
+			return way == DropWay.DIAGONAL ? DIAGONAL_LANES : FAR_LANES;
+		}
+	}
+
+	/**
+	 * One hop, in ticks: {@code fall} from the last ground tick on the edge's level
+	 * to the landing, {@code left} from the centre leaving the edge's cell to the
+	 * landing, {@code next} from the landing into the next point's cell,
+	 * {@code cells} from the edge cell's centre to the next point's: two cells of
+	 * path.
+	 */
+	private record DropRun(DropCase aCase, int phase, int round, String status, double speed, int fall, int left,
+			int next, int cells, double offA, double offL, int retouches, int searches, int fails, double health,
+			List<String> trace) {
+
+		boolean inCell() {
+			return Math.abs(offA) <= 0.5 && Math.abs(offL) <= 0.5;
+		}
+
+		/** What the walker did besides landing in the cell and going on, or "". */
+		String odd() {
+			var odd = new ArrayList<String>();
+			if (!"ARRIVED".equals(status)) {
+				odd.add(status);
+			}
+			if (fall < 0) {
+				odd.add("no landing");
+			} else if (!inCell()) {
+				odd.add("outside the cell");
+			}
+			if (retouches > 0) {
+				odd.add("back on the edge's level");
+			}
+			if (searches > 1) {
+				odd.add("searched again");
+			}
+			if (fails > 0) {
+				odd.add("refused move");
+			}
+			return String.join(" + ", odd);
+		}
+	}
+
+	/**
+	 * Story 7.19: how long a walked drop of 1 to 16 blocks takes, and what the real
+	 * walker does with it, with the {@code FALL_DAMAGE} rule off. The walker is
+	 * given a goal and a finder that answers the hand-built path once and counts
+	 * the rest: a second search is a stray, and is answered nothing.
+	 */
+	@Test
+	void measureWalkedDrops() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var runs = new ArrayList<DropRun>();
+		var bots = new ArrayList<Bot>();
+		var events = new ArrayList<MoveEvents>();
+		var rules = PaperServer.onMain(() -> dropRules(structure));
+		try {
+			PaperServer.onMain(() -> setDropRules(structure, List.of(false, false)));
+			spawnLanes(roster, structure, bots, events, false);
+			for (int round = 1; round <= FAR_ROUNDS; round++) {
+				for (var aCase : dropCases()) {
+					runs.addAll(dropRuns(bots, events, structure, aCase, round));
+				}
+			}
+		} finally {
+			try {
+				dropReport(runs);
+				cleanUp(roster, events.toArray());
+				clear(structure);
+			} finally {
+				PaperServer.onMain(() -> setDropRules(structure, rules));
+			}
+		}
+		assertEquals(dropCases().size() * FAR_PHASES * FAR_ROUNDS, runs.size(), "hops");
+		for (var r : runs) {
+			assertEquals("ARRIVED", r.status(), "did not land and go on: " + r);
+			assertEquals(1, r.searches(), "searched again: " + r);
+			assertEquals(0, r.fails(), "refused a move: " + r);
+			assertEquals(20, r.health(), 1e-3, "lost health: " + r);
+			// Water takes the body in a little over its floor, some hops a tick sooner.
+			int ticks = DROP_FALLS[r.aCase().depth() - 1];
+			assertTrue(r.fall() == ticks || r.aCase().onto() == DropOnto.WATER && r.fall() == ticks - 1,
+					"ticks of the fall, not " + ticks + ": " + r);
+		}
+	}
+
+	/**
+	 * @return whether falls hurt, and whether mobs spawn: the roofed rooms are dark
+	 */
+	private static List<Boolean> dropRules(Structure structure) {
+		return List.of(structure.world.getGameRuleValue(GameRules.FALL_DAMAGE),
+				structure.world.getGameRuleValue(GameRules.SPAWN_MOBS));
+	}
+
+	private static boolean setDropRules(Structure structure, List<Boolean> rules) {
+		return structure.world.setGameRule(GameRules.FALL_DAMAGE, rules.get(0))
+				& structure.world.setGameRule(GameRules.SPAWN_MOBS, rules.get(1));
+	}
+
+	private static List<DropCase> dropCases() {
+		var cases = new ArrayList<DropCase>();
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			for (int depth = 1; depth <= 16; depth++) {
+				cases.add(new DropCase(DropWay.STRAIGHT, DropOnto.FLOOR, depth, true, pace));
+			}
+			for (var way : List.of(DropWay.CORNER, DropWay.DIAGONAL)) {
+				for (int depth : new int[]{1, 3, 6, 10, 16}) {
+					cases.add(new DropCase(way, DropOnto.FLOOR, depth, true, pace));
+				}
+			}
+			for (int depth : new int[]{6, 16}) {
+				for (var way : List.of(DropWay.STRAIGHT, DropWay.CORNER, DropWay.DIAGONAL)) {
+					cases.add(new DropCase(way, DropOnto.HATCH, depth, true, pace));
+				}
+			}
+			cases.add(new DropCase(DropWay.TURN, DropOnto.FLOOR, 6, true, pace));
+			cases.add(new DropCase(DropWay.BACK, DropOnto.FLOOR, 6, true, pace));
+			for (var onto : List.of(DropOnto.SLAB, DropOnto.CARPET, DropOnto.PANEL, DropOnto.WATER)) {
+				cases.add(new DropCase(DropWay.STRAIGHT, onto, 6, true, pace));
+				if (onto == DropOnto.PANEL || onto == DropOnto.WATER) {
+					cases.add(new DropCase(DropWay.STRAIGHT, onto, 10, true, pace));
+				}
+			}
+			cases.add(new DropCase(DropWay.STRAIGHT, DropOnto.FLOOR, 6, false, pace));
+		}
+		return cases;
+	}
+
+	/** One round of a case, every phase at once, as {@link #farRuns} flies it. */
+	private static List<DropRun> dropRuns(List<Bot> bots, List<MoveEvents> events, Structure structure, DropCase aCase,
+			int round) throws Exception {
+		var drives = new ArrayList<DropDrive>();
+		PaperServer.onMain(() -> {
+			wipe(structure);
+			dropCourse(structure, aCase);
+			var stride = (aCase.pace() == Pace.WALK ? FAR_WALK_STRIDE : FAR_SPRINT_STRIDE)
+					/ Math.hypot(1, aCase.way().runL);
+			for (int phase = 0; phase < FAR_PHASES; phase++) {
+				var lane = new FarLane(structure, aCase.lanes()[phase][0], aCase.lanes()[phase][1]);
+				var from = (aCase.runup() ? FAR_RUN_UP : FAR_STANDING) + phase * stride / FAR_PHASES;
+				setDown(bots.get(phase), events.get(phase),
+						lane.at(0.5 + from, FEET_Y + aCase.depth(), 0.5 + from * aCase.way().runL), NEAR_STEP_HEIGHT);
+				bots.get(phase).player().setHealth(20);
+			}
+			return null;
+		});
+		PaperServer.awaitTicks(NEAR_SETTLE);
+		try {
+			PaperServer.onMain(() -> {
+				for (int phase = 0; phase < FAR_PHASES; phase++) {
+					var lane = new FarLane(structure, aCase.lanes()[phase][0], aCase.lanes()[phase][1]);
+					var drive = new DropDrive(bots.get(phase), aCase, lane);
+					Bukkit.getPluginManager().registerEvents(drive, PaperServer.plugin());
+					drives.add(drive);
+				}
+				return null;
+			});
+			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.finished), FAR_WATCH + 40);
+			return PaperServer.onMain(() -> {
+				var runs = new ArrayList<DropRun>();
+				for (int phase = 0; phase < FAR_PHASES; phase++) {
+					runs.add(drives.get(phase).result(phase, round, events.get(phase).fails.size()));
+				}
+				return runs;
+			});
+		} finally {
+			PaperServer.onMain(() -> {
+				drives.forEach(HandlerList::unregisterAll);
+				return null;
+			});
+		}
+	}
+
+	/** One floor under every lane, and each lane's edge and landing. */
+	private static void dropCourse(Structure structure, DropCase aCase) {
+		int top = FEET_Y + aCase.depth() - 1;
+		box(structure, -11, FLOOR_Y, -11, 11, FLOOR_Y, 11, DECK);
+		if (aCase.onto() == DropOnto.HATCH) {
+			box(structure, -11, top, -11, 11, top, 11, DECK);
+		}
+		for (var at : aCase.lanes()) {
+			for (int i = aCase.runup() ? -FAR_RUNWAY : 0; i <= 0; i++) {
+				block(structure, at[0] + i, top, at[1] + i * aCase.way().runL, DECK);
+			}
+			int a = at[0] + aCase.way().cells[0][0];
+			int l = at[1] + aCase.way().cells[0][1];
+			switch (aCase.onto()) {
+				case FLOOR -> {
+				}
+				case HATCH -> block(structure, a, top, l, Material.AIR);
+				case SLAB -> block(structure, a, FLOOR_Y, l, Material.SMOOTH_STONE_SLAB);
+				case CARPET -> block(structure, a, FEET_Y, l, Material.MOSS_CARPET);
+				case PANEL -> plate(structure, a, FLOOR_Y, l, TrapDoor.Half.BOTTOM, BlockFace.WEST, true);
+				case WATER -> {
+					box(structure, a - 1, FEET_Y - 3, l - 1, a + 4, FEET_Y, l + 1, DECK);
+					box(structure, a, FEET_Y - 2, l, a + 3, FEET_Y, l, Material.WATER);
+				}
+			}
+		}
+	}
+
+	/** Ticks one lane's walker down its drop, and times it. */
+	private static final class DropDrive implements Listener {
+
+		final Bot bot;
+		final PathWalker walker;
+		final DropCase aCase;
+		final FarLane lane;
+		final List<String> trace = new ArrayList<>();
+		Location last;
+		int ticks;
+		int searches;
+		int ground;
+		int left = -1;
+		int centre = -1;
+		int landed = -1;
+		int next = -1;
+		int passed = -1;
+		int retouches;
+		boolean air;
+		double speed;
+		double offA = Double.NaN;
+		double offL = Double.NaN;
+		double health = Double.MAX_VALUE;
+		String status = "-";
+		volatile boolean finished;
+
+		DropDrive(Bot bot, DropCase aCase, FarLane lane) {
+			this.bot = bot;
+			this.aCase = aCase;
+			this.lane = lane;
+			this.last = bot.player().getLocation();
+			var points = new ArrayList<Location>();
+			for (int i = aCase.runup() ? -FAR_RUNWAY : 0; i <= 0; i++) {
+				points.add(lane.at(i + 0.5, FEET_Y + aCase.depth(), i * aCase.way().runL + 0.5));
+			}
+			int drop = points.size();
+			for (var cell : aCase.way().cells) {
+				points.add(lane.at(cell[0] + 0.5, FEET_Y, cell[1] + 0.5));
+			}
+			var path = new Hop(points, PathMove.DROP, drop, 0, 0, ParkourReach.TAKE_OFF_BLOCK);
+			PathFinder finder = (from, to, rule) -> CompletableFuture.completedFuture(searches++ == 0 ? path : null);
+			this.walker = new PathWalker(bot.body());
+			walker.setPace(aCase.pace());
+			walker.walkTo(path.getFinalPoint(), finder, PathRule.ANY);
+		}
+
+		@EventHandler
+		public void onTick(BotTickEvent event) {
+			if (event.getBot() != bot || finished) {
+				return;
+			}
+			ticks++;
+			var player = bot.player();
+			var here = player.getLocation();
+			var a = lane.a(here);
+			var l = lane.l(here);
+			var grounded = player.isOnGround();
+			var first = aCase.way().cells[0];
+			var second = aCase.way().cells[1];
+			health = Math.min(health, player.getHealth());
+			if (centre < 0 && (a - 0.5) * first[0] + (l - 0.5) * first[1] >= 0) {
+				centre = ticks;
+			}
+			if (left < 0 && centre > 0 && (a >= 1 || l >= 1)) {
+				left = ticks;
+			}
+			if (landed < 0) {
+				if (grounded && here.getY() > FEET_Y + aCase.depth() - 0.6) {
+					retouches += air ? 1 : 0;
+					air = false;
+					ground = ticks;
+					speed = Math.hypot(here.getX() - last.getX(), here.getZ() - last.getZ());
+				} else if (grounded || aCase.onto() == DropOnto.WATER && player.isInWater()) {
+					landed = ticks;
+					offA = a - first[0] - 0.5;
+					offL = l - first[1] - 0.5;
+				} else {
+					air = true;
+				}
+			} else {
+				if (next < 0 && Math.floor(a) == second[0] && Math.floor(l) == second[1]) {
+					next = ticks;
+				}
+				if (passed < 0 && (a - second[0] - 0.5) * (second[0] - first[0])
+						+ (l - second[1] - 0.5) * (second[1] - first[1]) >= 0) {
+					passed = ticks;
+				}
+			}
+			var held = (bot.isForward() ? "F" : "") + (bot.isBackward() ? "B" : "") + (bot.isJump() ? "J" : "")
+					+ (player.isSprinting() ? "S" : "");
+			status = walker.tick().name();
+			trace.add("%3d  a %7.3f  y %7.3f  l %7.3f  %s  %-3s yaw %4.0f  %s%s".formatted(ticks, a,
+					here.getY() - FEET_Y, l, grounded ? "ground" : "air   ", held, here.getYaw(), status,
+					searches > 1 ? " searches " + searches : ""));
+			last = here;
+			if (here.getY() < FEET_Y - 4) {
+				status = "FELL";
+			}
+			if (!"WALKING".equals(status) || ticks >= FAR_WATCH) {
+				walker.stop();
+				finished = true;
+			}
+		}
+
+		DropRun result(int phase, int round, int fails) {
+			return new DropRun(aCase, phase, round, status, speed, since(ground, landed), since(left, landed),
+					since(landed, next), since(centre, passed), offA, offL, retouches, searches, fails, health, trace);
+		}
+
+		private static int since(int from, int to) {
+			return from < 0 || to < 0 ? -1 : to - from;
+		}
+	}
+
+	/** Writes the walked-drop table, the odd hops' traces and one line per hop. */
+	private static void dropReport(List<DropRun> runs) throws IOException {
+		var table = new StringBuilder(
+				"""
+						# Walked drops (measured by ParkourReachIT, Story 7.19)
+
+						The real `PathWalker` over a hand-built path, 8 phases x 2 rounds a row, fall
+						damage off. Ticks as min / median / max: `fall` from the last ground tick on the
+						edge's level to the landing tick (water: the first tick in it), `left` from the
+						centre leaving the edge's cell to the landing, `next` from the landing into the
+						next point's cell, `2 cells` from the edge cell's centre to the next point's.
+						`along` / `across` is the centre at the landing tick, from the planned cell's.
+						`speed` is the step of the last ground tick. `alike`: phases both rounds drove
+						alike, tick by tick.
+
+						| row | arrived | fall | left | next | 2 cells | speed | along | across | in cell | odd | refused | alike |
+						|---|---|---|---|---|---|---|---|---|---|---|---|---|
+						""");
+		var traces = new StringBuilder();
+		var csv = new StringBuilder("row,phase,round,status,speed,fall,left,next,twoCells,along,across,retouches,"
+				+ "searches,failedMoves,minHealth\n");
+		for (var rows : runs.stream()
+				.collect(Collectors.groupingBy(DropRun::aCase, LinkedHashMap::new, Collectors.toList())).entrySet()) {
+			var key = rows.getKey().key();
+			var row = rows.getValue();
+			var odd = row.stream().filter(r -> !r.odd().isEmpty()).toList();
+			table.append("| %s | %d/%d | %s | %s | %s | %s | %s | %s | %s | %d | %s | %d | %d/%d |\n".formatted(key,
+					row.stream().filter(r -> "ARRIVED".equals(r.status())).count(), row.size(),
+					dropTicks(row, DropRun::fall), dropTicks(row, DropRun::left), dropTicks(row, DropRun::next),
+					dropTicks(row, DropRun::cells), dropNumbers(row, DropRun::speed), dropNumbers(row, DropRun::offA),
+					dropNumbers(row, DropRun::offL), row.stream().filter(DropRun::inCell).count(),
+					tally(odd.stream().map(DropRun::odd).toList()), row.stream().mapToInt(DropRun::fails).sum(),
+					row.stream()
+							.filter(r -> r.round() == 1 && row.stream()
+									.anyMatch(o -> o.round() == 2 && o.phase() == r.phase()
+											&& o.trace().size() == r.trace().size()
+											&& o.trace().subList(1, o.trace().size())
+													.equals(r.trace().subList(1, r.trace().size()))))
+							.count(),
+					FAR_PHASES));
+			if (!odd.isEmpty()) {
+				var r = odd.getFirst();
+				traces.append("\n### %s, phase %d, round %d: %s\n\n```\n%s\n```\n".formatted(key, r.phase(), r.round(),
+						r.odd(), String.join("\n", r.trace())));
+			}
+			for (var r : row) {
+				csv.append(String.format(Locale.ROOT, "%s,%d,%d,%s,%.4f,%d,%d,%d,%d,%.4f,%.4f,%d,%d,%d,%.1f\n", key,
+						r.phase(), r.round(), r.status(), r.speed(), r.fall(), r.left(), r.next(), r.cells(), r.offA(),
+						r.offL(), r.retouches(), r.searches(), r.fails(), r.health()));
+			}
+		}
+		table.append("""
+
+				## Ticks by depth, straight onto a floor
+
+				`fall` and `2 cells` as above, `fall` at both paces. The search prices a drop
+				`fall + 8`, which is what it charged 1 to 3 blocks before Story 7.19.
+
+				| depth | fall | fall + 8 | 2 cells WALK | 2 cells FASTEST |
+				|---|---|---|---|---|
+				""");
+		for (int depth = 1; depth <= 16; depth++) {
+			int d = depth;
+			var falls = runs.stream().filter(r -> r.aCase().way() == DropWay.STRAIGHT
+					&& r.aCase().onto() == DropOnto.FLOOR && r.aCase().runup() && r.aCase().depth() == d).toList();
+			table.append("| %d | %s | %s | %s | %s |\n".formatted(d, dropTicks(falls, DropRun::fall),
+					dropTicks(falls, r -> r.fall() + 8),
+					dropTicks(falls.stream().filter(r -> r.aCase().pace() == Pace.WALK).toList(), DropRun::cells),
+					dropTicks(falls.stream().filter(r -> r.aCase().pace() != Pace.WALK).toList(), DropRun::cells)));
+		}
+		table.append("\n## First odd hop of each row\n").append(traces);
+		var reports = Path.of("build/reports");
+		Files.createDirectories(reports);
+		Files.writeString(reports.resolve("walked-drops.md"), table);
+		Files.writeString(reports.resolve("walked-drops.csv"), csv);
+	}
+
+	private static String dropTicks(List<DropRun> runs, ToIntFunction<DropRun> pick) {
+		return tripleI(runs.stream().map(pick::applyAsInt).filter(t -> t >= 0).toList());
+	}
+
+	private static String dropNumbers(List<DropRun> runs, ToDoubleFunction<DropRun> pick) {
+		return triple(runs.stream().map(pick::applyAsDouble).filter(v -> !Double.isNaN(v)).toList());
+	}
+
+	// Story 7.19: deep drops the walk is disturbed in, or that an undisturbed walk
+	// reaches in a harder way, with the real finder and walker, side by side in
+	// lanes of their own. Levels are over the landing floor's feet, FEET_Y.
+
+	/** The lanes of {@link #measureDisturbedDrops}, and how far they reach. */
+	private static final int[][] UPSET_LANES = {{-14, -21}, {-14, -7}, {-14, 7}, {-14, 21}, {14, -21}, {14, -7},
+			{14, 7}, {14, 21}};
+	private static final int UPSET_REACH = 28;
+
+	private static final int UPSET_WATCH = 300;
+
+	/** What is done to a walk before a tick of the walker, once. */
+	@FunctionalInterface
+	private interface Upset {
+
+		/** Leaves the walk alone. */
+		Upset NONE = drive -> false;
+
+		/** @return whether it struck on this tick */
+		boolean strike(UpsetDrive drive);
+	}
+
+	/**
+	 * One walk: {@code start} is {a, level, l}, its phases a stride along
+	 * {@code (runA, runL)}; {@code delay} is how many ticks every search after the
+	 * first takes.
+	 */
+	private record UpsetCase(String row, Pace pace, String land, Consumer<FarLane> course, double[] start, int runA,
+			int runL, int[] goal, int delay, Upset upset) {
+
+		String key() {
+			return row + " " + pace;
+		}
+
+		UpsetCase to(int a) {
+			return new UpsetCase(row, pace, land, course, start, runA, runL, new int[]{a, 0, 0}, delay, upset);
+		}
+
+		UpsetCase upset(String what, int delay, Upset upset) {
+			return new UpsetCase(row + ", " + what, pace, land, course, start, runA, runL, goal, delay, upset);
+		}
+	}
+
+	/**
+	 * One walk's end: where the body first came down, the first path's fall, and
+	 * the second search's start and answer.
+	 */
+	private record UpsetRun(UpsetCase aCase, int phase, int round, String status, int ticks, int fall, String landed,
+			String plan, int searches, String second, boolean airborne, boolean ruled, int fails, double health,
+			List<String> trace) {
+
+		boolean clean() {
+			return "ARRIVED".equals(status) && fails == 0;
+		}
+	}
+
+	/**
+	 * Story 7.19: what the real finder and walker make of a deep drop when the walk
+	 * is started anew, sent elsewhere, sped up or pushed in mid-fall, and of the
+	 * landings and edges the map has. The finder is {@code AStarPathFinder} with
+	 * its search run at once and its answer held back a set number of ticks, so
+	 * that a walk does not depend on how fast the machine searches.
+	 */
+	@Test
+	void measureDisturbedDrops() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var world = structure.world;
+		var runs = new ArrayList<UpsetRun>();
+		var bots = new ArrayList<Bot>();
+		var events = new ArrayList<MoveEvents>();
+		var rules = PaperServer.onMain(() -> dropRules(structure));
+		try {
+			PaperServer.onMain(() -> {
+				setDropRules(structure, List.of(false, false));
+				upsetChunks(structure).forEach(c -> world.addPluginChunkTicket(c[0], c[1], PaperServer.plugin()));
+				return null;
+			});
+			PaperServer.awaitUntil(
+					() -> upsetChunks(structure).stream()
+							.allMatch(c -> world.isChunkLoaded(c[0], c[1])
+									&& world.getChunkAt(c[0], c[1]).getLoadLevel() == Chunk.LoadLevel.ENTITY_TICKING),
+					10_000);
+			spawnLanes(roster, structure, bots, events, false);
+			var built = "";
+			for (int round = 1; round <= FAR_ROUNDS; round++) {
+				for (var aCase : upsetCases()) {
+					runs.addAll(upsetRuns(bots, events, structure, aCase, round, !aCase.land().equals(built)));
+					built = aCase.land();
+				}
+			}
+		} finally {
+			try {
+				upsetReport(runs);
+				cleanUp(roster, events.toArray());
+				clear(structure);
+			} finally {
+				PaperServer.onMain(() -> {
+					upsetChunks(structure)
+							.forEach(c -> world.removePluginChunkTicket(c[0], c[1], PaperServer.plugin()));
+					return setDropRules(structure, rules);
+				});
+			}
+		}
+		assertEquals(upsetCases().size() * FAR_PHASES * FAR_ROUNDS, runs.size(), "walks");
+		for (var r : runs) {
+			assertEquals(20, r.health(), 1e-3, "lost health: " + r);
+			assertEquals(0, r.fails(), "refused a move: " + r);
+			// Some walks disturbed on their way to a landing one block wide, with a gap
+			// after it, miss it: the table counts them.
+			if (r.aCase().upset() == Upset.NONE || !r.aCase().row().contains("then a gap")) {
+				assertEquals("ARRIVED", r.status(), "did not arrive: " + r);
+			}
+		}
+	}
+
+	private static List<int[]> upsetChunks(Structure structure) {
+		var chunks = new ArrayList<int[]>();
+		for (int x = structure.cx - UPSET_REACH >> 4; x <= structure.cx + UPSET_REACH >> 4; x++) {
+			for (int z = structure.cz - UPSET_REACH >> 4; z <= structure.cz + UPSET_REACH >> 4; z++) {
+				chunks.add(new int[]{x, z});
+			}
+		}
+		return chunks;
+	}
+
+	private static List<UpsetCase> upsetCases() {
+		var cases = new ArrayList<UpsetCase>();
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			for (int depth : new int[]{5, 6, 16}) {
+				var hatch = upset("hatch " + depth, pace, lane -> hatch(lane, depth), depth, FAR_RUN_UP, 0.5);
+				cases.add(hatch);
+				int[] moments = {1, DROP_FALLS[depth - 1] / 2, DROP_FALLS[depth - 1] - 1};
+				for (int moment : moments) {
+					for (int delay : new int[]{0, 5, 20}) {
+						cases.add(hatch.upset("stop and walkTo at air tick " + moment + ", answer after " + delay,
+								delay, drive -> drive.restart(moment, true)));
+					}
+					if (depth != 5) {
+						cases.add(hatch.upset("walkTo alone at air tick " + moment, 0,
+								drive -> drive.restart(moment, false)));
+					}
+				}
+			}
+			for (int depth : new int[]{6, 16}) {
+				int half = DROP_FALLS[depth - 1] / 2;
+				for (int gap = 0; gap <= 2; gap++) {
+					if (gap == 2 && pace == Pace.WALK) {
+						// No walking body jumps it.
+						continue;
+					}
+					int g = gap;
+					var walk = upset(
+							gap == 0 ? "edge " + depth + " then a walk" : "edge " + depth + " then a gap of " + gap,
+							pace, lane -> edge(lane, depth, g), depth, FAR_RUN_UP, 0.5).to(5);
+					cases.add(walk);
+					if (gap > 0) {
+						for (int moment : new int[]{1, half}) {
+							for (int delay : new int[]{0, 5}) {
+								cases.add(
+										walk.upset("stop and walkTo at air tick " + moment + ", answer after " + delay,
+												delay, drive -> drive.restart(moment, true)));
+							}
+						}
+					}
+					for (int delay : new int[]{0, 5, 20}) {
+						cases.add(walk.upset("goal 3 further at half, answer after " + delay, delay,
+								drive -> drive.air == half && drive.walkTo(drive.lane.at(8.5, FEET_Y, 0.5))));
+						if (pace == Pace.WALK) {
+							cases.add(walk.upset("pace FASTEST at half, answer after " + delay, delay, drive -> {
+								if (drive.air == half) {
+									drive.walker.setPace(Pace.FASTEST);
+								}
+								return drive.air == half;
+							}));
+						}
+					}
+				}
+			}
+			var sides = Map.of("west", new int[]{-1, 0}, "east", new int[]{1, 0}, "north", new int[]{0, -1}, "south",
+					new int[]{0, 1});
+			for (var from : new TreeMap<>(sides).entrySet()) {
+				for (var to : new TreeMap<>(sides).entrySet()) {
+					int[] out = from.getValue();
+					cases.add(new UpsetCase("Prototype from the " + from.getKey() + " to the " + to.getKey(), pace,
+							"Prototype", ParkourReachIT::prototypeHatch,
+							new double[]{0.5 + 4.25 * out[0], 6, 0.5 + 4.25 * out[1]}, -out[0], -out[1],
+							new int[]{4 * to.getValue()[0], 0, 4 * to.getValue()[1]}, 0, Upset.NONE));
+				}
+			}
+			for (var facing : List.of(BlockFace.WEST, BlockFace.EAST, BlockFace.SOUTH, BlockFace.NORTH)) {
+				var side = switch (facing) {
+					case WEST -> "far";
+					case EAST -> "near";
+					case SOUTH -> "left";
+					default -> "right";
+				};
+				cases.add(upset("hatch 6 onto a " + side + " panel", pace, lane -> {
+					hatch(lane, 6);
+					lay(lane, 1, -2, 0, 1, -2, 0, DECK);
+					plate(lane.structure(), lane.a0() + 1, FLOOR_Y, lane.l0(), TrapDoor.Half.BOTTOM, facing, true);
+				}, 6, FAR_RUN_UP, 0.5));
+			}
+			for (double across : new double[]{0.3, 0.7}) {
+				for (double from : new double[]{FAR_RUN_UP, FAR_STANDING, 0.5}) {
+					cases.add(upset(
+							"hatch 6 from " + across + " across, "
+									+ (from == FAR_RUN_UP ? "run-up" : from == 0.5 ? "on the lip" : "standing"),
+							pace, "hatch 6", lane -> hatch(lane, 6), 6, from, across));
+				}
+			}
+			cases.add(upset("edge 10 past a ledge", pace, lane -> {
+				edge(lane, 10, 0);
+				lay(lane, 1, 7, 1, 1, 7, 1, DECK);
+			}, 10, FAR_RUN_UP, 0.5).upset("pushed onto it", 0, drive -> {
+				if (drive.air == 1) {
+					drive.bot.player().setVelocity(drive.bot.player().getVelocity().setZ(0.3));
+				}
+				return drive.air == 1;
+			}));
+		}
+		for (int depth : new int[]{6, 16}) {
+			cases.add(upset("hatch " + depth + " from a runway of 12", Pace.FASTEST, "hatch " + depth,
+					lane -> hatch(lane, depth), depth, -12.25, 0.5));
+			cases.add(upset("edge " + depth + " from a runway of 12", Pace.FASTEST, lane -> edge(lane, depth, 0), depth,
+					-12.25, 0.5));
+		}
+		return cases;
+	}
+
+	/**
+	 * An undisturbed walk along a, over the edge of the cell (0, 0), 7 cells on.
+	 */
+	private static UpsetCase upset(String row, Pace pace, String land, Consumer<FarLane> course, int depth, double from,
+			double across) {
+		return new UpsetCase(row, pace, land, course, new double[]{0.5 + from, depth, across}, 1, 0, new int[]{7, 0, 0},
+				0, Upset.NONE);
+	}
+
+	private static UpsetCase upset(String row, Pace pace, Consumer<FarLane> course, int depth, double from,
+			double across) {
+		return upset(row, pace, row, course, depth, from, across);
+	}
+
+	/** Fills a box of a lane, bounds inclusive, levels over the landing's feet. */
+	private static void lay(FarLane lane, int a1, int y1, int l1, int a2, int y2, int l2, Material material) {
+		box(lane.structure(), lane.a0() + a1, FEET_Y + y1, lane.l0() + l1, lane.a0() + a2, FEET_Y + y2, lane.l0() + l2,
+				material);
+	}
+
+	/** A floor and a roof over all of it, with one hole at (1, 0). */
+	private static void hatch(FarLane lane, int depth) {
+		lay(lane, -13, -1, -5, 12, -1, 5, DECK);
+		lay(lane, -13, depth - 1, -5, 12, depth - 1, 5, DECK);
+		lay(lane, 1, depth - 1, 0, 1, depth - 1, 0, Material.AIR);
+	}
+
+	/**
+	 * A runway one block wide to its edge at (0, 0), over a floor; or, with a gap,
+	 * over the landing's one block and a strip that begins past the gap.
+	 */
+	private static void edge(FarLane lane, int depth, int gap) {
+		lay(lane, -12, depth - 1, 0, 0, depth - 1, 0, DECK);
+		if (gap == 0) {
+			lay(lane, -13, -1, -5, 12, -1, 5, DECK);
+		} else {
+			lay(lane, 1, -1, 0, 1, -1, 0, DECK);
+			lay(lane, 2 + gap, -1, 0, 12, -1, 0, DECK);
+		}
+	}
+
+	/**
+	 * Solar Industries' hatch over the Prototype room, its middle column 172 158 at
+	 * (0, 0), x along a: rim at 15, floor at 9.
+	 */
+	private static void prototypeHatch(FarLane lane) {
+		lay(lane, -13, -1, -5, 12, -1, 5, DECK);
+		lay(lane, -13, 5, -5, 12, 5, 5, DECK);
+		lay(lane, -1, 5, 0, 1, 5, 0, Material.AIR);
+		lay(lane, 0, 5, -1, 0, 5, 1, Material.AIR);
+		lay(lane, 0, 0, 0, 0, 0, 0, Material.WHITE_CARPET);
+		plate(lane.structure(), lane.a0() - 1, FEET_Y, lane.l0(), TrapDoor.Half.TOP, BlockFace.EAST, true);
+		var oak = (TrapDoor) Material.DARK_OAK_TRAPDOOR.createBlockData();
+		oak.setFacing(BlockFace.NORTH);
+		oak.setHalf(TrapDoor.Half.BOTTOM);
+		oak.setOpen(true);
+		placeData(lane.structure(), lane.a0() - 1, FEET_Y, lane.l0() + 1, oak);
+	}
+
+	/** One round of a case, every phase at once, as {@link #farRuns} flies it. */
+	private static List<UpsetRun> upsetRuns(List<Bot> bots, List<MoveEvents> events, Structure structure,
+			UpsetCase aCase, int round, boolean build) throws Exception {
+		var drives = new ArrayList<UpsetDrive>();
+		PaperServer.onMain(() -> {
+			if (build) {
+				wipe(structure);
+			}
+			var stride = aCase.pace() == Pace.WALK ? FAR_WALK_STRIDE : FAR_SPRINT_STRIDE;
+			for (int phase = 0; phase < FAR_PHASES; phase++) {
+				var lane = new FarLane(structure, UPSET_LANES[phase][0], UPSET_LANES[phase][1]);
+				if (build) {
+					aCase.course().accept(lane);
+				}
+				var on = phase * stride / FAR_PHASES;
+				var start = aCase.start();
+				setDown(bots.get(phase), events.get(phase),
+						lane.at(start[0] + on * aCase.runA(), FEET_Y + start[1], start[2] + on * aCase.runL()),
+						NEAR_STEP_HEIGHT);
+				bots.get(phase).player().setHealth(20);
+			}
+			return null;
+		});
+		PaperServer.awaitTicks(NEAR_SETTLE);
+		try {
+			PaperServer.onMain(() -> {
+				for (int phase = 0; phase < FAR_PHASES; phase++) {
+					var lane = new FarLane(structure, UPSET_LANES[phase][0], UPSET_LANES[phase][1]);
+					var drive = new UpsetDrive(bots.get(phase), aCase, lane);
+					Bukkit.getPluginManager().registerEvents(drive, PaperServer.plugin());
+					drives.add(drive);
+				}
+				return null;
+			});
+			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.finished), UPSET_WATCH + 40);
+			return PaperServer.onMain(() -> {
+				var runs = new ArrayList<UpsetRun>();
+				for (int phase = 0; phase < FAR_PHASES; phase++) {
+					runs.add(drives.get(phase).result(phase, round, events.get(phase).fails.size()));
+				}
+				return runs;
+			});
+		} finally {
+			PaperServer.onMain(() -> {
+				drives.forEach(HandlerList::unregisterAll);
+				return null;
+			});
+		}
+	}
+
+	/**
+	 * The real finder, its search run at once on the main thread: the plugin it is
+	 * given schedules nothing.
+	 */
+	private static PathFinder instantFinder() {
+		var plugin = PaperServer.plugin();
+		var scheduler = instead(BukkitScheduler.class, plugin.getServer().getScheduler(), "runTask", args -> {
+			((Runnable) args[1]).run();
+			return null;
+		});
+		var server = instead(Server.class, plugin.getServer(), "getScheduler", args -> scheduler);
+		return new AStarPathFinder(instead(Plugin.class, plugin, "getServer", args -> server));
+	}
+
+	/** @return {@code real}, but for the methods whose name begins as given */
+	private static <T> T instead(Class<T> type, T real, String method, Function<Object[], Object> answer) {
+		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (self, called,
+				args) -> called.getName().startsWith(method) ? answer.apply(args) : called.invoke(real, args)));
+	}
+
+	/** Ticks one lane's walk, strikes it once, and holds its searches back. */
+	private static final class UpsetDrive implements Listener, PathFinder {
+
+		final Bot bot;
+		final PathWalker walker;
+		final UpsetCase aCase;
+		final FarLane lane;
+		final Location goal;
+		final PathFinder real = instantFinder();
+		final TreeMap<Integer, Runnable> answers = new TreeMap<>();
+		final List<String> trace = new ArrayList<>();
+		int ticks;
+		int ground;
+		/** Ticks since the last one on the ground of the edge's level, till landed. */
+		int air;
+		int landed = -1;
+		int fall = -1;
+		String landing = "-";
+		String plan = "-";
+		String second = "-";
+		int searches;
+		PathResult path;
+		boolean struck;
+		boolean airborne;
+		boolean ruled;
+		double health = Double.MAX_VALUE;
+		String status = "-";
+		volatile boolean finished;
+
+		UpsetDrive(Bot bot, UpsetCase aCase, FarLane lane) {
+			this.bot = bot;
+			this.aCase = aCase;
+			this.lane = lane;
+			this.goal = lane.at(aCase.goal()[0] + 0.5, FEET_Y + aCase.goal()[1], aCase.goal()[2] + 0.5);
+			this.walker = new PathWalker(bot.body());
+			walker.setPace(aCase.pace());
+			walker.walkTo(goal, this, PathRule.ANY);
+		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
+			throw new UnsupportedOperationException("the walker gives its pace and step height");
+		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace,
+				double stepHeight) {
+			var found = real.find(from, to, rule, pace, stepHeight).join();
+			var fell = "no fall";
+			if (found instanceof HintedPathResult hinted) {
+				for (int i = found.getPoints().size() - 1; i > 0; i--) {
+					if (hinted.getMove(i) == PathMove.DROP) {
+						fell = cell(found.getPoints().get(i - 1)) + " to " + cell(found.getPoints().get(i));
+					}
+				}
+			}
+			if (++searches == 1) {
+				plan = fell;
+				return CompletableFuture.completedFuture(found);
+			}
+			if (searches == 2) {
+				second = "%s, %s".formatted(
+						found.canReachFinalPoint() ? "reaches" : "PARTIAL to " + cell(found.getFinalPoint()), fell);
+			}
+			trace.add("     search " + searches + " from " + cell(from) + " at " + pace + ": "
+					+ found.getPoints().stream().map(this::cell).collect(Collectors.joining(" "))
+					+ (found.canReachFinalPoint() ? "" : " PARTIAL"));
+			var future = new CompletableFuture<PathResult>();
+			if (aCase.delay() == 0) {
+				future.complete(found);
+			} else {
+				answers.put(ticks + aCase.delay(), () -> future.complete(found));
+			}
+			return future;
+		}
+
+		/** @return a cell as {@code a,level,l} */
+		private String cell(Location at) {
+			return "%d,%d,%d".formatted((int) Math.floor(lane.a(at)), at.getBlockY() - FEET_Y,
+					(int) Math.floor(lane.l(at)));
+		}
+
+		boolean restart(int moment, boolean stop) {
+			if (air != moment) {
+				return false;
+			}
+			if (stop) {
+				walker.stop();
+			}
+			walker.walkTo(goal, this, (view, x, y, z) -> ruled = true);
+			return true;
+		}
+
+		boolean walkTo(Location to) {
+			walker.walkTo(to, this, PathRule.ANY);
+			return true;
+		}
+
+		@EventHandler
+		public void onTick(BotTickEvent event) {
+			if (event.getBot() != bot || finished) {
+				return;
+			}
+			ticks++;
+			var player = bot.player();
+			var here = player.getLocation();
+			var level = here.getY() - FEET_Y;
+			var grounded = player.isOnGround();
+			health = Math.min(health, player.getHealth());
+			if (landed < 0) {
+				if (grounded && level > aCase.start()[1] - 0.6) {
+					ground = ticks;
+					air = 0;
+				} else if (grounded) {
+					landed = ticks;
+					fall = ticks - ground;
+					air = 0;
+				} else {
+					air = ticks - ground;
+				}
+			} else if (ticks == landed + 1) {
+				// A bot's place is a tick behind its contacts.
+				landing = "%s at %.2f".formatted(cell(here), level);
+			}
+			var due = answers.remove(ticks);
+			if (due != null) {
+				due.run();
+			}
+			var now = !struck && aCase.upset().strike(this);
+			struck |= now;
+			status = walker.tick().name();
+			var adopted = walker.getPath() != path;
+			airborne |= adopted && path != null && landed < 0 && !grounded;
+			path = walker.getPath();
+			trace.add("%3d  a %7.3f  y %7.3f  l %7.3f  %s  %-3s look %4.0f  %s%s%s".formatted(ticks, lane.a(here),
+					level, lane.l(here), grounded ? "ground" : "air   ",
+					(bot.isForward() ? "F" : "") + (bot.isBackward() ? "B" : "") + (bot.isJump() ? "J" : ""),
+					bot.getLookYaw(), status, now ? " STRUCK" : "", adopted ? " adopts a path" : ""));
+			if (level < -4) {
+				status = "FELL";
+			}
+			if (!"WALKING".equals(status) || ticks >= UPSET_WATCH) {
+				walker.stop();
+				finished = true;
+			}
+		}
+
+		UpsetRun result(int phase, int round, int fails) {
+			return new UpsetRun(aCase, phase, round, status, ticks, fall, landing, plan, searches, second, airborne,
+					ruled, fails, health, trace);
+		}
+	}
+
+	/** Writes the disturbed-drop table, a trace of each row's first failure. */
+	private static void upsetReport(List<UpsetRun> runs) throws IOException {
+		var table = new StringBuilder(
+				"""
+						# Disturbed deep drops (measured by ParkourReachIT, Story 7.19)
+
+						The real finder and `PathWalker`, step height 1.1, fall damage off, 8 phases x 2
+						rounds a row. Cells are `a,level,l` from the edge's cell, levels over the
+						landing floor; for the Prototype hatch from its middle column, x along a, z
+						along l. `plan` is the first path's first fall, `lands` where the body first
+						came down below the edge, `second search` whether it reaches the goal and its
+						first fall. `in air`: hops that took a later path before landing. `rule`: hops
+						whose new rule was asked anything. `alike`: phases both rounds drove alike.
+
+						| row | arrived | outcomes | plan | lands | fall | searches | second search | in air | rule | refused | ticks | alike |
+						|---|---|---|---|---|---|---|---|---|---|---|---|---|
+						""");
+		var traces = new StringBuilder("\n## First failure of each row\n");
+		var all = new StringBuilder();
+		var csv = new StringBuilder(
+				"row;phase;round;status;ticks;fall;lands;plan;searches;second;inAir;ruled;failedMoves;minHealth\n");
+		for (var rows : runs.stream()
+				.collect(Collectors.groupingBy(r -> r.aCase().key(), LinkedHashMap::new, Collectors.toList()))
+				.entrySet()) {
+			var row = rows.getValue();
+			table.append("| %s | %d/%d | %s | %s | %s | %s | %s | %s | %d | %d | %d | %s | %d/%d |\n".formatted(
+					rows.getKey(), row.stream().filter(UpsetRun::clean).count(), row.size(),
+					tally(row.stream().map(UpsetRun::status).toList()),
+					tally(row.stream().map(UpsetRun::plan).toList()),
+					tally(row.stream().map(UpsetRun::landed).toList()),
+					tripleI(row.stream().map(UpsetRun::fall).toList()),
+					tripleI(row.stream().map(UpsetRun::searches).toList()),
+					tally(row.stream().map(UpsetRun::second).toList()), row.stream().filter(UpsetRun::airborne).count(),
+					row.stream().filter(UpsetRun::ruled).count(), row.stream().mapToInt(UpsetRun::fails).sum(),
+					tripleI(row.stream().map(UpsetRun::ticks).toList()),
+					row.stream()
+							.filter(r -> r.round() == 1 && row.stream()
+									.anyMatch(o -> o.round() == 2 && o.phase() == r.phase()
+											&& o.trace().subList(1, o.trace().size())
+													.equals(r.trace().subList(1, r.trace().size()))))
+							.count(),
+					FAR_PHASES));
+			row.stream().filter(r -> !r.clean()).findFirst()
+					.ifPresent(r -> traces.append("\n### %s, phase %d, round %d: %s\n\n```\n%s\n```\n"
+							.formatted(rows.getKey(), r.phase(), r.round(), r.status(), String.join("\n", r.trace()))));
+			for (var r : row) {
+				if (r.round() == 1) {
+					all.append("\n### %s, phase %d: %s\n%s\n".formatted(rows.getKey(), r.phase(), r.status(),
+							String.join("\n", r.trace())));
+				}
+				csv.append(String.format(Locale.ROOT, "%s;%d;%d;%s;%d;%d;%s;%s;%d;%s;%s;%s;%d;%.1f\n", rows.getKey(),
+						r.phase(), r.round(), r.status(), r.ticks(), r.fall(), r.landed(), r.plan(), r.searches(),
+						r.second(), r.airborne(), r.ruled(), r.fails(), r.health()));
+			}
+		}
+		var reports = Path.of("build/reports");
+		Files.createDirectories(reports);
+		Files.writeString(reports.resolve("disturbed-drops.md"), table.append(traces));
+		Files.writeString(reports.resolve("disturbed-drops.csv"), csv);
+		Files.writeString(reports.resolve("disturbed-drops-traces.txt"), all);
 	}
 
 	/**

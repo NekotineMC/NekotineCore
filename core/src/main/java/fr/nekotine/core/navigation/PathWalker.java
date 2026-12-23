@@ -628,15 +628,16 @@ public final class PathWalker {
 	 * measures).
 	 *
 	 * <p>
-	 * Four, one past the deepest drop a path plans at all: the search caps a stride
-	 * at 3 blocks down (its {@code AStarSearch.MAX_DROP}), and the arc a body flies
-	 * off such an edge, or off a leaf's plate whose seam the flight from carries
-	 * the body some three and a half blocks, lands wide of the straight chord
-	 * between the two points - up to about two blocks wide for a walked drop, more
-	 * for a body with speed on it. A knockback of the size the integration rows
-	 * push with, a sprint run settling against a wall its line turns, a bob on a
-	 * surface float, and the few tenths a refused leap leaves the body short of its
-	 * take-off all stay inside four. Beyond it stands ground no planned step of
+	 * Four, whatever the depth of the drop (Story 7.19 plans them down to 16
+	 * blocks): the distance is measured to the whole segment from the edge to the
+	 * landing, so a body falling beside it is near it all the way down. The arc a
+	 * body flies off such an edge, or off a leaf's plate whose seam the flight from
+	 * carries the body some three and a half blocks, lands wide of the straight
+	 * chord between the two points - up to about two blocks wide for a walked drop,
+	 * more for a body with speed on it. A knockback of the size the integration
+	 * rows push with, a sprint run settling against a wall its line turns, a bob on
+	 * a surface float, and the few tenths a refused leap leaves the body short of
+	 * its take-off all stay inside four. Beyond it stands ground no planned step of
 	 * this path reaches: a fall off the walk's own edge, a swept-away swimmer, a
 	 * teleport - the Vi6 bot left walking the shore of a pond it had been dropped
 	 * into, and reporting STUCK for it.
