@@ -5547,9 +5547,10 @@ class PathWalkerTest {
 	void aHopTheGroundHoldsIsFlownWhole() {
 		// A landing the floor holds on its own is no plate: its arc
 		// is the one Story 7.4 measured, and nothing about it is
-		// braked for width.
+		// braked for width. The floor goes on past it: since Story
+		// 7.25 a landing with air behind it is braked for.
 		floor(0, 0, 0, 0);
-		floor(0, 3, 0, 3);
+		floor(0, 3, 0, 4);
 		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
 		body.at(0.5, 0, 0.5);
 		step(walker);
@@ -5563,6 +5564,67 @@ class PathWalkerTest {
 		body.at(0.5, 0.4, 3.0);
 		assertEquals(WalkStatus.WALKING, step(walker));
 		assertHopKeys(yawToAim(0.5, 3.5), false, true, movement(body.applied()));
+	}
+
+	/** Flies a sprint's leap from its press, 0.6 past the take-off, at z 0.5. */
+	private boolean brakesOnALandingAt(int z) {
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, z), Set.of(1)));
+		body.onGround = true;
+		body.at(0.5, 0, 1.1);
+		step(walker);
+		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
+		body.onGround = false;
+		boolean brakes = false;
+		double at = 1.1;
+		double stride = 0.48;
+		double y = 0;
+		for (double rise = 0.42; y + rise > 0; rise = (rise - 0.08) * 0.98) {
+			at += stride;
+			y += rise;
+			body.at(0.5, y, at);
+			step(walker);
+			var keys = movement(body.applied());
+			boolean back = keys.contains("backward true");
+			assertNotEquals(back, keys.contains("forward true"), "neither or both keys: " + keys);
+			assertTrue(!back || keys.contains("heading 0.0"), "brakes off the hop's line: " + keys);
+			brakes |= back;
+			stride = stride * (rise == 0.42 ? 0.546 : 0.91)
+					+ (back ? -0.0196 : keys.contains("heading 0.0") ? 0.0255 : -0.0255);
+		}
+		// Where it coasts to, from the landing's centre: its box leaves the block at
+		// 0.8.
+		assertTrue(!brakes || Math.abs(at + stride * 2 - z - 0.5) < 0.8, "braked to " + at + ", step " + stride);
+		return brakes;
+	}
+
+	@Test
+	void aSprintOntoOneBlockWithAirBehindItBrakes() {
+		floor(0, 0, 0, 0);
+		floor(0, 2, 0, 2);
+		assertTrue(brakesOnALandingAt(2));
+	}
+
+	@Test
+	void aHopIsNotBrakedWhereSomethingPastTheLandingCatchesTheBody() {
+		floor(0, 0, 0, 0);
+		floor(0, 2, 0, 3);
+		assertFalse(brakesOnALandingAt(2), "a floor");
+		solid.remove("0 -1 3");
+		solid.add("0 -2 3");
+		assertFalse(brakesOnALandingAt(2), "a floor one step down");
+		solid.remove("0 -2 3");
+		solid.add("0 1 3");
+		assertFalse(brakesOnALandingAt(2), "a wall");
+		solid.remove("0 1 3");
+		solid.add("0 -3 3");
+		assertTrue(brakesOnALandingAt(2), "a floor too low to step back from");
+	}
+
+	@Test
+	void aHopThatComesDownShortOfTheLandingsCentreIsNotBraked() {
+		floor(0, 0, 0, 0);
+		floor(0, 5, 0, 5);
+		assertFalse(brakesOnALandingAt(5));
 	}
 
 	// Story 7.16's review W5: the plate a hop leaves from. A panel nailed to the
