@@ -177,8 +177,9 @@ import java.util.Arrays;
  * both ends' posts is at least {@link BlockModel#POST_SLACK} wide. Leaving a
  * post cell the body came to on a step, the cell before it is a third end of
  * that window (the one the walker aims, p-1, p and p+1), so its side must hold
- * there too and a path never switches sides inside a post cell. A move out of a
- * post cell keeps the axis the body came on: no path turns at a post cell. No
+ * there too and a path never switches sides inside a post cell; after a hop
+ * into the cell, that side is the take-off's (Story 7.30). A move out of a post
+ * cell keeps the axis the body came on: no path turns at a post cell. No
  * diagonal, step up, drop, gap jump or door move enters or leaves one (a body
  * between posts leaves only along the window it was threaded through: the
  * search models no fall past a post), and no body stands on top of a post (a
@@ -1612,8 +1613,26 @@ final class AStarSearch {
 		int px = before >= 0 ? xs[before] : x;
 		int pz = before >= 0 ? zs[before] : z;
 		int ends = before >= 0 ? 3 : 2;
+		// A hop into the strip of post cells came down on its take-off's side (see
+		// postBand), and the body cannot cross the strip.
+		int landing = current;
+		int landedSide = 0;
+		for (int p = before; p >= 0 && postCell(xs[p], y, zs[p]); p = parentBefore(p, xs[p], y, zs[p], i)) {
+			landing = p;
+		}
+		int takeOff = parent[landing];
+		if (leaving && takeOff >= 0 && parentBefore(landing, xs[landing], y, zs[landing], i) < 0) {
+			int hopX = xs[landing] - xs[takeOff];
+			int hopZ = zs[landing] - zs[takeOff];
+			if (Math.abs(hopX) >= Math.abs(hopZ) != alongX) {
+				landedSide = -Integer.signum(alongX ? hopZ : hopX);
+			}
+		}
 		for (int s = 0; s < 2; s++) {
 			int side = s == 0 ? 1 : -1;
+			if (landedSide != 0 && side != landedSide) {
+				continue;
+			}
 			int ox = alongX ? 0 : side;
 			int oz = alongX ? side : 0;
 			double lo = Double.NEGATIVE_INFINITY;

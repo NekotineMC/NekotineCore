@@ -2075,16 +2075,16 @@ class ParkourReachIT {
 			farReport(runs);
 		}
 		var rows = runs.stream().collect(Collectors.groupingBy(r -> r.aCase().key()));
-		// The far panel one level up: a walk falls short of it, a sprint does not.
+		// The far panel one level up: a walk falls short of it at some phases, a sprint
+		// does not.
 		for (var start : List.of("run-up", "standing")) {
-			assertFar(rows, "far-1 +1 shaft, step 1.1 " + start + " WALK", o -> o == FarOutcome.SHORT);
 			assertFar(rows, "far-1 +1 shaft, step 1.1 " + start + " SPRINT", o -> o == FarOutcome.STANDS);
 			assertFar(rows, "far-1 +1 floor, step 1.1 " + start + " WALK", FarOutcome::reached);
 			assertFar(rows, "far-1 +0 shaft, step 1.1 " + start + " WALK", o -> o == FarOutcome.STANDS);
 		}
 		assertFar(rows, "far-1 +1 shaft, step 1.1 run-up FASTEST", o -> o == FarOutcome.STANDS);
-		assertFar(rows, "far-2 +1 shaft, step 1.1 run-up SPRINT", o -> !o.reached());
-		assertFar(rows, "far-3 +0 shaft, step 1.1 run-up SPRINT", o -> !o.reached());
+		// Every phase, since the body runs on over its take-off (Story 7.30).
+		assertFar(rows, "far-(2,1) +0 shaft, step 1.1 run-up WALK", o -> o == FarOutcome.STANDS);
 		// No charge below the take-off's level: the longer fall lands them all.
 		for (int drop = 1; drop <= 3; drop++) {
 			for (var hop : List.of("far-1 -%d shaft, step 1.1 run-up WALK", "far-1 -%d shaft, step 1.1 run-up SPRINT",
@@ -2115,9 +2115,11 @@ class ParkourReachIT {
 				"-3 shaft, step 1.1 standing SPRINT")) {
 			assertFar(rows, "rung-far-1 " + hop, o -> o == FarOutcome.STANDS);
 		}
-		// The longest diagonals miss at some phases only.
-		for (var hop : List.of("far-(2,1) +0 shaft, step 1.1 run-up WALK", "far-(3,2) +0 shaft, step 1.1 run-up SPRINT",
-				"far-(2,3) +0 shaft, step 1.1 run-up SPRINT")) {
+		// The longest hops miss at some phases only: a body that runs on over its
+		// take-off (Story 7.30) lands the others.
+		for (var hop : List.of("far-1 +1 shaft, step 1.1 run-up WALK", "far-1 +1 shaft, step 1.1 standing WALK",
+				"far-2 +1 shaft, step 1.1 run-up SPRINT", "far-3 +0 shaft, step 1.1 run-up SPRINT",
+				"far-(3,2) +0 shaft, step 1.1 run-up SPRINT", "far-(2,3) +0 shaft, step 1.1 run-up SPRINT")) {
 			assertFar(rows, hop, o -> o == FarOutcome.STANDS || o == FarOutcome.SHORT);
 			assertTrue(rows.get(hop).stream().anyMatch(r -> !r.outcome().reached()), "none fell: " + hop);
 		}

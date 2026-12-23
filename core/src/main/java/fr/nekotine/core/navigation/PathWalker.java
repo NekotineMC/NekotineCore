@@ -305,6 +305,13 @@ import org.bukkit.inventory.EquipmentSlot;
  * leap, and names the head-hitter it was searched for.
  *
  * <p>
+ * Two things delay the press of a gap jump or a parkour hop (Story 7.30). A
+ * body whose leap would come down short, for want of speed or under a ceiling,
+ * runs on over its take-off first, see {@link #runsOn}. And one off the row of
+ * a straight gap lines up on it, as for a hop off both axes, where a block
+ * beside that row is in its way, see {@link #onHopLine}.
+ *
+ * <p>
  * Points are aimed at their block centre, except past a post and onto a leaf:
  * the points of the move through a cell whose feet or head block is a
  * {@link Kind#POST} — that cell and the neighbours one step away along its
@@ -707,6 +714,13 @@ public final class PathWalker {
 
 	/** What a walk's forward key adds to a body's step on ordinary ground. */
 	private static final double GROUND_PUSH = 0.098;
+
+	/** What a sprint's forward key adds to it. */
+	private static final double SPRINT_GROUND_PUSH = 0.1274;
+
+	/** A jump's first rise, and what a sprinting one adds to the body's step. */
+	private static final double JUMP_RISE = 0.42;
+	private static final double SPRINT_JUMP_PUSH = 0.2;
 
 	/**
 	 * The step across a plate, in a tick, under which a body has no speed to shed.
@@ -3388,7 +3402,7 @@ public final class PathWalker {
 			boolean aligned = onHopLine(location, hop);
 			// A hop off both axes leaves from a seam on its own line, not from wherever
 			// the body came to the take-off block: until it stands on that seam it is
-			// aimed at it, and a straight gap, whose line an axis already carries, is
+			// aimed at it, and a straight gap with nothing beside its row is
 			// driven as Story 7.4 wrote it. A take-off standing on a leaf's plate seams
 			// and lines up inside that plate's band (Story 7.16's review, W5). A
 			// diagonal onto a plate waits on its seam while the body crosses the plate's
@@ -3402,6 +3416,9 @@ public final class PathWalker {
 			// the rungs nor a neo has a run-up to take again.
 			boolean backs = onTakeOff && !fromRungs && neo == null && backsForARunUp(location, seam);
 			seam &= !backs;
+			// Not on a neo: its heading swings, so its flight is not the forecast's.
+			boolean runsOn = seam && !fromRungs && neo == null && runsOn(location);
+			seam &= !runsOn;
 			// A neo's seam runs straight into the pillar the hop swings round - that is
 			// what makes it a neo - so the point a diagonal gap would leap from is one a
 			// body can never stand on: its box meets the wall short of the seam. The run-
@@ -3423,7 +3440,7 @@ public final class PathWalker {
 			}
 			if (backing && backs) {
 				yaw = runUpYaw(location);
-			} else if (onTakeOff && !jump && hop && !committed) {
+			} else if (onTakeOff && !jump && !runsOn && (hop || !aligned) && !committed) {
 				yaw = lineUpYaw(location);
 			} else if (onTakeOff && !jump && !hop && !committed && sidePlate(cursor - 1)) {
 				// A straight hop off a plate nailed along the line it runs: the panel
@@ -3900,22 +3917,112 @@ public final class PathWalker {
 	 * the take-off block's centre to the landing's aim, which runs through the
 	 * take-off block's centre, for a hop off both axes. A straight gap is aimed
 	 * along an axis the two blocks share, and the body has all the room the block
-	 * gives it, so no seam is asked of it: Story 7.4's jumps are untouched.
+	 * gives it, unless a block beside its row would lift it off its course, stop it
+	 * or cap its jump (Story 7.30).
 	 *
 	 * @param hop
 	 *            whether the current point is a parkour hop off both axes
 	 */
 	private boolean onHopLine(Location location, boolean hop) {
-		if (!hop) {
-			return true;
-		}
 		int from = cursor - 1;
 		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
 		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
 		double length = Math.hypot(dx, dz);
 		double ox = location.getX() - (track.xs()[from] + 0.5);
 		double oz = location.getZ() - (track.zs()[from] + 0.5);
-		return Math.abs(ox * dz - oz * dx) / length <= HOP_ALIGNMENT;
+		if (Math.abs(ox * dz - oz * dx) / length <= HOP_ALIGNMENT) {
+			return true;
+		}
+		if (hop) {
+			return false;
+		}
+		if (track.aimed()[from]) {
+			return true;
+		}
+		int alongX = Integer.signum(track.xs()[cursor] - track.xs()[from]);
+		int alongZ = Integer.signum(track.zs()[cursor] - track.zs()[from]);
+		int besideX = alongX == 0 ? (int) Math.signum(ox) : 0;
+		int besideZ = alongZ == 0 ? (int) Math.signum(oz) : 0;
+		int gap = Math.abs(track.xs()[cursor] - track.xs()[from]) + Math.abs(track.zs()[cursor] - track.zs()[from]);
+		// Not beside the landing: heading for its centre, the body is back in its row
+		// by
+		// then.
+		for (int i = 0; i < gap; i++) {
+			for (int y = track.ys()[from]; y < location.getY() + ParkourReach.APEX + ParkourReach.BODY; y++) {
+				if (stopsABody(track.xs()[from] + i * alongX + besideX, y, track.zs()[from] + i * alongZ + besideZ)) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	private boolean stopsABody(int x, int y, int z) {
+		var kind = clearance.read(track.world(), x, y, z).kind();
+		return kind == Kind.FLOOR || kind == Kind.POST || kind == Kind.BLOCKED
+				|| kind == Kind.EDGE && !clearance.climbable(track.world(), x, y, z);
+	}
+
+	/**
+	 * Whether a body due to leap runs on instead (Story 7.30), while the leap would
+	 * come down short of the landing and its next step still ends on the take-off:
+	 * one slowed by a turn on that block, or under a ceiling that cuts its arc.
+	 */
+	private boolean runsOn(Location location) {
+		double past = pastTakeOff(location);
+		boolean sprints = canSprintForGaps();
+		double step = stepAlongLeap(location) * (previousOnGround ? GROUND_KEPT : AIR_KEPT)
+				+ (sprints ? SPRINT_GROUND_PUSH : GROUND_PUSH);
+		if (past + step > track.seams()[cursor] + 0.5) {
+			return false;
+		}
+		int from = cursor - 1;
+		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
+		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
+		double length = Math.hypot(dx, dz);
+		// Where the box meets the landing, on each axis the leap crosses: its block, or
+		// its leaf's plate on that plate's thin axis
+		double roomX = Math.abs(track.xs()[cursor] - track.xs()[from]) - 0.5 - BODY_HALF_WIDTH;
+		double roomZ = Math.abs(track.zs()[cursor] - track.zs()[from]) - 0.5 - BODY_HALF_WIDTH;
+		if (track.leaves()[cursor] && track.alongX()[cursor] && roomZ > 0) {
+			roomZ = Math.abs((dz > 0 ? track.plateLo() : track.plateHi())[cursor] - track.zs()[from] - 0.5);
+		} else if (track.leaves()[cursor] && !track.alongX()[cursor] && roomX > 0) {
+			roomX = Math.abs((dx > 0 ? track.plateLo() : track.plateHi())[cursor] - track.xs()[from] - 0.5);
+		}
+		double touches = Math.max(roomX > 0 ? roomX * length / Math.abs(dx) : 0,
+				roomZ > 0 ? roomZ * length / Math.abs(dz) : 0);
+		var floor = clearance.read(track.world(), track.xs()[cursor], track.ys()[cursor] - 1, track.zs()[cursor]);
+		double top = track.ys()[cursor] - 1 + (floor.kind() == Kind.FLOOR ? floor.low() : 1);
+
+		// THE FLIGHT, FORWARD HELD
+		step += sprints ? SPRINT_JUMP_PUSH : 0;
+		double x = location.getX();
+		double z = location.getZ();
+		double height = location.getY();
+		double rise = JUMP_RISE;
+		double kept = GROUND_KEPT;
+		while (true) {
+			height += rise;
+			int head = (int) Math.floor(height + ParkourReach.BODY);
+			for (int cx = (int) Math.floor(x - BODY_HALF_WIDTH); rise > 0 && cx <= x + BODY_HALF_WIDTH; cx++) {
+				for (int cz = (int) Math.floor(z - BODY_HALF_WIDTH); cz <= z + BODY_HALF_WIDTH; cz++) {
+					double ceiling = head + clearance.read(track.world(), cx, head, cz).bottom() - ParkourReach.BODY;
+					if (height > ceiling && stopsABody(cx, head, cz)) {
+						height = ceiling;
+						rise = 0;
+					}
+				}
+			}
+			if (rise <= 0 && height <= top) {
+				return past < touches;
+			}
+			past += step;
+			x += step * dx / length;
+			z += step * dz / length;
+			step = step * kept + (sprints ? SPRINT_AIR_PUSH : AIR_PUSH);
+			kept = AIR_KEPT;
+			rise = (rise - GRAVITY) * FALL_KEPT;
+		}
 	}
 
 	/**
