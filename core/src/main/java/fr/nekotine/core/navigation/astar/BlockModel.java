@@ -30,7 +30,8 @@ import org.bukkit.util.BoundingBox;
  * panes, bars (iron or copper), end rods, lightning rods and chains are
  * {@link Kind#POST}s, thin posts that a body passes beside (see
  * {@link #postGap}) through their collision {@link Footprint}; carpets are
- * {@link Kind#OPEN}. A waterlogged post blocks. The blocks whose collision
+ * {@link Kind#OPEN}, which holds over a floor only: {@link SnapshotView} reads
+ * what lies under them. A waterlogged post blocks. The blocks whose collision
  * shape depends on their position are classified by material too (moving
  * pistons and bamboo block, firefly bushes are open, scaffolding: a block that
  * stands on something, vanilla's {@code bottom=false}, is a

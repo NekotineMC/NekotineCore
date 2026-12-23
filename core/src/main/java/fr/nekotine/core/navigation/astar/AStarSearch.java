@@ -25,7 +25,13 @@ import java.util.Arrays;
  * The plate of an open trapdoor or iron door is {@link Cell#EDGE}, passable,
  * and holds a body up on its top edge all the same (Story 7.16's decision): it
  * walks along a row of leaves, steps up onto one and drops onto one, never
- * through the face its plate is on. The rung of a ladder is the very box and
+ * through the face its plate is on. Its top is narrow, 3/16 of a block (Story
+ * 7.29): no body stands on it under another plate on the same face; a diagonal
+ * crosses its cell only on the plate's own side; a step is walked off it only
+ * where the plate is not behind the body, which would leave it before the step;
+ * and a hop beside it needs the room the body hangs over
+ * ({@link #meetsBesideAPanel}). Where the plate stands on a floor a body can
+ * walk too, both levels are offered. The rung of a ladder is the very box and
  * none of this: a body hangs in it, it does not stand on it (see
  * {@link #holds}). A walk or a step from level y to ny rises
  * {@code (ny - y) + low(target floor) - high(source floor)}: it is walked when
@@ -56,13 +62,14 @@ import java.util.Arrays;
  * gap column from the lower of y-1 and the landing feet up to y+2 (no floor,
  * nothing in the arc), the landing from its feet up to the higher of y and the
  * landing feet, plus 2; no door or edge cell anywhere. Landing on the same
- * level or one up, the landing's low top is at most the take-off's high top.
- * Landing lower, no gap column has a floor at the landing level: walking off
- * the edge drops there, and there is no gap. A search at {@link Pace#WALK} only
- * jumps 1-block gaps (walked, no sprint); at the other paces, every gap. Cells
- * are the grid's, except where the rule's {@link PathRule#passage} overrides a
- * block the view covers ({@link Passage#OPEN} reads as {@link Cell#OPEN} with
- * no blocked face, {@link Passage#FLOOR} as a full {@link Cell#SOLID} block,
+ * level or one up, the landing's low top is at most the take-off's high top;
+ * one up, its high top is within the jump of it. Landing lower, no gap column
+ * has a floor at the landing level: walking off the edge drops there, and there
+ * is no gap. A search at {@link Pace#WALK} only jumps 1-block gaps (walked, no
+ * sprint); at the other paces, every gap. Cells are the grid's, except where
+ * the rule's {@link PathRule#passage} overrides a block the view covers
+ * ({@link Passage#OPEN} reads as {@link Cell#OPEN} with no blocked face,
+ * {@link Passage#FLOOR} as a full {@link Cell#SOLID} block,
  * {@link Passage#BLOCKED} as {@link Cell#BLOCKED}); each block is read once per
  * search. On top of that, the rule's {@link PathRule#allows} only removes
  * positions and its {@link PathRule#cost} adds cost; it is never asked about
@@ -492,6 +499,12 @@ final class AStarSearch {
 	 * blocks per tick.
 	 */
 	static final double CLIMB_DOWN_COST = TICK / CLIMB_DOWN_SPEED;
+
+	/**
+	 * How far the box of a body centred on an open trapdoor's panel hangs over the
+	 * next column, in blocks.
+	 */
+	private static final double OVERHANG = BlockModel.BODY_HALF_WIDTH - ParkourReach.PLATE / 2;
 
 	private static final int NO_LANDING = Integer.MIN_VALUE;
 
@@ -1152,6 +1165,10 @@ final class AStarSearch {
 			int nz = z + DZ[i];
 			int exit = FACES[i];
 			int entry = FACES[(i + 2) & 3];
+			// The body leaves such a panel before it meets the next cell, and only a body
+			// on the ground is lifted by its step height (Story 7.29).
+			boolean offANearPanel = !climbing
+					&& takeOffPlate(x, y, z, DX[i], DZ[i]) == ParkourReach.TAKE_OFF_NEAR_PLATE;
 			if (standable(nx, y, nz)) {
 				double rise = grid.low(nx, y - 1, nz) - top;
 				int how = rise(rise, inner(nx, y - 1, nz));
@@ -1177,9 +1194,12 @@ final class AStarSearch {
 				sneakMove(current, x, y, z, i, top);
 			} else if (postCell(nx, y, nz)) {
 				postMove(current, x, y, z, i, top);
-			} else if (climbCell(nx, y, nz) && crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
+			} else if (climbCell(nx, y, nz) && crosses(x, z, nx, nz, exit, entry, y, y + 1)
+					&& !(takeOffPlate(x, y, z, DX[i], DZ[i]) == ParkourReach.TAKE_OFF_SIDE_PLATE
+							&& grid.faces(x, y - 1, z) == grid.faces(nx, y, nz))) {
 				// Into the column at the body's own level (a cell with a floor is
-				// standable: a plain walk enters it).
+				// standable: a plain walk enters it), but not off a panel on the ladder's
+				// own face: the ladder pushes the body off its top (Story 7.29).
 				relax(current, nx, y, nz, PathMove.CLIMB, WALK_COST);
 			} else if (standable(x, y, z) && swimCell(nx, y, nz) && crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				// Into the water at the body's own level (Story 7.17's package S2a):
@@ -1201,7 +1221,7 @@ final class AStarSearch {
 					}
 				} else {
 					int how = rise(1 + grid.low(nx, y, nz) - top, inner(nx, y, nz));
-					if (how != NO_MOVE && grid.cell(x, y + 2, z).passable()
+					if (how != NO_MOVE && !(how == WALKED && offANearPanel) && grid.cell(x, y + 2, z).passable()
 							&& crosses(x, z, nx, nz, exit, entry, y, y + 2)) {
 						relax(current, nx, y + 1, nz, PathMove.STEP_UP,
 								how == WALKED ? WALK_COST * scale : STEP_UP_COST);
@@ -1216,7 +1236,7 @@ final class AStarSearch {
 				// to the top of its cell and steps onto the low floor. A taller floor is
 				// standable and the branch above leaves the column onto it.
 				relax(current, nx, y + 2, nz, PathMove.CLIMB, CLIMB_UP_COST + WALK_COST);
-			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
+			} else if (!holds(nx, y - 1, nz) && grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
 					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
 				for (int drop = 1; drop <= maxDrop; drop++) {
 					if (swimCell(nx, y - drop, nz)) {
@@ -1237,11 +1257,21 @@ final class AStarSearch {
 						break;
 					}
 					if (holds(nx, y - drop - 1, nz)) {
-						if (fallAllowed(nx, y, nz, drop)) {
+						if (standable(nx, y - drop, nz) && fallAllowed(nx, y, nz, drop)) {
 							relax(current, nx, y - drop, nz, PathMove.DROP, DROP_TICKS[drop - 1] * TICK);
 						}
 						break;
 					}
+				}
+			}
+			// Up onto a panel's top where the floor it stands on can be walked too (Story
+			// 7.29): the body walks against the panel, on whichever face, and up it.
+			if (!climbing && grid.cell(nx, y, nz) == Cell.EDGE && standable(nx, y, nz) && standable(nx, y + 1, nz)
+					&& grid.cell(x, y + 2, z).passable() && (grid.faces(x, y, z) & exit) == 0
+					&& crosses(x, z, nx, nz, exit, entry, y + 1, y + 2)) {
+				int how = rise(2 - top, 0);
+				if (how != NO_MOVE && !(how == WALKED && offANearPanel)) {
+					relax(current, nx, y + 1, nz, PathMove.STEP_UP, how == WALKED ? WALK_COST * scale : STEP_UP_COST);
 				}
 			}
 			// Down into the top of a column beside the floor the body stands on: its
@@ -1290,8 +1320,12 @@ final class AStarSearch {
 				// Nor into one.
 				continue;
 			}
+			// Between two panels' tops a diagonal has nothing under it but on the sides it
+			// crosses (Story 7.29).
+			boolean offAPanel = takeOffPlate(x, y, z, DX[i], DZ[i]) == ParkourReach.TAKE_OFF_NEAR_PLATE;
 			if (standable(nx, y, nz)) {
-				if (clear(nx, y, nz) && clear(nx, y, z) && clear(x, y, nz) && allowed(nx, y, z) && allowed(x, y, nz)) {
+				if (!offAPanel && !farPlate(DX[i], DZ[i], nx, y, nz) && clear(nx, y, nz) && clear(nx, y, z)
+						&& clear(x, y, nz) && allowed(nx, y, z) && allowed(x, y, nz)) {
 					int how = rise(grid.low(nx, y - 1, nz) - top, inner(nx, y - 1, nz));
 					if (how == WALKED) {
 						relax(current, nx, y, nz, PathMove.WALK,
@@ -1302,7 +1336,9 @@ final class AStarSearch {
 					}
 				}
 			} else if (standable(nx, y + 1, nz)) {
-				diagonalStepUp(current, x, y, z, nx, nz, top);
+				if (!offAPanel && !farPlate(DX[i], DZ[i], nx, y + 1, nz)) {
+					diagonalStepUp(current, x, y, z, nx, nz, top);
+				}
 			} else {
 				diagonalDrop(current, x, y, z, nx, nz);
 			}
@@ -1906,22 +1942,25 @@ final class AStarSearch {
 			int lz = z + (n + 1) * dz;
 			int ly = landing(lx, y, lz);
 			if (ly == NO_LANDING || (ly > y && n > MAX_GAP_UP) || !columnOpen(lx, lz, ly, Math.max(y, ly) + 2)
-					|| !leafLanding(dx, dz, lx, ly, lz)) {
+					|| !leafLanding(dx, dz, lx, ly, lz) || meetsBesideAPanel(x, y, z, dx, dz, n, y, y + 2)
+					|| meetsBesideAPanel(lx, ly, lz, -dx, -dz, n, Math.min(y, ly), y + 2)) {
 				continue;
 			}
 			if (ly >= y && grid.low(lx, ly - 1, lz) > grid.high(x, y - 1, z) + EPSILON) {
 				// The landing is higher, against the take-off floor, than the jump allows.
 				continue;
 			}
+			if (ly > y && !ParkourReach.lands(ParkourReach.APEX, ly - 1 + grid.high(lx, ly - 1, lz),
+					y - 1 + grid.high(x, y - 1, z))) {
+				continue;
+			}
 			if (ly < y && (!gapsOpen(x, z, dx, dz, n, ly, y - 2) || gapHasFloor(x, z, dx, dz, n, ly - 1))) {
 				continue;
 			}
-			double extra = farPlate(dx, dz, lx, ly, lz)
-					? farLand(dx, dz, y, lx, ly, lz, false) + ParkourReach.takeOffBack(takeOffPlate(x, y, z, dx, dz))
-					: 0;
+			double extra = farLand(dx, dz, y, lx, ly, lz, false)
+					+ ParkourReach.takeOffBack(takeOffPlate(x, y, z, dx, dz));
 			if (extra > 0 && !parkourReaches(lx, ly, lz, y - 1 + grid.high(x, y - 1, z), ParkourReach.APEX,
 					n + 1 + extra, false)) {
-				// The one plain gap the reach law is asked of: parkourLanding asks the same.
 				continue;
 			}
 			if (!gapsAllowed(x, z, dx, dz, n, Math.min(y, ly), y + 1) || !fallAllowed(lx, y, lz, y - ly)) {
@@ -2107,6 +2146,11 @@ final class AStarSearch {
 		}
 		double apex = Math.min(rise, ceiling);
 		if (apex <= 0) {
+			return;
+		}
+		int highest = apex < ParkourReach.APEX - EPSILON ? y + 1 : y + 2;
+		if (meetsBesideAPanel(x, y, z, dx, dz, n, y, highest)
+				|| meetsBesideAPanel(lx, ly, lz, -dx, -dz, n, Math.min(y, ly), highest)) {
 			return;
 		}
 		double charged;
@@ -2534,7 +2578,9 @@ final class AStarSearch {
 	 * @return whether the arc reaches the landing and stands the body on it
 	 */
 	private boolean parkourReaches(int x, int y, int z, double floor, double apex, double travel, boolean diagonal) {
-		double lip = (y - 1) + grid.low(x, y - 1, z);
+		// The highest top: a body that meets stairs from the side has to clear their
+		// high half (Story 7.29).
+		double lip = (y - 1) + grid.high(x, y - 1, z);
 		double shelf = ParkourReach.shelf(apex, lip, floor);
 		double charged = ParkourReach.charged(travel, false);
 		// ParkourReachIT's 0.70-headroom rows measured it from both ends: onto a lip
@@ -2798,8 +2844,17 @@ final class AStarSearch {
 		return grid.cell(x, y, z) == Cell.OPEN && grid.cell(x, y + 1, z) == Cell.OPEN;
 	}
 
+	/**
+	 * Whether a body stands there: something {@link #holds} it, its feet and head
+	 * pass, and a panel's top that holds it has no other panel standing on it, on
+	 * the same face, where the body would be (Story 7.29).
+	 */
 	private boolean standable(int x, int y, int z) {
-		return holds(x, y - 1, z) && grid.cell(x, y, z).passable() && grid.cell(x, y + 1, z).passable();
+		if (!holds(x, y - 1, z) || !grid.cell(x, y, z).passable() || !grid.cell(x, y + 1, z).passable()) {
+			return false;
+		}
+		return grid.cell(x, y - 1, z).floor()
+				|| (grid.faces(x, y - 1, z) & ~(grid.faces(x, y, z) | grid.faces(x, y + 1, z))) != 0;
 	}
 
 	/**
@@ -2904,21 +2959,79 @@ final class AStarSearch {
 	}
 
 	/**
+	 * Whether a straight hop off or onto a panel beside its line runs into a block
+	 * beside the gap (Story 7.29): a body stands centred on the panel's top, so its
+	 * box hangs {@link #OVERHANG} blocks over the next column, unless a wall beside
+	 * the panel holds it off.
+	 *
+	 * @param dx
+	 *            the way from the panel, at ({@code x}, {@code z}), to the hop's
+	 *            other end along x
+	 * @param dz
+	 *            the same along z
+	 * @param from
+	 *            the lowest level the body passes the gap at
+	 * @param to
+	 *            the highest one
+	 */
+	private boolean meetsBesideAPanel(int x, int y, int z, int dx, int dz, int n, int from, int to) {
+		if (takeOffPlate(x, y, z, dx, dz) != ParkourReach.TAKE_OFF_SIDE_PLATE) {
+			return false;
+		}
+		int side = (grid.faces(x, y - 1, z) & (BlockModel.EAST | BlockModel.SOUTH)) != 0 ? 1 : -1;
+		int ox = dx == 0 ? side : 0;
+		int oz = dz == 0 ? side : 0;
+		if (reachesTheOverhang(x + ox, y, z + oz, ox, oz) || reachesTheOverhang(x + ox, y + 1, z + oz, ox, oz)) {
+			return false;
+		}
+		for (int k = 1; k <= n; k++) {
+			for (int level = from; level <= to; level++) {
+				if (reachesTheOverhang(x + k * dx + ox, level, z + k * dz + oz, ox, oz)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * @return whether the block stops a body that hangs over its cell from the side
+	 *         ({@code ox}, {@code oz}) points away from
+	 */
+	private boolean reachesTheOverhang(int x, int y, int z, int ox, int oz) {
+		return switch (grid.cell(x, y, z)) {
+			case OPEN, LIQUID, SCAFFOLD -> false;
+			default -> {
+				var box = grid.footprint(x, y, z);
+				yield ox < 0
+						? box.maxX() > 1 - OVERHANG
+						: ox > 0 ? box.minX() < OVERHANG : oz < 0 ? box.maxZ() > 1 - OVERHANG : box.minZ() < OVERHANG;
+			}
+		};
+	}
+
+	/**
 	 * What a landing {@link #leafLanding} accepted adds to the hop's travel because
-	 * its panel stands on the cell's far edge ({@link #farPlate}): a body falling
-	 * short of it drops into the cell the panel leaves open. Nothing where that
-	 * cell has a floor one block under the landing's feet and the body's step
-	 * height climbs back onto the panel's top from it, nor for a landing below a
-	 * floor take-off.
+	 * what holds the body starts past the cell's near face. A block narrower than
+	 * its cell (a flower pot) adds the way to it (Story 7.29). So does a panel on
+	 * the cell's far edge ({@link #farPlate}): a body falling short of it drops
+	 * into the cell the panel leaves open. A panel adds nothing where that cell has
+	 * a floor one block under the landing's feet and the body's step height climbs
+	 * back onto the panel's top from it, nor for a landing below a floor take-off.
 	 *
 	 * @param y
 	 *            the take-off's feet level
 	 * @param climbing
 	 *            whether the body leaps off a rung
-	 * @return {@link ParkourReach#FAR_LAND}, {@link ParkourReach#CLIMB_FAR_LAND}
-	 *         off a rung, or {@code 0}
+	 * @return the way to the narrow block, {@link ParkourReach#FAR_LAND},
+	 *         {@link ParkourReach#CLIMB_FAR_LAND} off a rung, or {@code 0}
 	 */
 	private double farLand(int dx, int dz, int y, int lx, int ly, int lz, boolean climbing) {
+		if (grid.cell(lx, ly - 1, lz) == Cell.SOLID) {
+			var box = grid.footprint(lx, ly - 1, lz);
+			return Math.max(dx > 0 ? box.minX() : dx < 0 ? 1 - box.maxX() : 0,
+					dz > 0 ? box.minZ() : dz < 0 ? 1 - box.maxZ() : 0);
+		}
 		if (ly < y && !climbing || !farPlate(dx, dz, lx, ly, lz)) {
 			return 0;
 		}
