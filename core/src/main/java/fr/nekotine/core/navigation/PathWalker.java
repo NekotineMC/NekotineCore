@@ -180,7 +180,9 @@ import org.bukkit.inventory.EquipmentSlot;
  * at {@link Pace#SPRINT}, or at {@link Pace#FASTEST} when it can sprint, on the
  * run-up as in the air), presses jump once it stands on the ground at the
  * take-off level at least {@value #GAP_TAKEOFF} block past the take-off block's
- * centre along the gap's axis, and reaches the landing only once landed in it
+ * centre along the gap's axis (sooner off a leaf's plate, see
+ * {@link #seamTakeOffs}), up to the tick after the step that leaves the block,
+ * on which a jump still takes, and reaches the landing only once landed in it
  * (a {@link PathMove#PARKOUR} point is the same leap, off both axes or under a
  * low ceiling, and that hint is the only one the walker needs for a move its
  * own geometry does not tell it). A body that is there but still moving away
@@ -605,6 +607,14 @@ public final class PathWalker {
 	 * reach, so its heading does not turn about as it comes level with it.
 	 */
 	private static final double RUN_UP_BACK = 0.1;
+
+	/**
+	 * The longest step, in blocks, that may have carried a body off the take-off
+	 * block it stood on the tick before: twice what a sprint-jump's first tick
+	 * covers. A longer one is a teleport, and the block is not under it (Story
+	 * 7.22).
+	 */
+	private static final double STEP_OFF = 1;
 
 	/**
 	 * The step along the leap, in blocks a tick, under which a body still moves
@@ -1053,12 +1063,16 @@ public final class PathWalker {
 	 * review, W1). {@link #seams} says how far past its take-off block's centre the
 	 * body leaps each gap hop: {@link #GAP_TAKEOFF} for a full block, less what a
 	 * leaf's plate takes back when its panel stands on the edge the body comes from
-	 * (Story 7.16's review, W5).
+	 * (Story 7.16's review, W5). {@link #plates} marks every point whose floor is a
+	 * leaf's plate, also where a post beside the path took over its aim and it is
+	 * no longer in {@link #leaves}: the post moves where the body stands across the
+	 * walk, not where the panel ends (Story 7.22).
 	 */
 	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
 			boolean[] climbs, boolean[] parkour, boolean[] capped, Neo[] neos, double[] ax, double[] az,
 			boolean[] aimed, boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, double[] plateLo,
-			double[] plateHi, boolean[] unflyable, double[] charged, double[] apex, double[] seams, boolean reaches) {
+			double[] plateHi, boolean[] unflyable, double[] charged, double[] apex, double[] seams, boolean[] plates,
+			boolean reaches) {
 
 		int size() {
 			return xs.length;
@@ -2070,9 +2084,13 @@ public final class PathWalker {
 		}
 		var blocks = new LineBlocks(world, walkRule == null ? PathRule.ANY : walkRule);
 		aimLeaves(blocks, world, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi, plateLo, plateHi);
+		// A post's band may replace a plate's, on the other axis: the panel still ends
+		// where it ends (Story 7.22).
+		var plates = leaves.clone();
+		var platesAlongX = alongX.clone();
 		aimPosts(blocks, xs, ys, zs, parkour, aimed, leaves, alongX, gapLo, gapHi, unflyable);
 		writeAims(xs, zs, ax, az, aimed, alongX, gapLo, gapHi);
-		var seams = seamTakeOffs(xs, zs, ax, az, parkour, leaves, alongX, plateLo, plateHi);
+		var seams = seamTakeOffs(xs, zs, ax, az, parkour, plates, platesAlongX, plateLo, plateHi);
 		// The aims are written first: a neo is detected along the line the body
 		// actually flies, which is the landing's aim, not its cell centre (a post or
 		// leaf landing shifts that aim, and a wall the centre line alone meets is no
@@ -2082,7 +2100,7 @@ public final class PathWalker {
 		var neos = neoHops(blocks, xs, ys, zs, parkour, ax, az);
 		var capped = cappedHops(blocks, world, xs, ys, zs, parkour, neos);
 		return new Track(path, world, xs, ys, zs, sneaks, climbs, parkour, capped, neos, ax, az, aimed, leaves, alongX,
-				gapLo, gapHi, plateLo, plateHi, unflyable, charged, hopApex, seams, path.canReachFinalPoint());
+				gapLo, gapHi, plateLo, plateHi, unflyable, charged, hopApex, seams, plates, path.canReachFinalPoint());
 	}
 
 	/**
@@ -3546,6 +3564,31 @@ public final class PathWalker {
 	}
 
 	/**
+	 * Whether a grounded body may leap from the take-off block of the leap to the
+	 * cursor: it {@link #standsOnTakeOff stands on it}, or, at a straight gap, its
+	 * last step has just carried it off. The ground flag tells what the body met
+	 * before that step moved it sideways, so it stays set for one tick with no
+	 * block under the box, and a jump pressed on that tick still takes. A body that
+	 * comes down on the block at a run may have no other tick to press on (Story
+	 * 7.22). Neither a body over the landing nor one moved further than
+	 * {@link #STEP_OFF}, by a teleport, has just stepped off.
+	 */
+	private boolean groundedOnTakeOff(Location location, int level, boolean onGround) {
+		if (standsOnTakeOff(location, level, onGround)) {
+			return true;
+		}
+		if (!onGround || before == null || cursor < 1 || !track.isGap(cursor) || track.isDiagonal(cursor)
+				|| holds(track.xs()[cursor], location.getX()) && holds(track.zs()[cursor], location.getZ())
+				|| Math.hypot(location.getX() - before.getX(), location.getZ() - before.getZ()) > STEP_OFF) {
+			return false;
+		}
+		var stood = location.clone();
+		stood.setX(before.getX());
+		stood.setZ(before.getZ());
+		return standsOnTakeOff(stood, level(stood, true), true);
+	}
+
+	/**
 	 * Whether a grounded body stands on the take-off block of the leap to the
 	 * cursor: at the level that leap leaves, with its box meeting the block on the
 	 * axis the leap runs along - the one a straight gap moves on, the further of
@@ -3554,7 +3597,7 @@ public final class PathWalker {
 	 * still stands on it, and a body past its box is on ground of its own, the
 	 * landing it has not reached, where the seam lies behind it.
 	 */
-	private boolean groundedOnTakeOff(Location location, int level, boolean onGround) {
+	private boolean standsOnTakeOff(Location location, int level, boolean onGround) {
 		int from = cursor - 1;
 		if (from < 0 || !onGround || !track.isGap(cursor) || level != track.ys()[from]) {
 			return false;
@@ -3652,7 +3695,7 @@ public final class PathWalker {
 	 *            whether the body stands where it presses jump
 	 */
 	private boolean backsForARunUp(Location location, boolean due) {
-		if (track.leaves()[cursor - 1]) {
+		if (track.plates()[cursor - 1]) {
 			backing = false;
 			return due && stepAlongLeap(location) < BACKWARD_STEP;
 		}
