@@ -1446,12 +1446,12 @@ final class AStarSearch {
 	 * of the move, hinted {@link PathMove#STEP_UP} the way the walker arms it. The
 	 * floor it stands the body on is a plain {@link Cell#SOLID} block, slab cell
 	 * included: {@link fr.nekotine.core.navigation.PathWalker} arms the
-	 * dip-and-rise at no other — its {@code isBank} reads the block under the point
-	 * as a plain {@code Kind.FLOOR}, which a scaffold's column is not, and refuses
-	 * a point the body was aimed at, which one standing on a plate's top is — so
-	 * the {@link Cell#SCAFFOLD} and {@link Cell#EDGE} floors {@link #holds} counts
-	 * all the same are no bank to the walker and never one to the search. Its
-	 * target is a {@link #standable} cell over that floor, its rise above the
+	 * dip-and-rise at no other — its {@code exitDrive} reads the block under the
+	 * point as a plain {@code Kind.FLOOR}, which a scaffold's column is not, and
+	 * refuses a point the body was aimed at, which one standing on a plate's top is
+	 * — so the {@link Cell#SCAFFOLD} and {@link Cell#EDGE} floors {@link #holds}
+	 * counts all the same are no bank to the walker and never one to the search.
+	 * Its target is a {@link #standable} cell over that floor, its rise above the
 	 * water's own level (a floor standing at the water's is {@link #swimMove}'s
 	 * exit), the body's column passable up to its new head — the room to rise —
 	 * {@link #crosses} free at every level it moves through, and {@link #relax}

@@ -45,7 +45,7 @@ package fr.nekotine.core.navigation.astar;
  * same banks from the pool floor the M1b way - momentum over the edge, the exit
  * arming against a full block's wall only in passing and against the slab not
  * at all. Since W2 the walker also arms the exit on a float
- * ({@code PathWalker.armExit}: {@code swimsUp || afloat}), so a sprinted
+ * ({@code PathWalker.exitDrive}: {@code swimsUp || afloat}), so a sprinted
  * surface float arms at the face in every bob phase and climbs every bank up to
  * the rise maximum: the earliest phase still breaches on momentum with no try,
  * the later two rise once (after a dip at +1.0) as a walked body does. The

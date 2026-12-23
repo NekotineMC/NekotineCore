@@ -2572,9 +2572,9 @@ class PathFinderIT {
 	void aPlateOrScaffoldBankIsNotClimbedOutOf() throws Exception {
 		// Package S2b's two refusals: a course whose floor stands at the climb's own
 		// +1.0, but is an open trapdoor's leaf or a scaffolding column. Both hold a
-		// body up to walk on, and both are a point PathWalker's isBank refuses to arm
-		// the dip-and-rise at, so the search offers no exit onto them; the water under
-		// the course leaves the body no cell to stand in and jump off either.
+		// body up to walk on, and both are a point PathWalker's exitDrive refuses to
+		// arm at, so the search offers no exit onto them; the water under the course
+		// leaves the body no cell to stand in and jump off either.
 		for (var plate : List.<Supplier<BlockData>>of(PathFinderIT::openTrapdoor,
 				Material.SCAFFOLDING::createBlockData)) {
 			var structure = structure();

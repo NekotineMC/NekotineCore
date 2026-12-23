@@ -3664,7 +3664,7 @@ class PathWalkerTest {
 	}
 
 	// Story 7.23 W1: the block beside a leaf's plate clips its band, the way a
-	// post's column narrows the band {@code aimPosts} reads, so the body is aimed
+	// post's column narrows the band {@code readTrack} reads, so the body is aimed
 	// into the room the plate really has. R1's hedge, in the fake world's units
 	// with the map's cell 187 as the fake cell 1: the east-facing trapdoor's plate
 	// at 187 9 103 leaves the band 186.75..187.4375 across x; the flowering azalea
@@ -4802,7 +4802,7 @@ class PathWalkerTest {
 		// this (1,1) neo to) is stopped STUCK on the take-off.
 		solid.add("1 0 2"); // the pillar, on the take-off's row
 		solid.add("1 1 2");
-		solid.add("1 2 2"); // three high: this is the y + 2 cell capsArc must skip
+		solid.add("1 2 2"); // three high: this is the y + 2 cell the ceiling check must skip
 		var walker = hopWalker(Pace.WALK, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 1, 0, 3), Set.of(3)));
 		body.at(0.5, 0, 1.5);
 		assertEquals(WalkStatus.WALKING, step(walker));
@@ -7097,7 +7097,7 @@ class PathWalkerTest {
 		assertEquals(WalkStatus.WALKING, step(walker));
 		assertEquals(walking(0f, false), movement(body.applied()), "the exit did not arm at the bank");
 		// Ten blocks aside, floating in deep water with its bank far behind: no
-		// exitKeys drives on at the old wall and no STUCK ends the walk in the
+		// exit drives on at the old wall and no STUCK ends the walk in the
 		// pond - one re-search, coasted with its head up.
 		body.at(10.5, 0.5, 4.5);
 		assertEquals(WalkStatus.WALKING, step(walker), "the armed exit drove a body across the room");

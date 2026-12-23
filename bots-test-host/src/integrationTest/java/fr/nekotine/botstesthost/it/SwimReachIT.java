@@ -85,7 +85,7 @@ import org.junit.jupiter.api.Test;
  *
  * <p>
  * <b>Since Story 7.17's Package W2</b> the walker arms the exit on a float as
- * well as on a swim ({@code PathWalker.armExit}: {@code swimsUp || afloat}),
+ * well as on a swim ({@code PathWalker.exitDrive}: {@code swimsUp || afloat}),
  * and {@link #exitMetrics} reads the arm the same way (Package W4a re-pinned
  * the rows that moved). The phase luck of M1c is gone: a sprinted surface float
  * arms at the face in every phase, and every round of the +1.0 and +1.5 float
@@ -201,7 +201,7 @@ class SwimReachIT {
 	/**
 	 * The height the walker's own water read settles at in these pools: a source
 	 * layer's fluid stands eight ninths of the way up its cell (see
-	 * {@code PathWalker.fluidTop}), so the top water block of a pool whose surface
+	 * {@code PathWalker.waterTop}), so the top water block of a pool whose surface
 	 * cell is dry reads as {@code WATER_TOP + 8/9}, not as its own top face. The
 	 * rows' water layers all crown at {@code WATER_TOP}, the pool's and the pond's
 	 * alike.
@@ -587,7 +587,7 @@ class SwimReachIT {
 					assertTrue(mm.get("touch-tick") > 0.0, round + ": the float never reached the bank wall");
 					var stood = !Double.isNaN(mm.get("stand-tick"));
 					// Story 7.17's Package W2 arms the exit on a float as well as on a swim
-					// (PathWalker.armExit: swimsUp || afloat), so every round of every phase
+					// (PathWalker.exitDrive: swimsUp || afloat), so every round of every phase
 					// now arms at the face, at both paces (W4a re-pin: the sprinted rounds read
 					// armed 0 at M1c).
 					assertTrue(mm.get("armed") > 0.0, round + ": the float never armed the exit at the bank's face");
@@ -1129,12 +1129,12 @@ class SwimReachIT {
 	 * window opens on the first tick the body stands against the bank's face
 	 * ({@link #FACE_CONTACT}) either deep enough for the walker's own water test to
 	 * hold ({@link #swimsUp}) or floating ({@link #afloat}, Story 7.17's Package
-	 * W2): that is the state {@code PathWalker.armExit} arms the exit in, and a
+	 * W2): that is the state {@code PathWalker.exitDrive} arms the exit in, and a
 	 * round that never reaches it is a round the exit never armed. The walker keeps
 	 * its exit flags to itself, so this is a reading back of that state from the
 	 * trace, not a number the walker reports. Inside the window the walker is the
 	 * only writer of the jump key, and it holds that key on a rise and releases it
-	 * on the dip before it (see {@code PathWalker.exitKeys}), so the manoeuvre's
+	 * on the dip before it (see {@code PathWalker.exitDrive}), so the manoeuvre's
 	 * own rhythm is readable from the keys:
 	 *
 	 * <ul>
@@ -1289,7 +1289,7 @@ class SwimReachIT {
 	 * or more above the feet. The wet cell needs no read of its own here: at the
 	 * bank's face of every row the depth test puts the feet in the top water block
 	 * or lower, and every such cell in front of a bank is water. Since W2
-	 * {@code PathWalker.armExit} arms on {@code swimsUp || afloat}, and so does
+	 * {@code PathWalker.exitDrive} arms on {@code swimsUp || afloat}, and so does
 	 * {@link #exitMetrics}' window.
 	 */
 	private static boolean afloat(Sample x) {
@@ -1586,7 +1586,7 @@ class SwimReachIT {
 				+ "(0.34 on the `RISE_HALF`, `BANK_HALF`, `RISE_2`, `BANK_2` and `POND_1` walks; the "
 				+ "deeply-dipped `RISE` and `BREATH` rows peak wet at 0.175); every first kick of a "
 				+ "climbed round starts under the probe gate, by 0.365 to 0.99.\n");
-		md.append("- `SWIM_DEPTH_Y` and the arm window are the test's own reading of `PathWalker.armExit`, "
+		md.append("- `SWIM_DEPTH_Y` and the arm window are the test's own reading of `PathWalker.exitDrive`, "
 				+ "not a walker fact: the exit flags the walker keeps to itself, so the arm is reconstructed "
 				+ "from the state it arms in.\n");
 		md.append("- Retracted with the review: the first M1c run said the `+1.5` slab was a place to "

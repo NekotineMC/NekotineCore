@@ -92,11 +92,11 @@ import org.junit.jupiter.api.Test;
  * ground, so each move's travel time and its blocks per tick are known at every
  * pace that makes it. The ground-speed cases run a flat lane as each pace
  * drives it: {@code WALK} holds forward, {@code SPRINT} adds sprint,
- * {@code FASTEST} chains sprint-jumps, which is what
- * {@code PathWalker.movement}'s {@code SPRINT_JUMP} does on a flat stretch with
- * headroom (holding the key jumps on every grounded tick, as re-pressing it
- * does). For a single jump the walker drives {@code SPRINT} and {@code FASTEST}
- * with the same keys, so those rows cover both paces.
+ * {@code FASTEST} chains sprint-jumps, which is what {@code PathWalker.walk}'s
+ * sprint-jump does on a flat stretch with headroom (holding the key jumps on
+ * every grounded tick, as re-pressing it does). For a single jump the walker
+ * drives {@code SPRINT} and {@code FASTEST} with the same keys, so those rows
+ * cover both paces.
  * </p>
  *
  * <p>
@@ -117,7 +117,7 @@ import org.junit.jupiter.api.Test;
  * <p>
  * The third suite (CLM, the W12 follow-up) re-measures the climb jump the way
  * the walker takes it: a body <em>hanging</em> on the rung it leaves, off the
- * ground, jump pressed the way {@code PathWalker.climbTakeOff} presses it. The
+ * ground, jump pressed the way {@code PathWalker.leapOffRungs} presses it. The
  * {@code climb-*} rows above start their flight once the body is a block clear
  * of the column, so they credit a block of run the walker never gets; the
  * {@code hang-*} rows carry is measured from the column's centre and face over
@@ -137,16 +137,15 @@ import org.junit.jupiter.api.Test;
  * on its plate. No hop falls, but the deepest come-down rides 0.0471 past the
  * band's far edge onto the panel's lip, still standing on 0.0029 of raw overlap
  * where the grip rule would refuse it. A diagonal's press saturates near 0.45
- * because {@code lineUpYaw} pulls its aligned run-up onto the seam's line
- * before the stride's worth, so its phases sweep the press 0.30..0.45, a
- * straight's 0.31..0.56. The {@code NEAR_LAND_*} constants of
- * {@code ParkourReach} pin the worst come-down; a cross-axis entry carries
- * further yet — the spec's W1 hedge trace, 0.074 past, on the floor. The
- * table's status column carries a finding for W2 rather than an assertion: both
- * open-diagonal families at phase 16 stand inside the band but across the
- * panel's south edge, the walker does not count that as arriving, steps back to
- * the take-off and re-leaps (WALKING at sample end; trace in the CSV,
- * near-diag-open-*-phase16).
+ * because {@code runUp} pulls its aligned run-up onto the seam's line before
+ * the stride's worth, so its phases sweep the press 0.30..0.45, a straight's
+ * 0.31..0.56. The {@code NEAR_LAND_*} constants of {@code ParkourReach} pin the
+ * worst come-down; a cross-axis entry carries further yet — the spec's W1 hedge
+ * trace, 0.074 past, on the floor. The table's status column carries a finding
+ * for W2 rather than an assertion: both open-diagonal families at phase 16
+ * stand inside the band but across the panel's south edge, the walker does not
+ * count that as arriving, steps back to the take-off and re-leaps (WALKING at
+ * sample end; trace in the CSV, near-diag-open-*-phase16).
  * </p>
  *
  * <p>
@@ -315,7 +314,7 @@ class ParkourReachIT {
 		CLIMB,
 		/**
 		 * Out of a rung of a ladder or vine column, from the hang: the body leaves from
-		 * the top rung, off the ground, as {@code PathWalker.climbTakeOff} presses it,
+		 * the top rung, off the ground, as {@code PathWalker.leapOffRungs} presses it,
 		 * and the landing is {@code dz} cells from the column.
 		 */
 		HANG,
@@ -610,7 +609,7 @@ class ParkourReachIT {
 	 * holding forward (and the sprint key as the pace asks) with the yaw aimed at
 	 * the landing, the jump held exactly while the body is still inside the
 	 * column's cell and cut the tick its feet leave it —
-	 * {@code PathWalker.climbTakeOff}'s press. The fixture is
+	 * {@code PathWalker.leapOffRungs}'s press. The fixture is
 	 * {@code PathWalkerIT.climbJumpOff} in the +z convention: a three-rung ladder
 	 * or vine column on a single pedestal against a wall stub, and a shelf over a
 	 * void whose top is the top rung's own level, one below it or two below it. The
@@ -812,7 +811,7 @@ class ParkourReachIT {
 				tick its body hangs at the top rung off the
 				ground: forward held, sprint as the pace asks, yaw aimed at the landing,
 				jump pressed fresh and held while the body's feet are inside the column's
-				cell, cut the tick they leave it (`PathWalker.climbTakeOff`). The run ends
+				cell, cut the tick they leave it (`PathWalker.leapOffRungs`). The run ends
 				on a settled footing past the column: the leap can graze the shelf's edge,
 				grounded a tick with its feet above the shelf's top, and spring onto it.
 
@@ -1186,7 +1185,7 @@ class ParkourReachIT {
 	// come-down on the panel - the deepest rides 0.0471 past the band's far edge
 	// onto the lip, stood there on 0.0029 of raw overlap the grip rule refuses, and
 	// none falls (NEAR_LAND_CARRY 0.05). The diagonals press 0.30..0.45 and no
-	// finer: lineUpYaw pulls an aligned run-up onto the seam's line before the
+	// finer: runUp pulls an aligned run-up onto the seam's line before the
 	// stride's worth is spent, so the press saturates there; straights sweep
 	// 0.31..0.56. W2's finding, recorded not asserted: both open-diagonal families
 	// at phase 16 (6 runs) come down inside the band but across the cell's south
@@ -1405,7 +1404,7 @@ class ParkourReachIT {
 				r -> r.aCase().name().replaceFirst("-phase\\d+$", ""), LinkedHashMap::new, Collectors.toList()));
 		for (var family : byFamily.entrySet()) {
 			var presses = family.getValue().stream().mapToDouble(NearRun::pressPast).summaryStatistics();
-			// The diagonals press 0.30..0.46 no finer: lineUpYaw pulls an aligned
+			// The diagonals press 0.30..0.46 no finer: runUp pulls an aligned
 			// run-up onto the seam's line well before it, so the press saturates near
 			// one tick past the stride's start. Straights, with no line-up to cross,
 			// sweep the stride itself.
