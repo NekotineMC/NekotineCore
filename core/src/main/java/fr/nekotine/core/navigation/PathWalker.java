@@ -181,8 +181,8 @@ import org.bukkit.inventory.EquipmentSlot;
  * run-up as in the air), presses jump once it stands on the ground at the
  * take-off level at least {@value #GAP_TAKEOFF} block past the take-off block's
  * centre along the gap's axis (sooner off a leaf's plate, see
- * {@link #seamTakeOffs}), up to the tick after the step that leaves the block,
- * on which a jump still takes, and reaches the landing only once landed in it
+ * {@link #seamTakeOffs}), up to the tick after the step that leaves the block
+ * at a straight gap, on which a jump still takes, and reaches the landing only once landed in it
  * (a {@link PathMove#PARKOUR} point is the same leap, off both axes or under a
  * low ceiling, and that hint is the only one the walker needs for a move its
  * own geometry does not tell it). A body that is there but still moving away
