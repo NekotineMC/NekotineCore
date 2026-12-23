@@ -4706,6 +4706,24 @@ class AStarSearchTest {
 	}
 
 	@Test
+	void aBodyThatHoppedBesideAPaneStaysOnThatSideOfIt() {
+		// Story 7.30, 111 12 188: the next pane has an arm to the west, the side the
+		// hop comes down on. The east side is free, but behind the panes.
+		var arm = new BlockModel.Footprint(0, 9 / 16.0, 0, 9 / 16.0);
+		var grid = windowJamb().post(3, 2, 1, arm).post(3, 3, 1, arm);
+		var edge = new Point(3, 2, 2);
+		var next = new Point(3, 2, 1);
+		assertTrue(hops(search(grid, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge), WINDOW_FROM, edge));
+		var result = search(grid, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, next);
+		assertFalse(result.reached(), "walked on through the pane: " + points(result));
+		var further = windowJamb().post(3, 2, 0, arm).post(3, 3, 0, arm);
+		assertTrue(search(further, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, next).reached());
+		result = search(further, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 0));
+		assertFalse(result.reached(), "walked on through the second pane: " + points(result));
+		assertTrue(search(grid, PathRule.ANY, Pace.FASTEST, edge, next).reached(), "the east side is not free");
+	}
+
+	@Test
 	void aDiagonalHopLandsBesideThePostsItFliesAlong() {
 		// Route (b): the same jump off both axes, onto the strip's far corner. The
 		// (2,1) corner beside the pane is landed on, and the arc comes down west of

@@ -126,6 +126,8 @@ class OneBlockLandingIT {
 	void everyOtherHopLands() throws Exception {
 		assertLands(List.of(new Course(Pace.FASTEST, 4, 0, 0, RunUp.LEVEL, After.AIR),
 				new Course(Pace.FASTEST, 4, 0, -1, RunUp.LEVEL, After.AIR),
+				// The body comes down on the take-off with little speed left (Story 7.30).
+				new Course(Pace.FASTEST, 4, 0, 0, RunUp.ONE_UP, After.AIR),
 				// The hop of 130 15 151, onto a slab, with air behind it.
 				new Course(Pace.FASTEST, 3, 0, 0.5, RunUp.LEVEL, After.AIR),
 				new Course(Pace.FASTEST, 2, 0, -1, RunUp.LEVEL, After.TURN),

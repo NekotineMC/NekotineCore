@@ -4279,6 +4279,9 @@ class PathWalkerTest {
 		body.at(0.5, 0, 2.5);
 		step(fastest);
 		body.at(0.5, 0, 2.85);
+		step(fastest);
+		assertHopKeys(0, false, true, movement(body.applied()));
+		body.at(0.5, 0, 3.15);
 		assertEquals(WalkStatus.WALKING, step(fastest));
 		assertHopKeys(0, true, true, movement(body.applied()));
 		// Control: no ceiling, a walking body jumps the same leap without sprint.
@@ -4311,6 +4314,9 @@ class PathWalkerTest {
 		body.at(0.5, 0, 2.5);
 		step(fastest);
 		body.at(0.5, 0, 2.85);
+		step(fastest);
+		assertHopKeys(0, false, true, movement(body.applied()));
+		body.at(0.5, 0, 3.15);
 		assertEquals(WalkStatus.WALKING, step(fastest));
 		assertHopKeys(0, true, true, movement(body.applied()));
 		blocked.clear();
@@ -5566,16 +5572,66 @@ class PathWalkerTest {
 		assertHopKeys(yawToAim(0.5, 3.5), false, true, movement(body.applied()));
 	}
 
-	/** Flies a sprint's leap from its press, 0.6 past the take-off, at z 0.5. */
+	@Test
+	void aBodyTooSlowForItsLeapRunsOnOverItsTakeOff() {
+		// Story 7.30: it turned on its take-off. The leap from its seam would come
+		// down 0.2 short, the one a tick later lands.
+		floor(0, 0, 0, 0);
+		floor(0, 4, 0, 5);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 4), Set.of(1)));
+		body.onGround = true;
+		body.at(0.5, 0, 0.78);
+		step(walker);
+		body.at(0.5, 0, 0.81);
+		step(walker);
+		assertHopKeys(0, false, true, movement(body.applied()));
+		body.at(0.5, 0, 0.954);
+		step(walker);
+		assertHopKeys(0, true, true, movement(body.applied()));
+	}
+
+	@Test
+	void aBodyWithNoFloorLeftToRunOnLeaps() {
+		floor(0, 0, 0, 0);
+		floor(0, 4, 0, 5);
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 4), Set.of(1)));
+		body.onGround = true;
+		body.at(0.5, 0, 1.17);
+		step(walker);
+		body.at(0.5, 0, 1.18);
+		step(walker);
+		assertHopKeys(0, true, true, movement(body.applied()));
+	}
+
+	@Test
+	void aBodyOffItsRowLinesUpWhereABlockStandsBesideTheGap() {
+		floor(0, 0, 0, 0);
+		floor(0, 2, 0, 3);
+		for (boolean blocked : List.of(false, true)) {
+			if (blocked) {
+				solid.add("1 0 1");
+			}
+			var walker = hopWalker(Pace.WALK, new Parkour(path(0, 0, 0, 0, 0, 2), Set.of()));
+			body.onGround = true;
+			body.at(0.8, 0, 0.6);
+			step(walker);
+			body.at(0.8, 0, 0.81);
+			step(walker);
+			assertHopKeys(blocked ? headingFrom(0.8, 0.81, 0.5, 0.8) : headingFrom(0.8, 0.81, 0.5, 2.5), !blocked,
+					false, movement(body.applied()));
+		}
+	}
+
+	/** Flies a sprint's leap from its press, 0.7 past the take-off, at z 0.5. */
 	private boolean brakesOnALandingAt(int z) {
 		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, z), Set.of(1)));
 		body.onGround = true;
-		body.at(0.5, 0, 1.1);
+		body.at(0.5, 0, 1.2);
 		step(walker);
 		assertTrue(movement(body.applied()).contains("jump true"), "the seam did not jump");
 		body.onGround = false;
 		boolean brakes = false;
-		double at = 1.1;
+		double at = 1.2;
 		double stride = 0.48;
 		double y = 0;
 		for (double rise = 0.42; y + rise > 0; rise = (rise - 0.08) * 0.98) {
