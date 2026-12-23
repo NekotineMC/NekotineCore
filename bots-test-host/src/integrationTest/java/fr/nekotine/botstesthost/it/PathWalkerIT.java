@@ -1532,6 +1532,41 @@ class PathWalkerIT {
 		assertTrue(vanilla.jumps() >= 1, "walked up a full block at the vanilla step height");
 	}
 
+	/** The corridor narrowed to {@code block} at dz 0, a level up from dz 1 on. */
+	private static Consumer<Structure> stepOver(BlockData block, boolean carpeted) {
+		return s -> {
+			s.fill(-1, FEET_Y, 0, -1, FEET_Y + 2, 0).fill(1, FEET_Y, 0, 1, FEET_Y + 2, 0).fill(-1, FEET_Y, 1, 1, FEET_Y,
+					9);
+			place(s, 0, FEET_Y, 0, block);
+			if (carpeted) {
+				place(s, 0, FEET_Y + 1, 0, Material.WHITE_CARPET.createBlockData());
+			}
+		};
+	}
+
+	@Test
+	void aPanelsTopIsClimbedWhereTheFloorUnderItIsOpenToo() throws Exception {
+		for (var facing : List.of(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST)) {
+			var trapdoor = (TrapDoor) Material.OAK_TRAPDOOR.createBlockData();
+			trapdoor.setFacing(facing);
+			trapdoor.setOpen(true);
+			var tall = corridorWalk(stepOver(trapdoor, false), 1.1, 6, FEET_Y + 1).getFirst();
+			assertEquals(0, tall.jumps(), "jumped onto a trapdoor facing " + facing);
+			var vanilla = corridorWalk(stepOver(trapdoor, false), AStarPathFinder.VANILLA_STEP_HEIGHT, 6, FEET_Y + 1)
+					.getFirst();
+			assertEquals(1, vanilla.jumps(), "not jumped onto a trapdoor facing " + facing);
+		}
+	}
+
+	@Test
+	void aCarpetOnScaffoldingIsWalkedOver() throws Exception {
+		var scaffolding = (Scaffolding) Material.SCAFFOLDING.createBlockData();
+		scaffolding.setBottom(false);
+		for (double step : new double[]{1.1, AStarPathFinder.VANILLA_STEP_HEIGHT}) {
+			corridorWalk(stepOver(scaffolding, true), step, 6, FEET_Y + 1);
+		}
+	}
+
 	// Story 7.9: sneak-height gaps.
 
 	/**

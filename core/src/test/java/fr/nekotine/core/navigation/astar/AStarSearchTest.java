@@ -125,6 +125,7 @@ class AStarSearchTest {
 				for (int y = y1; y <= y2; y++) {
 					for (int z = z1; z <= z2; z++) {
 						cells.put(AStarSearch.key(x, y, z), cell);
+						footprints.remove(AStarSearch.key(x, y, z));
 					}
 				}
 			}
@@ -1367,12 +1368,14 @@ class AStarSearchTest {
 	@Test
 	void anOpenTrapdoorLeafIsAFloorCrossedOnlyAlongItsFreeFaces() {
 		var trapdoor = BlockModelTest.OPEN_TRAPDOOR_WEST;
-		// Along x, through its west face: no way.
+		// Along x, never through its west face: over its top (Story 7.29).
 		var alongX = new Grid(4, 0).shape(trapdoor, 2, 1, 0);
-		assertFalse(search(alongX, PathRule.ANY, new Point(0, 1, 0), new Point(4, 1, 0)).reached(),
-				"crossed through the west face");
-		assertFalse(search(alongX, PathRule.ANY, new Point(2, 1, 0), new Point(0, 1, 0)).reached(),
-				"left through the west face");
+		for (var ends : List.of(List.of(new Point(0, 1, 0), new Point(4, 1, 0)),
+				List.of(new Point(2, 1, 0), new Point(0, 1, 0)))) {
+			var over = search(alongX, PathRule.ANY, ends.getFirst(), ends.getLast());
+			assertTrue(points(over).contains(new Point(2, 2, 0)), "not over the top: " + points(over));
+			assertCrossedOnlyThrough(over, new Point(2, 1, 0), BlockModel.WEST);
+		}
 		assertTrue(search(alongX, PathRule.ANY, new Point(2, 1, 0), new Point(4, 1, 0)).reached(),
 				"not left through the east face");
 		// Along z: through.
@@ -4205,7 +4208,7 @@ class AStarSearchTest {
 		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_WEST)) {
 			for (var pace : Pace.values()) {
 				var result = search(pond(leaf), PathRule.ANY, pace, POND_FROM, POND_LANDING);
-				assertFalse(result.reached(),
+				assertFalse(hops(result, POND_FROM, POND_LANDING),
 						"jumped onto " + leaf + " at " + pace + ": " + points(result) + " " + List.of(result.moves()));
 			}
 		}
@@ -6571,5 +6574,220 @@ class AStarSearchTest {
 		assertEquals(List.of(west, new Point(171, 15, 157), new Point(172, 9, 157), carpet),
 				points(throughTheHatch(Pace.SPRINT, west, carpet)));
 		assertEquals(List.of(south, new Point(172, 9, 159), carpet), points(throughTheHatch(Pace.WALK, south, carpet)));
+	}
+
+	// Story 7.29: only what a body can do, and all of it.
+
+	/**
+	 * A 1-wide lane along x: {@code takeOff} under feet at y 2, a hole of 2 columns
+	 * with no bottom, or with water just under the feet, then stairs one level up,
+	 * met from their side.
+	 */
+	private static Grid risingHop(List<BoundingBox> takeOff, boolean wet) {
+		var sideways = List.of(new BoundingBox(0, 0, 0, 1, 0.5, 1), new BoundingBox(0, 0.5, 0, 1, 1, 0.5));
+		var grid = new Grid(3, 0).set(Cell.OPEN, 1, 0, 0, 3, 0, 0).shape(takeOff, 0, 1, 0).shape(sideways, 3, 2, 0);
+		return wet ? grid.set(Cell.LIQUID, 1, 1, 0, 2, 1, 0) : grid;
+	}
+
+	@Test
+	void aRiseIsCountedToTheTopTheBodyMustClear() {
+		var from = new Point(0, 2, 0);
+		var to = new Point(3, 3, 0);
+		for (var wet : List.of(false, true)) {
+			for (var pace : SPRINTS) {
+				assertHop(false, risingHop(BlockModelTest.BOTTOM_SLAB, wet), pace, 0.6, from, to,
+						"1.5 blocks up off a slab, wet " + wet);
+				assertHop(true, risingHop(BlockModelTest.FULL, wet), pace, 0.6, from, to,
+						"1 block up off a block, wet " + wet);
+			}
+		}
+	}
+
+	@Test
+	void aPanelsTopIsNoPlaceToStandUnderAPanelOnTheSameFace() {
+		var from = new Point(0, 2, 0);
+		var end = new Point(3, 2, 0);
+		for (int level = 2; level <= 3; level++) {
+			var blocked = new Grid(3, 0).set(Cell.OPEN, 1, 0, 0, 3, 0, 0).solid(0, 1, 0, 0, 1, 0);
+			for (int x = 1; x <= 3; x++) {
+				blocked.shape(LEAF_SOUTH, x, 1, 0);
+			}
+			assertTrue(search(blocked, PathRule.ANY, from, end).reached(), "the row of panels was not walked");
+			blocked.shape(LEAF_SOUTH, 3, level, 0);
+			for (var pace : Pace.values()) {
+				var result = search(blocked, PathRule.ANY, pace, from, end);
+				assertFalse(result.reached(), "stood in a panel at y " + level + ": " + points(result));
+			}
+			blocked.shape(LEAF_NORTH, 3, level, 0);
+			assertTrue(search(blocked, PathRule.ANY, from, end).reached(), "no room beside the opposite panel");
+		}
+	}
+
+	/**
+	 * Two banks along z with one empty column between them, the south bank ending
+	 * on a panel against its cell's west face, and nothing west of them.
+	 */
+	private static Grid besideTheHop(boolean wet) {
+		return new Grid(2, 4).set(Cell.OPEN, 0, 0, 0, 2, 0, 4).solid(1, 1, 0, 1, 1, 0).shape(LEAF_WEST, 1, 1, 1)
+				.set(wet ? Cell.LIQUID : Cell.OPEN, 1, 1, 2, 1, 1, 2).solid(1, 1, 3, 1, 1, 4);
+	}
+
+	@Test
+	void aHopOffOrOntoASidePanelNeedsTheRoomItHangsOver() {
+		var plate = new Point(1, 2, 1);
+		var block = new Point(1, 2, 3);
+		for (var wet : List.of(false, true)) {
+			for (var ends : List.of(List.of(plate, block), List.of(block, plate))) {
+				var from = ends.getFirst();
+				var to = ends.getLast();
+				var where = from + " -> " + to + ", wet " + wet;
+				assertHop(true, besideTheHop(wet), Pace.FASTEST, 0.6, from, to, "nothing beside, " + where);
+				for (int level = 2; level <= 4; level++) {
+					assertHop(false, besideTheHop(wet).shape(LEAF_NORTH, 0, level, 2), Pace.FASTEST, 0.6, from, to,
+							"a panel across, " + where);
+					assertHop(false, besideTheHop(wet).solid(0, level, 2, 0, level, 2), Pace.FASTEST, 0.6, from, to,
+							"a block, " + where);
+					assertHop(true, besideTheHop(wet).shape(LEAF_WEST, 0, level, 2), Pace.FASTEST, 0.6, from, to,
+							"a panel out of reach, " + where);
+					assertHop(true, besideTheHop(wet).solid(2, level, 2, 2, level, 2), Pace.FASTEST, 0.6, from, to,
+							"a block on the other side, " + where);
+				}
+				// A wall along both holds the body off it, over the panel's inner side.
+				assertHop(true, besideTheHop(wet).solid(0, 2, 1, 0, 3, 2), Pace.FASTEST, 0.6, from, to,
+						"a wall along, " + where);
+			}
+		}
+	}
+
+	@Test
+	void aHopDownOntoASidePanelNeedsTheRoomItHangsOverThere() {
+		var from = new Point(1, 3, 3);
+		var to = new Point(1, 2, 1);
+		for (var wet : List.of(false, true)) {
+			var free = besideTheHop(wet).solid(1, 2, 3, 1, 2, 4);
+			assertHop(true, free, Pace.FASTEST, 0.6, from, to, "down onto a side panel, wet " + wet);
+			assertHop(false, free.solid(0, 2, 2, 0, 2, 2), Pace.FASTEST, 0.6, from, to,
+					"down past a block beside, wet " + wet);
+		}
+	}
+
+	@Test
+	void aPanelsTopIsSteppedOntoWhereTheFloorUnderItIsOpenToo() {
+		var from = new Point(0, 1, 0);
+		var to = new Point(3, 2, 0);
+		var far = new Grid(3, 0).shape(LEAF_EAST, 2, 1, 0).solid(3, 1, 0, 3, 1, 0);
+		var result = search(far, WHOLE_STEP, from, to);
+		assertEquals(List.of(from, new Point(1, 1, 0), new Point(2, 2, 0), to), points(result));
+		assertEquals(3, result.cost(), 1e-9, "the step was not walked");
+		// Both are offered: the floor under a panel along the way is still walked.
+		var along = new Grid(3, 0).shape(LEAF_NORTH, 2, 1, 0);
+		assertEquals(4, points(search(along, WHOLE_STEP, from, new Point(3, 1, 0))).size());
+		assertTrue(search(along, WHOLE_STEP, from, new Point(2, 2, 0)).reached(), "the side panel's top not offered");
+	}
+
+	@Test
+	void aDiagonalNeedsAPanelOnTheSideItCrosses() {
+		// South-east, between a cell at (1, 1) and one at (2, 2), over a floor 1 lower.
+		var from = new Point(1, 2, 1);
+		for (int rise = 0; rise <= 1; rise++) {
+			var to = new Point(2, 2 + rise, 2);
+			for (var step : List.of(0.6, WHOLE_STEP)) {
+				for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+					for (var leaf : List.of(LEAF_NORTH, LEAF_WEST, LEAF_EAST, LEAF_SOUTH)) {
+						boolean ahead = leaf == LEAF_EAST || leaf == LEAF_SOUTH;
+						var off = new Grid(3, 3).shape(leaf, 1, 1, 1).solid(2, 1, 2, 2, 1 + rise, 2);
+						assertCrossedOnFoot(ahead, off, pace, step, from, to, "off " + leaf + ", rise " + rise);
+						var onto = new Grid(3, 3).solid(1, 1, 1, 1, 1, 1).shape(leaf, 2, 1 + rise, 2);
+						assertCrossedOnFoot(!ahead, onto, pace, step, from, to, "onto " + leaf + ", rise " + rise);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Asserts whether that diagonal is walked or stepped up: a hop is no part of
+	 * it.
+	 */
+	private static void assertCrossedOnFoot(boolean offered, Grid grid, Pace pace, double step, Point from, Point to,
+			String what) {
+		var result = search(grid, pace, step, from, to);
+		assertEquals(offered, hops(result, from, to) && result.moves()[1] != PathMove.PARKOUR,
+				what + " at " + pace + ", step " + step + ": " + points(result) + " " + List.of(result.moves()));
+	}
+
+	@Test
+	void aStepIsNotWalkedOffAPanelBehindTheBody() {
+		var from = new Point(0, 2, 1);
+		var to = new Point(0, 3, 2);
+		for (var leaf : List.of(LEAF_NORTH, LEAF_EAST, LEAF_SOUTH)) {
+			var grid = new Grid(0, 2).shape(leaf, 0, 1, 1).solid(0, 1, 2, 0, 2, 2);
+			assertHop(leaf != LEAF_NORTH, grid, Pace.WALK, WHOLE_STEP, from, to, "a step off " + leaf);
+			assertHop(true, grid, Pace.WALK, 0.6, from, to, "a jump off " + leaf);
+		}
+	}
+
+	@Test
+	void aPlainGapJumpIsChargedForTheRunUpANearPanelTakesAway() {
+		// Story 7.22's courses: off a near panel a sprint over 3 columns falls short,
+		// and over 2 onto one block up; Solar Industries' walk over 1, one block down.
+		for (var leaf : List.of(LEAF_NORTH, LEAF_SOUTH)) {
+			boolean ahead = leaf == LEAF_SOUTH;
+			assertHop(ahead, offAPanel(leaf, 3, 0), Pace.FASTEST, WHOLE_STEP, PLATE_FROM, new Point(0, 5, 4),
+					"3 columns off " + leaf);
+			assertHop(ahead, offAPanel(leaf, 2, 1), Pace.FASTEST, WHOLE_STEP, PLATE_FROM, new Point(0, 6, 3),
+					"2 columns and up off " + leaf);
+			assertHop(ahead, offAPanel(leaf, 1, -1), Pace.WALK, WHOLE_STEP, PLATE_FROM, new Point(0, 4, 2),
+					"1 column and down off " + leaf);
+			assertHop(true, offAPanel(leaf, 1, -1), Pace.FASTEST, WHOLE_STEP, PLATE_FROM, new Point(0, 4, 2),
+					"1 column and down off " + leaf);
+		}
+	}
+
+	/** {@link #plateOverShaft} the other way: off the leaf, onto a full block. */
+	private static Grid offAPanel(List<BoundingBox> leaf, int n, int dy) {
+		int z = n + 1;
+		return new Grid(0, 0, 0, 0, z).set(Cell.OPEN, 0, 0, 0, 0, 0, z).shape(leaf, 0, 4, 0).solid(0, 4 + dy, z, 0,
+				4 + dy, z);
+	}
+
+	@Test
+	void aLadderIsNotEnteredFromAPanelOnItsOwnFace() {
+		var from = new Point(2, 2, 0);
+		var rung = new Point(1, 2, 0);
+		var ledge = new Point(1, 4, 1);
+		for (var leaf : List.of(LEAF_WEST, LEAF_NORTH)) {
+			var west = new Grid(2, 1).ladder(1, 1, 5, 0, BlockModel.WEST);
+			var north = new Grid(2, 1);
+			for (int y = 1; y <= 5; y++) {
+				north.shape(LEAF_NORTH, 1, y, 0).climb(1, y, 0, 1, y, 0);
+				north.presses.put(AStarSearch.key(1, y, 0), BlockModel.NORTH);
+			}
+			for (var grid : List.of(west, north)) {
+				grid.shape(leaf, 2, 1, 0).solid(1, 1, 1, 1, 3, 1);
+				var result = search(grid, WHOLE_STEP, from, ledge);
+				assertTrue(result.reached(), "the ledge was not climbed to: " + points(result));
+				assertEquals(grid == west || leaf == LEAF_WEST, hops(result, from, rung),
+						(grid == west ? "a west" : "a north") + " ladder off " + leaf + ": " + points(result));
+			}
+		}
+	}
+
+	@Test
+	void aHopIsChargedTheWayToABlockNarrowerThanItsCell() {
+		// Solar Industries' flower pot at 108 11 169, 3 columns from its panel.
+		var pot = List.of(new BoundingBox(5 / 16.0, 0, 5 / 16.0, 11 / 16.0, 6 / 16.0, 11 / 16.0));
+		assertHop(false, offAPanel(LEAF_NORTH, 2, 1).shape(pot, 0, 5, 3), Pace.FASTEST, WHOLE_STEP, PLATE_FROM,
+				new Point(0, 6, 3), "2 columns off a near panel");
+		assertHop(true, offAPanel(LEAF_NORTH, 1, 1).shape(pot, 0, 5, 2), Pace.FASTEST, WHOLE_STEP, PLATE_FROM,
+				new Point(0, 6, 2), "1 column off a near panel");
+		for (var wet : List.of(false, true)) {
+			assertHop(true, plateOverShaft(2, 0, pot, wet), Pace.FASTEST, WHOLE_STEP, PLATE_FROM, new Point(0, 5, 3),
+					"2 columns, wet " + wet);
+		}
+		assertHop(false, plateOverShaft(3, 0, pot, false), Pace.FASTEST, WHOLE_STEP, PLATE_FROM, new Point(0, 5, 4),
+				"3 columns");
+		assertHop(true, plateOverShaft(3, 0, BlockModelTest.FULL, false), Pace.FASTEST, WHOLE_STEP, PLATE_FROM,
+				new Point(0, 5, 4), "3 columns onto a full block");
 	}
 }

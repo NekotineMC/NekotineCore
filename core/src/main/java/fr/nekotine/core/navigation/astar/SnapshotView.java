@@ -9,6 +9,7 @@ import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.type.MossyCarpet;
 
 /**
  * The blocks of a box of a world, read from chunk snapshots taken on the main
@@ -111,7 +112,8 @@ final class SnapshotView implements BlockView, CellGrid {
 	@Override
 	public BlockModel.Footprint footprint(int x, int y, int z) {
 		var data = getBlockData(x, y, z);
-		if (data == null) {
+		// The very constant: a panel or scaffolding under a carpet, see #reading.
+		if (data == null || reading(x, y, z) == Reading.FULL_FLOOR) {
 			return BlockModel.Footprint.FULL;
 		}
 		return footprints.computeIfAbsent(data, d -> {
@@ -141,15 +143,38 @@ final class SnapshotView implements BlockView, CellGrid {
 	}
 
 	/**
-	 * @return the block at that position as {@link BlockModel} reads it, each
-	 *         distinct block state read once
+	 * @return the block at that position as {@link BlockModel} reads it, but for a
+	 *         carpet on something other than a floor, which reads open there: a
+	 *         body under it is lifted onto it by its step height (Story 7.29). On a
+	 *         scaffolding block or an open trapdoor, which hold a body, the two are
+	 *         one full floor; on anything else the carpet blocks.
 	 */
 	Reading reading(int x, int y, int z) {
-		var data = getBlockData(x, y, z);
-		if (data == null) {
-			return Reading.BLOCKED;
+		var reading = ownReading(x, y, z);
+		if (carpet(x, y, z)) {
+			var under = ownReading(x, y - 1, z).kind();
+			return under == Kind.FLOOR || under == Kind.SCAFFOLD || under == Kind.EDGE && !climbable(x, y - 1, z)
+					? reading
+					: Reading.BLOCKED;
 		}
-		return readings.computeIfAbsent(data, d -> BlockModel.read(d, world));
+		boolean holds = reading.kind() == Kind.SCAFFOLD || reading.kind() == Kind.EDGE && !climbable(x, y, z);
+		return holds && carpet(x, y + 1, z) ? Reading.FULL_FLOOR : reading;
+	}
+
+	/** Each distinct block state is read once. */
+	private Reading ownReading(int x, int y, int z) {
+		var data = getBlockData(x, y, z);
+		return data == null ? Reading.BLOCKED : readings.computeIfAbsent(data, d -> BlockModel.read(d, world));
+	}
+
+	private boolean carpet(int x, int y, int z) {
+		var data = getBlockData(x, y, z);
+		if (data instanceof MossyCarpet moss) {
+			// What grows up the walls beside it is not solid.
+			return moss.isBottom();
+		}
+		return data != null
+				&& (Tag.WOOL_CARPETS.isTagged(data.getMaterial()) || data.getMaterial() == Material.MOSS_CARPET);
 	}
 
 	/** @return the search's cell for a {@link BlockModel} kind */

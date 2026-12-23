@@ -50,6 +50,7 @@ import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Ladder;
+import org.bukkit.block.data.type.MossyCarpet;
 import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
@@ -2716,6 +2717,108 @@ class PathFinderIT {
 		} finally {
 			fallDamage(was);
 			clear(structure);
+		}
+	}
+
+	// Story 7.29: a carpet is no air at head height.
+
+	/**
+	 * A closed 1-wide corridor along z, blocked but for {@code under} at dz 0 with
+	 * a carpet on it.
+	 */
+	private static PathResult underACarpet(Structure structure, BlockData under, Material carpet) throws Exception {
+		return find(structure, s -> {
+			s.fill(-1, FEET_Y, -7, -1, FEET_Y + 2, 7).fill(1, FEET_Y, -7, 1, FEET_Y + 2, 7)
+					.fill(0, FEET_Y, -7, 0, FEET_Y + 2, -7).fill(0, FEET_Y, 7, 0, FEET_Y + 2, 7);
+			place(s, 0, FEET_Y, 0, under);
+			place(s, 0, FEET_Y + 1, 0, carpet.createBlockData());
+		}, 0, -5, 0, 5, PathRule.ANY).result();
+	}
+
+	@Test
+	void noBodyPassesUnderACarpet() throws Exception {
+		var structure = structure();
+		try {
+			for (var carpet : List.of(Material.WHITE_CARPET, Material.MOSS_CARPET)) {
+				assertFalse(underACarpet(structure, Material.TRIPWIRE.createBlockData(), carpet).canReachFinalPoint(),
+						"passed under a carpet on tripwire");
+				clear(structure);
+				var trapdoor = (TrapDoor) Material.OAK_TRAPDOOR.createBlockData();
+				trapdoor.setFacing(BlockFace.EAST);
+				trapdoor.setOpen(true);
+				var scaffolding = (Scaffolding) Material.SCAFFOLDING.createBlockData();
+				scaffolding.setBottom(false);
+				for (var under : List.of(trapdoor, scaffolding)) {
+					var path = underACarpet(structure, under, carpet);
+					assertTrue(path.canReachFinalPoint(), "not over " + under + ": " + points(path));
+					assertTrue(points(path).contains(point(structure, 0, FEET_Y + 1, 0)),
+							"not over " + under + ": " + points(path));
+					clear(structure);
+				}
+			}
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aCarpetOverBarsClosesTheWayBesideThem() throws Exception {
+		for (var carpeted : List.of(false, true)) {
+			var structure = structure();
+			try {
+				var path = findAt(structure, s -> {
+					s.fill(-4, FEET_Y - 1, -1, 4, FEET_Y - 1, 0).fill(-4, FEET_Y, -1, 4, FEET_Y + 2, -1);
+					var bars = (MultipleFacing) Material.IRON_BARS.createBlockData();
+					bars.setFace(BlockFace.NORTH, true);
+					place(s, 0, FEET_Y, 0, bars);
+					if (carpeted) {
+						place(s, 0, FEET_Y + 1, 0, Material.WHITE_CARPET.createBlockData());
+					}
+				}, -3, 0, 3, FEET_Y, 0, Pace.WALK);
+				assertEquals(!carpeted, path.canReachFinalPoint(), "carpeted " + carpeted + ": " + points(path));
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
+	void theMossGrownUpAWallIsWalkedThrough() throws Exception {
+		var structure = structure();
+		try {
+			var grown = (MossyCarpet) Material.PALE_MOSS_CARPET.createBlockData();
+			grown.setBottom(false);
+			var path = find(structure, s -> {
+				s.fill(-1, FEET_Y, -7, -1, FEET_Y + 2, 7).fill(1, FEET_Y, -7, 1, FEET_Y + 2, 7);
+				place(s, 0, FEET_Y, 0, Material.PALE_MOSS_CARPET.createBlockData());
+				place(s, 0, FEET_Y + 1, 0, grown);
+			}, 0, -5, 0, 5, PathRule.ANY).result();
+			assertTrue(points(path).contains(point(structure, 0, FEET_Y, 0)), "not through: " + points(path));
+			assertTrue(path.canReachFinalPoint(), "not reached: " + points(path));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	@Test
+	void aCarpetedPanelIsLandedOnLikeAFullBlock() throws Exception {
+		for (var carpeted : List.of(false, true)) {
+			var structure = structure();
+			try {
+				var path = findAt(structure, s -> {
+					s.fill(0, FLOOR_Y, -10, 0, FLOOR_Y, -1);
+					var farPanel = (TrapDoor) Material.OAK_TRAPDOOR.createBlockData();
+					farPanel.setFacing(BlockFace.NORTH);
+					farPanel.setOpen(true);
+					place(s, 0, FLOOR_Y, 3, farPanel);
+					if (carpeted) {
+						place(s, 0, FEET_Y, 3, Material.WHITE_CARPET.createBlockData());
+					}
+				}, 0, -5, 0, FEET_Y, 3, Pace.FASTEST);
+				assertEquals(carpeted, path.canReachFinalPoint(), "carpeted " + carpeted + ": " + points(path));
+			} finally {
+				clear(structure);
+			}
 		}
 	}
 }
