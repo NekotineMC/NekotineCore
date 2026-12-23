@@ -6485,7 +6485,6 @@ class AStarSearchTest {
 		assertEquals(List.of(expected.moves()), List.of(actual.moves()), message);
 		assertEquals(expected.reached(), actual.reached(), message);
 		assertEquals(expected.cost(), actual.cost(), 0, message);
-		assertEquals(expected.expanded(), actual.expanded(), message);
 	}
 
 	@Test
@@ -6497,8 +6496,11 @@ class AStarSearchTest {
 			var stopped = search(chasm(), PathRule.ANY, pace, DEEP, from, to);
 			assertFalse(stopped.reached(), "crossed the chasm: " + points(stopped));
 			assertEquals(new Point(2, 9, 0), last(stopped), "not on the rim: " + points(stopped));
-			assertSameAnswer(search(chasm(), PathRule.ANY, pace, AStarSearch.MAX_DROP, from, to), stopped,
-					"not the answer where falls do damage, at " + pace);
+			var harmful = search(chasm(), PathRule.ANY, pace, AStarSearch.MAX_DROP, from, to);
+			assertSameAnswer(harmful, stopped, "not the answer where falls do damage, at " + pace);
+			// Both searches count: the ledge's 3 cells and the pit's 7, then the ledge's.
+			assertEquals(3, harmful.expanded(), "the ledge, at " + pace);
+			assertEquals(10 + 3, stopped.expanded(), "both searches, at " + pace);
 			// A ladder up the far wall makes the same goal worth the drop.
 			var climbed = search(chasm().ladder(9, 1, 8, 0, BlockModel.EAST), PathRule.ANY, pace, DEEP, from, to);
 			assertTrue(climbed.reached(), "the ladder is not used: " + points(climbed));
