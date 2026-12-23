@@ -8,6 +8,7 @@ import fr.nekotine.core.navigation.PathRule;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
+import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
@@ -19,8 +20,9 @@ import org.bukkit.plugin.Plugin;
  * <p>
  * {@link #find} snapshots, on the main thread, the loaded chunks over the box
  * of {@code from} and {@code to} widened by a margin on every side, and always
- * by at least 4 blocks below and 2 above so floors and heads near both ends are
- * covered (clamped to the world height); it never loads a chunk, and blocks
+ * by at least one block more than the deepest drop below (4 blocks, 17 where
+ * the world does no fall damage) and 2 above so floors and heads near both ends
+ * are covered (clamped to the world height); it never loads a chunk, and blocks
  * outside the box or in an unloaded chunk are impassable. The search then runs
  * on a Bukkit async task, calling the rule there with the snapshot's view only,
  * and the future completes on the main thread in a later tick. A failed search
@@ -39,12 +41,14 @@ import org.bukkit.plugin.Plugin;
  * body stands on one). 8-way walks, steps one level up and drops of up to 3
  * blocks, straight or diagonal (a diagonal only when both sides are clear at
  * every level the body passes through, and never into or out of a door or an
- * edge cell); a rise within the body's step height (the search's, see
- * {@link #find(Location, Location, PathRule, Pace, double)}, otherwise
- * {@link #VANILLA_STEP_HEIGHT}) is walked and costs a walk, a higher one up to
- * {@link BlockModel#JUMP_RISE} is jumped, and axis-aligned jumps over gaps of 1
- * to 3 blocks with no floor and a clear arc (up to 2 onto a block one level up,
- * up to 3 onto one up to 3 levels lower; hinted
+ * edge cell); where the world's {@link GameRules#FALL_DAMAGE} rule is off when
+ * the search is asked for, drops go down to 16 blocks (Story 7.19), jumps
+ * landing no lower than elsewhere; a rise within the body's step height (the
+ * search's, see {@link #find(Location, Location, PathRule, Pace, double)},
+ * otherwise {@link #VANILLA_STEP_HEIGHT}) is walked and costs a walk, a higher
+ * one up to {@link BlockModel#JUMP_RISE} is jumped, and axis-aligned jumps over
+ * gaps of 1 to 3 blocks with no floor and a clear arc (up to 2 onto a block one
+ * level up, up to 3 onto one up to 3 levels lower; hinted
  * {@link fr.nekotine.core.navigation.PathMove#GAP_JUMP}). So diagonal steps and
  * drops only take outside corners (a lone block, a ledge's corner); onto a wide
  * step or off a straight ledge the path zigzags. A diagonal step also needs the
@@ -69,17 +73,17 @@ import org.bukkit.plugin.Plugin;
  * head-hitter; lava, bubble columns and the other blocked liquids, fences,
  * walls and hazards block — water alone is crossed, swum at its surface. A
  * start or goal inside a non-passable block (a slab, a dirt path) counts from
- * the block above; one in the air, from the first floor up to 3 blocks below;
+ * the block above; one in the air, from the first floor no deeper than a drop;
  * one standing in the gap beside a post, from the column its box reaches beside
  * it; one whose feet block is climbable (a ladder or vine) settles down its
  * column to the first block with a floor below, then drops as in the air. The
  * snapshot reaches only {@link Math#max(int, int) max}(margin, 4) blocks below
- * the lower end, so a ladder taller than that leaves the path partial. The
- * rule's {@link PathRule#passage} overrides are honoured inside the snapshot
- * (outside it, blocks stay impassable and the rule is not asked). Results are
- * {@link HintedPathResult}s and {@link SearchStats} (the nodes the search
- * expanded and the cost of the returned path). Each search is for a
- * {@link Pace} ({@link Pace#WALK} for
+ * the lower end (17 for 4 where falls do no damage), so a ladder taller than
+ * that leaves the path partial. The rule's {@link PathRule#passage} overrides
+ * are honoured inside the snapshot (outside it, blocks stay impassable and the
+ * rule is not asked). Results are {@link HintedPathResult}s and
+ * {@link SearchStats} (the nodes the search expanded and the cost of the
+ * returned path). Each search is for a {@link Pace} ({@link Pace#WALK} for
  * {@link #find(Location, Location, PathRule)}): at {@link Pace#WALK} it only
  * jumps 1-block gaps, which need no sprint, and at the other paces every gap;
  * move costs are travel times at that pace (walking one block costs 1), so the
@@ -194,17 +198,21 @@ public final class AStarPathFinder implements PathFinder {
 		int tx = to.getBlockX();
 		int ty = to.getBlockY();
 		int tz = to.getBlockZ();
-		var view = SnapshotView.take(world, Math.min(fx, tx) - margin,
-				Math.min(fy, ty) - Math.max(margin, AStarSearch.MAX_DROP + 1), Math.min(fz, tz) - margin,
-				Math.max(fx, tx) + margin, Math.max(fy, ty) + Math.max(margin, 2), Math.max(fz, tz) + margin);
+		// An unset rule is on, as vanilla's is.
+		int maxDrop = Boolean.FALSE.equals(world.getGameRuleValue(GameRules.FALL_DAMAGE))
+				? AStarSearch.MAX_HARMLESS_DROP
+				: AStarSearch.MAX_DROP;
+		var view = SnapshotView.take(world, Math.min(fx, tx) - margin, Math.min(fy, ty) - Math.max(margin, maxDrop + 1),
+				Math.min(fz, tz) - margin, Math.max(fx, tx) + margin, Math.max(fy, ty) + Math.max(margin, 2),
+				Math.max(fz, tz) + margin);
 		var future = new CompletableFuture<PathResult>();
 		var scheduler = plugin.getServer().getScheduler();
 		Runnable search = () -> {
 			PathResult result = null;
 			Throwable error = null;
 			try {
-				result = new AStarPath(world, AStarSearch.search(view, view, rule, pace, stepHeight, from.getX(),
-						from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), nodeBudget));
+				result = new AStarPath(world, AStarSearch.search(view, view, rule, pace, stepHeight, maxDrop,
+						from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), nodeBudget));
 			} catch (Throwable t) {
 				error = t;
 				plugin.getLogger().log(Level.WARNING, "path search from " + fx + " " + fy + " " + fz + " to " + tx + " "
