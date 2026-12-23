@@ -40,3 +40,12 @@ Utility library for PaperMC plugins (French README and Javadoc), consumed as sou
 - French and English are used interchangeably — either is fine; don't translate existing text.
 
 <!-- /bmad:context -->
+
+## Code style
+
+- Keep the number of hops low: a reader follows a behaviour from top to bottom in one place, starting at its entry point (event handler, tick, command). Guard clauses with early return first, then the action inline.
+- Don't extract a function that is called only once; write the code where it is used, with a short `// SECTION` label if the method gets long. Extract only when at least two places call it, when its name is a game or domain concept that other classes use (e.g. `thiefLeaveMap`), or when a framework or API requires it (overrides, hooks, callbacks).
+- Exception: when one tick chooses between several distinct behaviours (walk, gap jump, climb, swim), give each its own method, even if called once. Each must read top to bottom.
+- No interface with a single implementation, no wrapper that only forwards calls and no dispatch layer, unless there is a concrete need today.
+- Choose names good enough that the code needs no documentation. Comment only what the code cannot say: an external fact or measured value, a workaround and its link, a threading or ordering constraint, the reason behind a surprising choice.
+- Apply this to the code you write or modify; don't refactor unrelated existing code. Before finishing, reread your diff: inline the single-use private functions it adds that don't meet these criteria, and delete the comments it adds that repeat the code.
