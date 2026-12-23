@@ -225,6 +225,11 @@ public interface Bot {
 	 * the item). One-shot; the server ignores it with an empty hand. Sends no
 	 * swing.
 	 *
+	 * <p>
+	 * As for a player, Paper drops the clicks past 9 in 300 ms of real time,
+	 * {@link #useItemOn} included ({@code spam-limiter.incoming-packet-threshold}).
+	 * A server ticking faster than 20 TPS reaches that in fewer game seconds.
+	 *
 	 * @param hand
 	 *            {@link EquipmentSlot#HAND} or {@link EquipmentSlot#OFF_HAND}
 	 * @throws IllegalArgumentException
@@ -236,7 +241,7 @@ public interface Bot {
 	 * Right-clicks {@code face} of {@code block}, at the centre of that face, with
 	 * the item in {@code hand} (fires {@code PlayerInteractEvent} with
 	 * {@code RIGHT_CLICK_BLOCK}, then uses the block or places the item). One-shot.
-	 * Sends no swing.
+	 * Sends no swing. Limited together with {@link #useItem}.
 	 *
 	 * @param hand
 	 *            {@link EquipmentSlot#HAND} or {@link EquipmentSlot#OFF_HAND}

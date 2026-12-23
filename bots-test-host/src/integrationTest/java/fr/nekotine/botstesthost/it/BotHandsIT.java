@@ -28,6 +28,7 @@ import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.internal.BotBody;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
+import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -64,6 +65,13 @@ class BotHandsIT {
 
 	/** The entity interact events one interact packet fires, in order. */
 	private static final List<String> INTERACT_EVENTS = List.of("PlayerInteractAtEntityEvent");
+
+	/**
+	 * Longer than Paper's {@code spam-limiter.incoming-packet-threshold} (300 ms):
+	 * after its first click a player gets 8 more within that time. The limiter
+	 * reads the wall clock, not ticks.
+	 */
+	private static final long CLICK_LIMIT_PAUSE_MS = 350;
 
 	/** One received packet of the watched bot: its NMS class and server tick. */
 	private record Seen(String packet, int tick) {
@@ -344,6 +352,72 @@ class BotHandsIT {
 			assertEquals(target, clicks.getFirst().getClickedBlock());
 			assertEquals(BlockFace.UP, clicks.getFirst().getBlockFace());
 			assertEquals(List.of("ServerboundUseItemOnPacket"), scene.packets().sent(), "not one use-item-on packet");
+			assertClean(scene, logs);
+		} finally {
+			tearDown(scene);
+		}
+	}
+
+	/** Story 7.28: Paper heard only the first 9 clicks of a connection. */
+	@Test
+	void clicksAreHeardAsLongAsTheBotIsConnected() throws Exception {
+		Scene scene = null;
+		try (var logs = new LogCapture()) {
+			scene = scene();
+			var bot = scene.bot();
+			var structure = scene.structure();
+			Block target = PaperServer
+					.onMain(() -> structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz + 2));
+			control(() -> {
+				bot.player().getInventory().setItemInMainHand(new ItemStack(Material.DIAMOND));
+				bot.setLook(0, -90);
+			});
+			for (int burst = 0; burst < 8; burst++) {
+				boolean onBlock = burst < 4;
+				control(() -> {
+					for (int click = 0; click < 5; click++) {
+						if (onBlock) {
+							bot.useItemOn(target, BlockFace.UP, EquipmentSlot.HAND);
+						} else {
+							bot.useItem(EquipmentSlot.HAND);
+						}
+					}
+				});
+				PaperServer.awaitTicks(5);
+				Thread.sleep(CLICK_LIMIT_PAUSE_MS);
+			}
+			var actions = scene.events().interacts.stream().map(PlayerInteractEvent::getAction).toList();
+			assertEquals(20, Collections.frequency(actions, Action.RIGHT_CLICK_BLOCK),
+					"clicks on the block: " + actions);
+			assertEquals(20, Collections.frequency(actions, Action.RIGHT_CLICK_AIR), "uses of the item: " + actions);
+			assertClean(scene, logs);
+		} finally {
+			tearDown(scene);
+		}
+	}
+
+	/** Story 7.28: a bot is limited as a player is, and only for a while. */
+	@Test
+	void clicksTooFastAreDroppedUntilAPause() throws Exception {
+		Scene scene = null;
+		try (var logs = new LogCapture()) {
+			scene = scene();
+			var bot = scene.bot();
+			var structure = scene.structure();
+			Block target = PaperServer
+					.onMain(() -> structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz + 2));
+			control(() -> {
+				for (int click = 0; click < 20; click++) {
+					bot.useItemOn(target, BlockFace.UP, EquipmentSlot.HAND);
+				}
+			});
+			PaperServer.awaitTicks(5);
+			int heard = scene.events().interacts.size();
+			assertTrue(heard >= 9 && heard < 20, "clicks heard out of 20 in one tick: " + heard);
+			Thread.sleep(CLICK_LIMIT_PAUSE_MS);
+			control(() -> bot.useItemOn(target, BlockFace.UP, EquipmentSlot.HAND));
+			PaperServer.awaitTicks(5);
+			assertEquals(heard + 1, scene.events().interacts.size(), "the click after the pause was not heard");
 			assertClean(scene, logs);
 		} finally {
 			tearDown(scene);

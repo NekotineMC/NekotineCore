@@ -368,7 +368,12 @@ public final class BotBody implements Bot {
 		requireMainThread();
 		var interactionHand = hand(hand);
 		// The look sent with this tick's move.
-		queue(() -> new ServerboundUseItemPacket(interactionHand, ++sequence, lookYaw, lookPitch));
+		queue(() -> {
+			var packet = new ServerboundUseItemPacket(interactionHand, ++sequence, lookYaw, lookPitch);
+			// Only decoding sets it; Paper's click limiter compares it between clicks.
+			packet.timestamp = System.currentTimeMillis();
+			return packet;
+		});
 	}
 
 	@Override
@@ -378,7 +383,12 @@ public final class BotBody implements Bot {
 		var direction = direction(face);
 		var interactionHand = hand(hand);
 		var hit = new BlockHitResult(Vec3.atCenterOf(pos).relative(direction, 0.5), direction, pos, false);
-		queue(() -> new ServerboundUseItemOnPacket(interactionHand, hit, ++sequence));
+		queue(() -> {
+			var packet = new ServerboundUseItemOnPacket(interactionHand, hit, ++sequence);
+			// As in useItem.
+			packet.timestamp = System.currentTimeMillis();
+			return packet;
+		});
 	}
 
 	@Override
