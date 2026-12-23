@@ -6568,7 +6568,6 @@ class AStarSearchTest {
 		// ...a faster one falls past it, by the columns that reach the floor.
 		assertEquals(List.of(west, new Point(171, 15, 157), new Point(172, 9, 157), carpet),
 				points(throughTheHatch(Pace.SPRINT, west, carpet)));
-		assertEquals(List.of(south, new Point(172, 9, 159), carpet),
-				points(throughTheHatch(Pace.WALK, south, carpet)));
+		assertEquals(List.of(south, new Point(172, 9, 159), carpet), points(throughTheHatch(Pace.WALK, south, carpet)));
 	}
 }
