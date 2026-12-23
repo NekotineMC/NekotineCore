@@ -20,7 +20,8 @@ import java.util.Arrays;
  * low and a high top under the body (a slab 0.5 and 0.5, stairs 0.5 and 1; 1
  * and 1 for a full block). From there it may walk to any of the 8 neighbouring
  * columns on the same level, step one level up when the block above its head is
- * passable, or walk off an edge and land up to {@link #MAX_DROP} blocks lower.
+ * passable, or walk off an edge and land up to {@link #MAX_DROP} blocks lower,
+ * {@link #MAX_HARMLESS_DROP} where the world does no fall damage (Story 7.19).
  * The plate of an open trapdoor or iron door is {@link Cell#EDGE}, passable,
  * and holds a body up on its top edge all the same (Story 7.16's decision): it
  * walks along a row of leaves, steps up onto one and drops onto one, never
@@ -149,11 +150,11 @@ import java.util.Arrays;
  * block is climbable (a ladder, which reads {@link Cell#EDGE}, or a vine, which
  * reads open) and has no floor below settles down the climbable column to its
  * foot (the first block with a floor below, or where the column stops), then
- * takes the usual drop of up to {@link #MAX_DROP} blocks from there. Given an
- * exact position, one with no floor below its feet moves to the neighbouring
- * column its box overlaps and stands on first (see {@link #search}): a body
- * leaning in the gap beside a post starts and ends on the ledge it leans back
- * to, not over the void.
+ * takes the usual drop, as deep as a walked one, from there. Given an exact
+ * position, one with no floor below its feet moves to the neighbouring column
+ * its box overlaps and stands on first (see {@link #search}): a body leaning in
+ * the gap beside a post starts and ends on the ledge it leans back to, not over
+ * the void.
  *
  * <p>
  * A body may also pass a post cell: a {@link Cell#SOLID} floor below with feet
@@ -255,29 +256,28 @@ import java.util.Arrays;
  * walks off a bank <em>down into</em> the water under it: the straight drop
  * ends on a column's surface cell as it ends on a floor, costed the dry fall of
  * the same height and asked of the rule at every cell it crosses; a surface
- * cell stops the fall there, water never drops a body deeper than
- * {@link #MAX_DROP} (Story 7.19 owns the deeper falls), a liquid cell that is
- * no surface cell still stops the loop, and the diagonal drop stays dry. And it
- * climbs <em>up out of</em> the water onto a bank higher than the water's own
- * level (see {@link #bankExit}): the target is standable one or two levels up,
- * over a plain {@link Cell#SOLID} floor whose top stands above the bottom of
- * the top water block by more than 0 — the same-level exit is the
- * {@link PathMove#WALK} above — and at most {@link SwimReach#BANK_RISE_MAX},
- * the body's own column is passable up to its new head, the move crosses no
- * blocked face at any level it rises through, and the rule allows the target:
- * the walker's dip-and-rise, hinted {@link PathMove#STEP_UP} and costed
- * {@link SwimReach#EXIT_STAND_TICKS}. A floating body has no floor to push
- * from, so it takes no jump off the water and no hop into it, and neither move
- * leaves or enters it diagonally. But a start or a goal standing in water
- * settles to the surface cell of its column (package S3, see {@link #settle}):
- * it rises through water to the first surface cell within {@link #MAX_RISE}
- * levels, keeps its x and z, and that cell is the path's first point — the rise
- * is not a move, the walker reaches it by holding jump (package W0), and a
- * column with no surface within reach is left unreachable. Water runs slower
- * than land at every pace, so each crossed cell costs its block at the speed
- * {@link SwimReach} measured for it at the pace, and a move over two cells of
- * different kinds pays the dearer: straight that cost, diagonal it times
- * {@link #DIAGONAL_COST}.
+ * cell stops the fall there, no deeper under the bank than a floor may be
+ * ({@link #maxDrop}), a liquid cell that is no surface cell still stops the
+ * loop, and the diagonal drop stays dry. And it climbs <em>up out of</em> the
+ * water onto a bank higher than the water's own level (see {@link #bankExit}):
+ * the target is standable one or two levels up, over a plain {@link Cell#SOLID}
+ * floor whose top stands above the bottom of the top water block by more than 0
+ * — the same-level exit is the {@link PathMove#WALK} above — and at most
+ * {@link SwimReach#BANK_RISE_MAX}, the body's own column is passable up to its
+ * new head, the move crosses no blocked face at any level it rises through, and
+ * the rule allows the target: the walker's dip-and-rise, hinted
+ * {@link PathMove#STEP_UP} and costed {@link SwimReach#EXIT_STAND_TICKS}. A
+ * floating body has no floor to push from, so it takes no jump off the water
+ * and no hop into it, and neither move leaves or enters it diagonally. But a
+ * start or a goal standing in water settles to the surface cell of its column
+ * (package S3, see {@link #settle}): it rises through water to the first
+ * surface cell within {@link #MAX_RISE} levels, keeps its x and z, and that
+ * cell is the path's first point — the rise is not a move, the walker reaches
+ * it by holding jump (package W0), and a column with no surface within reach is
+ * left unreachable. Water runs slower than land at every pace, so each crossed
+ * cell costs its block at the speed {@link SwimReach} measured for it at the
+ * pace, and a move over two cells of different kinds pays the dearer: straight
+ * that cost, diagonal it times {@link #DIAGONAL_COST}.
  *
  * <h2>Costs</h2>
  *
@@ -320,8 +320,19 @@ import java.util.Arrays;
  */
 final class AStarSearch {
 
-	/** The highest drop a path may take, in blocks. */
+	/**
+	 * The highest drop a path may take where falls do damage, in blocks: the height
+	 * that costs no health. A jump lands no lower in any world.
+	 */
 	static final int MAX_DROP = 3;
+
+	/**
+	 * The highest drop a path may walk off where the world does no fall damage, in
+	 * blocks (Story 7.19): {@link AStarPathFinder#DEFAULT_MARGIN}, the depth the
+	 * snapshot surely holds under both ends of a path, the landing's floor one
+	 * level under it included. {@link #DROP_TICKS} prices no deeper one.
+	 */
+	static final int MAX_HARMLESS_DROP = 16;
 
 	/**
 	 * The most levels a start or a goal standing in water may rise to reach its
@@ -434,11 +445,13 @@ final class AStarSearch {
 	static final double[] FALL_TICKS = {13, 14, 16};
 
 	/**
-	 * Ticks a body spends stepping off an edge and falling 1, 2 or 3 blocks without
-	 * a jump: {@code ParkourReachIT}'s walked-drop rows, timed from its last ground
-	 * tick to its landing tick, at both paces.
+	 * Ticks a drop of 1 to {@link #MAX_HARMLESS_DROP} blocks without a jump is
+	 * priced at: the fall {@code ParkourReachIT.measureWalkedDrops} measured, from
+	 * the last ground tick to the landing tick (5 for 1 block, 22 for 16, at every
+	 * pace), plus 8, so that 1 to 3 blocks cost what they did before Story 7.19.
+	 * The true price is estimated 2 to 6 ticks lower.
 	 */
-	static final double[] DROP_TICKS = {13, 15, 17};
+	static final double[] DROP_TICKS = {13, 15, 17, 18, 20, 21, 22, 23, 24, 25, 26, 26, 27, 28, 29, 30};
 
 	/**
 	 * Ticks a hop whose apex a ceiling caps lasts: the head meets the ceiling on
@@ -534,6 +547,13 @@ final class AStarSearch {
 
 	/** How high the body walks up without jumping, in blocks. */
 	private final double step;
+
+	/**
+	 * The highest drop this search walks off, or settles a start or a goal by, in
+	 * blocks: {@link #MAX_DROP}, or {@link #MAX_HARMLESS_DROP} where the world does
+	 * no fall damage. Jumps keep {@link #MAX_DROP}.
+	 */
+	private final int maxDrop;
 
 	private final BlockView view;
 
@@ -694,12 +714,10 @@ final class AStarSearch {
 	 */
 	private int sweptVoids = -1;
 
-	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight) {
-		this(grid, view, rule, pace, stepHeight, WEIGHT);
-	}
-
-	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight) {
+	private AStarSearch(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
+			int maxDrop) {
 		this.weight = weight;
+		this.maxDrop = maxDrop;
 		this.grid = new PassageGrid(grid, view, rule);
 		this.view = view;
 		this.rule = rule;
@@ -743,11 +761,12 @@ final class AStarSearch {
 		// are the slowest moves this pace has, not the fastest (Story 7.17's package
 		// S2a), and enter the bound only to keep it one if a re-measure changes that.
 		// Story 7.17's package S2b adds two dearer moves still, so neither sets the
-		// bound and the octile heuristic stays a lower bound across them: the drop
-		// into water costs {@link #DROP_TICKS}'s 13 ticks at least for its one block
-		// (2.8 walk units, where no pace's cheapest block costs more than the 1 a
-		// walked one does), and the bank climb out of it {@link
-		// SwimReach#EXIT_STAND_TICKS}'s 64 (14).
+		// bound and the octile heuristic stays a lower bound across them: a drop, dry
+		// or into water, costs {@link #DROP_TICKS}'s 13 ticks at least for its one
+		// block, more the deeper it falls (2.8 walk units and up, where no pace's
+		// cheapest block costs more than the 1 a walked one does; the heuristic counts
+		// no height, so a deep fall brings it no nearer), and the bank climb out of it
+		// {@link SwimReach#EXIT_STAND_TICKS}'s 64 (14).
 		hop = (maxGap + 1) / HOP_TICKS;
 		cheapest = WALK_COST * WALK_SPEED
 				/ Math.max(Math.max(chains ? CHAIN_SPEED : ground, hop), Math.max(swimSpeed, wadeSpeed));
@@ -775,7 +794,7 @@ final class AStarSearch {
 	 * Searches a path from the start to the goal feet block. A start or goal inside
 	 * a non-passable block whose two blocks above are passable (e.g. standing on a
 	 * slab or a dirt path) moves up one block first; one with no floor below (e.g.
-	 * mid-jump) moves down to the first standable block within {@link #MAX_DROP}
+	 * mid-jump) moves down to the first standable block within {@link #maxDrop}
 	 * blocks, if any; one whose feet block is climbable (a ladder or vine) settles
 	 * down its column first, then drops as before. One standing in a scaffolding
 	 * block keeps its level (the block below holds it) unless it is a column's foot
@@ -811,10 +830,17 @@ final class AStarSearch {
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
 			int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
+		return search(grid, view, rule, pace, stepHeight, weight, MAX_DROP, sx, sy, sz, gx, gy, gz, budget);
+	}
+
+	/** The same, walking off drops of up to {@code maxDrop} blocks. */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
+			int maxDrop, int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
 		check(budget, pace, stepHeight);
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight, weight);
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight, weight, maxDrop);
 		var cells = search.grid;
-		return search.run(sx, settle(cells, sx, sy, sz), sz, gx, settle(cells, gx, gy, gz), gz, budget);
+		return search.run(sx, settle(cells, maxDrop, sx, sy, sz), sz, gx, settle(cells, maxDrop, gx, gy, gz), gz,
+				budget);
 	}
 
 	/**
@@ -831,13 +857,23 @@ final class AStarSearch {
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double sx,
 			double sy, double sz, double gx, double gy, double gz, int budget) {
+		return search(grid, view, rule, pace, stepHeight, MAX_DROP, sx, sy, sz, gx, gy, gz, budget);
+	}
+
+	/**
+	 * The same, walking off drops of up to {@code maxDrop} blocks:
+	 * {@link #MAX_DROP}, or {@link #MAX_HARMLESS_DROP} where the world does no fall
+	 * damage.
+	 */
+	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int maxDrop,
+			double sx, double sy, double sz, double gx, double gy, double gz, int budget) {
 		check(budget, pace, stepHeight);
-		var search = new AStarSearch(grid, view, rule, pace, stepHeight);
+		var search = new AStarSearch(grid, view, rule, pace, stepHeight, WEIGHT, maxDrop);
 		var cells = search.grid;
 		int[] start = search.stoodOn(sx, sy, sz);
 		int[] goal = search.stoodOn(gx, gy, gz);
-		return search.run(start[0], settle(cells, start[0], start[1], start[2]), start[2], goal[0],
-				settle(cells, goal[0], goal[1], goal[2]), goal[2], budget);
+		return search.run(start[0], settle(cells, maxDrop, start[0], start[1], start[2]), start[2], goal[0],
+				settle(cells, maxDrop, goal[0], goal[1], goal[2]), goal[2], budget);
 	}
 
 	/**
@@ -938,7 +974,7 @@ final class AStarSearch {
 	 *         reads {@link Cell#BLOCKED} or as its own shape), so nothing changes
 	 *         for one.
 	 */
-	private static int settle(CellGrid grid, int x, int y, int z) {
+	private static int settle(CellGrid grid, int maxDrop, int x, int y, int z) {
 		// A body whose feet or head is in a post cell over a floor (in the gap by a
 		// post) keeps that cell: a post move enters and leaves it.
 		if (holds(grid, x, y - 1, z) && (grid.cell(x, y, z) == Cell.POST || grid.cell(x, y + 1, z) == Cell.POST)) {
@@ -961,7 +997,7 @@ final class AStarSearch {
 			return grid.cell(x, y + 1, z).passable() && grid.cell(x, y + 2, z).passable() ? y + 1 : y;
 		}
 		if (!holds(grid, x, y - 1, z)) {
-			for (int drop = 1; drop <= MAX_DROP; drop++) {
+			for (int drop = 1; drop <= maxDrop; drop++) {
 				if (!grid.cell(x, y - drop, z).passable()) {
 					break;
 				}
@@ -1151,13 +1187,12 @@ final class AStarSearch {
 				relax(current, nx, y + 2, nz, PathMove.CLIMB, CLIMB_UP_COST + WALK_COST);
 			} else if (grid.cell(nx, y, nz).passable() && grid.cell(nx, y + 1, nz).passable()
 					&& crosses(x, z, nx, nz, exit, entry, y, y + 1)) {
-				for (int drop = 1; drop <= MAX_DROP; drop++) {
+				for (int drop = 1; drop <= maxDrop; drop++) {
 					if (swimCell(nx, y - drop, nz)) {
 						// Down off the bank and into the water (Story 7.17's package S2b): the
 						// column's surface cell catches the body at its own level — it floats,
 						// so it sinks no further — and the fall costs the dry one of the same
-						// height, whatever the water. A pool never ends a fall deeper than
-						// MAX_DROP: that is Story 7.19's.
+						// height, whatever the water.
 						if (fallAllowed(nx, y, nz, drop)) {
 							relax(current, nx, y - drop, nz, PathMove.DROP, DROP_TICKS[drop - 1] * TICK);
 						}
@@ -1766,8 +1801,8 @@ final class AStarSearch {
 	}
 
 	/**
-	 * A diagonal walk off an edge, landing up to {@link #MAX_DROP} blocks lower:
-	 * the target column must be open (no door) from the landing feet up to y+1, and
+	 * A diagonal walk off an edge, landing up to {@link #maxDrop} blocks lower: the
+	 * target column must be open (no door) from the landing feet up to y+1, and
 	 * both sides open from the landing feet up to y+1; the rule is asked about the
 	 * sides from the landing feet up to y, the edge and the levels fallen through,
 	 * and no climb cell is fallen through or landed on (a body hangs in a column,
@@ -1782,7 +1817,7 @@ final class AStarSearch {
 		if (!clear(nx, y, nz)) {
 			return;
 		}
-		for (int drop = 1; drop <= MAX_DROP; drop++) {
+		for (int drop = 1; drop <= maxDrop; drop++) {
 			if (grid.cell(nx, y - drop, nz) != Cell.OPEN || climbCell(nx, y - drop, nz)) {
 				// A column stops the fall, and it is asked for by name: a vine leaves its
 				// own cell OPEN and still holds a body, so the rungs of a column are

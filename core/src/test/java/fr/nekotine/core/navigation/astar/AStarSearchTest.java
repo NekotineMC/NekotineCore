@@ -5566,9 +5566,9 @@ class AStarSearchTest {
 
 	@Test
 	void aPoolDeeperThanTheDropEndsNoFall() {
-		// Water four levels under the bank's top: the drop loop runs out above it
-		// and the pool catches nothing — what falls into a deeper pool is Story
-		// 7.19's. The trench spans the grid, so the goal stays unreached.
+		// Water four levels under the bank's top, where falls do damage: the drop loop
+		// runs out above it and the pool catches nothing (Story 7.19 falls deeper where
+		// they do none). The trench spans the grid, so the goal stays unreached.
 		var result = search(dropPool(4), PathRule.ANY, Pace.WALK, new Point(1, 5, 1), new Point(1, 1, 2), 1.0);
 		assertFalse(result.reached(), "the body fell four blocks into the pool: " + points(result));
 	}
@@ -6226,6 +6226,248 @@ class AStarSearchTest {
 			// ...and buys back a large slice of the search's expansions.
 			assertTrue(weighted.expanded() * 3 < optimum.expanded(), pace + ": the weight did not cut the expansions: "
 					+ weighted.expanded() + " against " + optimum.expanded());
+		}
+	}
+
+	// Story 7.19: where the world does no fall damage, a body walks off drops of
+	// up to MAX_HARMLESS_DROP blocks, straight, diagonal or into water, and a start
+	// or a goal in the air settles as deep. A jump still lands MAX_DROP lower at
+	// most.
+
+	private static final int DEEP = AStarSearch.MAX_HARMLESS_DROP;
+
+	/** The exact search (weight 1) walking off drops of up to {@code maxDrop}. */
+	private static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, int maxDrop, Point from,
+			Point to) {
+		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, 1, maxDrop, from.x,
+				from.y, from.z, to.x, to.y, to.z, BUDGET);
+	}
+
+	/**
+	 * A ledge {@code height} blocks over a floor at y 0, at x 0..{@code maxX} and z
+	 * 0..1, the floor going on to z 4.
+	 */
+	private static Grid deepLedge(int height, int maxX) {
+		return new Grid(0, 0, 0, maxX, 4, height + 5).solid(0, 1, 0, maxX, height, 1);
+	}
+
+	/** A lone pillar {@code height} blocks high at (0, 0). */
+	private static Grid deepCorner(int height) {
+		return new Grid(0, 0, 0, 2, 2, height + 5).solid(0, 1, 0, 0, height, 0);
+	}
+
+	private static void assertDrop(AStarSearch.Result result, Point from, Point to, double cost, String message) {
+		message += ": " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertEquals(List.of(from, to), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.DROP), List.of(result.moves()), message);
+		assertEquals(cost, result.cost(), 1e-9, message);
+	}
+
+	private static void assertStays(AStarSearch.Result result, Point from, String message) {
+		assertFalse(result.reached(), message + ": " + points(result));
+		assertEquals(List.of(from), points(result), message);
+	}
+
+	@Test
+	void theDropPricesAreTheMeasuredFallPlusEight() {
+		assertArrayEquals(new double[]{13, 15, 17, 18, 20, 21, 22, 23, 24, 25, 26, 26, 27, 28, 29, 30},
+				AStarSearch.DROP_TICKS);
+		assertEquals(DEEP, AStarSearch.DROP_TICKS.length, "a drop with no price, or a price with no drop");
+	}
+
+	@Test
+	void everyDropToTheHarmlessBoundIsWalkedStraightAndDiagonal() {
+		for (int drop = 1; drop <= DEEP; drop++) {
+			for (var pace : Pace.values()) {
+				var edge = new Point(0, drop + 1, 1);
+				var foot = new Point(0, 1, 2);
+				assertDrop(search(deepLedge(drop, 0), PathRule.ANY, pace, DEEP, edge, foot), edge, foot,
+						dropCost(drop, false, pace), "straight " + drop + " at " + pace);
+				var top = new Point(0, drop + 1, 0);
+				assertDrop(search(deepCorner(drop), PathRule.ANY, pace, DEEP, top, DROP_TO), top, DROP_TO,
+						dropCost(drop, true, pace), "diagonal " + drop + " at " + pace);
+			}
+		}
+	}
+
+	@Test
+	void noDropPassesItsBound() {
+		for (int bound : new int[]{AStarSearch.MAX_DROP, DEEP}) {
+			for (int drop : new int[]{4, 6, DEEP, DEEP + 1}) {
+				if (drop <= bound) {
+					continue;
+				}
+				var edge = new Point(0, drop + 1, 1);
+				var message = drop + " dropped at bound " + bound;
+				assertStays(search(deepLedge(drop, 0), PathRule.ANY, Pace.FASTEST, bound, edge, new Point(0, 1, 2)),
+						edge, message);
+				var top = new Point(0, drop + 1, 0);
+				assertStays(search(deepCorner(drop), PathRule.ANY, Pace.FASTEST, bound, top, DROP_TO), top,
+						"diagonal " + message);
+			}
+		}
+	}
+
+	@Test
+	void aShallowDropIsTheSameAtBothBounds() {
+		for (int drop = 1; drop <= AStarSearch.MAX_DROP; drop++) {
+			for (var pace : Pace.values()) {
+				var from = new Point(0, drop + 1, 0);
+				var to = new Point(2, 1, 4);
+				var harmful = search(deepLedge(drop, 2), PathRule.ANY, pace, from, to, 1);
+				var harmless = search(deepLedge(drop, 2), PathRule.ANY, pace, DEEP, from, to);
+				assertTrue(harmful.reached(), "not reached: " + points(harmful));
+				assertEquals(points(harmful), points(harmless), "the path changed");
+				assertEquals(List.of(harmful.moves()), List.of(harmless.moves()), "the hints changed");
+				assertEquals(harmful.cost(), harmless.cost(), 0, "the cost changed");
+			}
+		}
+	}
+
+	/**
+	 * A ledge 6 high at z 0, over a floor at z 1, with a staircase down from its
+	 * far end at x {@code far}: 3 high at x {@code far + 1}, then the floor.
+	 */
+	private static Grid ledgeAndStairs(int far) {
+		return new Grid(0, 0, 0, far + 2, 1, 12).solid(0, 1, 0, far, 6, 0).solid(far + 1, 1, 0, far + 1, 3, 0);
+	}
+
+	@Test
+	void theFasterOfADeepDropAndTheWayRoundIsTaken() {
+		var from = new Point(0, 7, 0);
+		var under = new Point(0, 1, 1);
+		// Right under the ledge, the 6-block drop beats the walk along it and back.
+		assertDrop(search(ledgeAndStairs(6), PathRule.ANY, Pace.WALK, DEEP, from, under), from, under,
+				dropCost(6, false, Pace.WALK), "the drop");
+		var round = search(ledgeAndStairs(6), PathRule.ANY, Pace.WALK, AStarSearch.MAX_DROP, from, under);
+		assertTrue(round.reached(), "no way round: " + points(round));
+		assertTrue(points(round).contains(new Point(7, 4, 0)), "not by the stairs: " + points(round));
+		// Dear to land there, the walk down the stairs wins, and drops no deeper than
+		// 3.
+		var walked = search(ledgeAndStairs(1), costAt(under, 20), Pace.WALK, DEEP, from, new Point(3, 1, 0));
+		var message = "the way round: " + points(walked) + " " + List.of(walked.moves());
+		assertTrue(walked.reached(), message);
+		assertEquals(List.of(from, new Point(1, 7, 0), new Point(2, 4, 0), new Point(3, 1, 0)), points(walked),
+				message);
+	}
+
+	@Test
+	void aJumpLandsNoLowerWhereFallsDoNoDamage() {
+		for (int down = 1; down <= 6; down++) {
+			var grid = new Grid(0, 12).solid(0, 1, 0, 0, down, 2).set(Cell.OPEN, 0, 0, 3, 0, 0, 4);
+			var from = new Point(0, 1 + down, 0);
+			for (int bound : new int[]{AStarSearch.MAX_DROP, DEEP}) {
+				var result = search(grid, PathRule.ANY, Pace.FASTEST, bound, from, GAP_GOAL);
+				var message = down + " down at bound " + bound + ": " + points(result);
+				assertEquals(down <= AStarSearch.MAX_DROP, result.reached(), message);
+				if (result.reached()) {
+					assertTrue(hops(result, new Point(0, 1 + down, 2), new Point(0, 1, 5)), message);
+				}
+			}
+		}
+	}
+
+	@Test
+	void aDeepDropEndsOnTheWaterUnderItAndSwimsOn() {
+		var from = new Point(1, 7, 1);
+		var to = new Point(1, 1, 3);
+		var result = search(dropPool(6), PathRule.ANY, Pace.WALK, DEEP, from, to);
+		var message = "6 down into the pool: " + points(result) + " " + List.of(result.moves());
+		assertTrue(result.reached(), message);
+		assertEquals(List.of(from, new Point(1, 1, 2), to), points(result), message);
+		assertEquals(List.of(PathMove.START, PathMove.DROP, PathMove.SWIM), List.of(result.moves()), message);
+		assertEquals(dropCost(6, false, Pace.WALK) + wade(Pace.WALK), result.cost(), 1e-9, message);
+		// Under a lid there is no surface cell: the fall ends on nothing, and lands on
+		// no floor under the water either.
+		var lidded = dropPool(6).set(Cell.POST, 0, 2, 2, 2, 2, 3);
+		assertFalse(search(lidded, PathRule.ANY, Pace.WALK, DEEP, from, to).reached(), "fell through a lid");
+		var liquidHead = dropPool(6).set(Cell.LIQUID, 0, 1, 2, 2, 6, 3).solid(0, 7, 2, 2, 7, 3).set(Cell.OPEN, 0, 7, 2,
+				2, 7, 2);
+		var surface = search(liquidHead, PathRule.ANY, Pace.WALK, DEEP, from, new Point(1, 6, 2));
+		assertDrop(surface, from, new Point(1, 6, 2), dropCost(1, false, Pace.WALK), "the water's top");
+	}
+
+	@Test
+	void aColumnABlockedCellAndTheRuleStopADeepDrop() {
+		var from = new Point(0, 9, 1);
+		var to = new Point(0, 1, 2);
+		assertTrue(search(deepLedge(8, 0), PathRule.ANY, Pace.WALK, DEEP, from, to).reached());
+		for (int y = 2; y <= 8; y++) {
+			assertStays(search(deepLedge(8, 0).set(Cell.BLOCKED, 0, y, 2, 0, y, 2), PathRule.ANY, Pace.WALK, DEEP, from,
+					to), from, "fell through a blocked cell at y " + y);
+		}
+		for (int y = 2; y <= 9; y++) {
+			var forbidden = new Point(0, y, 2);
+			PathRule rule = (view, x, level, z) -> !forbidden.equals(new Point(x, level, z));
+			assertStays(search(deepLedge(8, 0), rule, Pace.WALK, DEEP, from, to), from,
+					"fell through the forbidden " + forbidden);
+		}
+		// A short ladder half way down: no fall reaches, passes or lands under it.
+		assertStays(
+				search(deepLedge(8, 0).ladder(0, 4, 5, 2, BlockModel.WEST), PathRule.ANY, Pace.WALK, DEEP, from, to),
+				from, "fell past a ladder");
+	}
+
+	@Test
+	void aDeepDiagonalDropNeedsBothSidesOpenAllTheWayDown() {
+		var from = new Point(0, 9, 0);
+		for (int y = 1; y <= 10; y++) {
+			var side = new Point(1, y, 0);
+			var other = new Point(0, y, 1);
+			for (var at : List.of(side, other)) {
+				var grid = deepCorner(8).set(Cell.BLOCKED, at.x, at.y, at.z, at.x, at.y, at.z);
+				var result = search(grid, PathRule.ANY, Pace.WALK, DEEP, from, DROP_TO);
+				assertFalse(hops(result, from, DROP_TO), "dropped past the blocked " + at + ": " + points(result));
+				if (y <= 9) {
+					PathRule rule = (view, x, level, z) -> !at.equals(new Point(x, level, z));
+					var ruled = search(deepCorner(8), rule, Pace.WALK, DEEP, from, DROP_TO);
+					assertFalse(hops(ruled, from, DROP_TO), "dropped past the forbidden " + at);
+				}
+			}
+		}
+	}
+
+	@Test
+	void aStartOrGoalInMidAirSettlesAsDeepAsTheBound() {
+		var floor = new Point(0, 1, 0);
+		for (int up : new int[]{AStarSearch.MAX_DROP, 6, DEEP, DEEP + 1}) {
+			var grid = new Grid(0, 0, 0, 2, 0, 25);
+			var air = new Point(0, 1 + up, 0);
+			for (int bound : new int[]{AStarSearch.MAX_DROP, DEEP}) {
+				var message = up + " up at bound " + bound;
+				var start = search(grid, PathRule.ANY, Pace.WALK, bound, air, new Point(2, 1, 0));
+				assertEquals(up <= bound ? floor : air, points(start).getFirst(), message);
+				var goal = search(grid, PathRule.ANY, Pace.WALK, bound, new Point(2, 1, 0), air);
+				assertEquals(up <= bound, goal.reached(), message + ": " + points(goal));
+				// And from exact positions, the finder's own overload.
+				var exact = AStarSearch.search(grid, NO_BLOCKS, PathRule.ANY, Pace.WALK,
+						AStarPathFinder.VANILLA_STEP_HEIGHT, bound, 0.5, 1.4 + up, 0.5, 2.5, 1.0, 0.5, BUDGET);
+				assertEquals(up <= bound ? floor : air, points(exact).getFirst(), message + ", exact");
+			}
+		}
+	}
+
+	/**
+	 * The roof hatch of Solar Industries, around 172 158: a glass roof at y 14 with
+	 * a cross of 5 open columns, planks topped at y 9 under it, a carpet under its
+	 * middle and an open trapdoor's leaf on the west edge of 171 9 158.
+	 */
+	private static Grid roofHatch() {
+		return new Grid(168, 154, 8, 176, 162, 20).solid(168, 14, 154, 176, 14, 162)
+				.set(Cell.OPEN, 172, 14, 157, 172, 14, 159).set(Cell.OPEN, 171, 14, 158, 173, 14, 158)
+				.shape(BlockModelTest.OPEN_TRAPDOOR_WEST, 171, 9, 158);
+	}
+
+	@Test
+	void theRoofHatchIsDroppedThrough() {
+		var rim = new Point(171, 15, 159);
+		var floor = new Point(172, 9, 159);
+		for (var pace : Pace.values()) {
+			assertDrop(search(roofHatch(), PathRule.ANY, pace, DEEP, rim, floor), rim, floor, dropCost(6, false, pace),
+					"the hatch at " + pace);
+			var harmful = search(roofHatch(), PathRule.ANY, pace, AStarSearch.MAX_DROP, rim, floor);
+			assertFalse(harmful.reached(), "6 down where falls hurt: " + points(harmful));
 		}
 	}
 }
