@@ -3068,6 +3068,13 @@ class ParkourReachIT {
 
 	private static final int UPSET_WATCH = 300;
 
+	/** What comes before the walkTo that gives a walk its new rule. */
+	private enum Restart {
+		NONE, STOP,
+		/** Nothing: {@link PathWalker#rewalkTo} instead. */
+		REWALK
+	}
+
 	/** What is done to a walk before a tick of the walker, once. */
 	@FunctionalInterface
 	private interface Upset {
@@ -3165,11 +3172,13 @@ class ParkourReachIT {
 		for (var r : runs) {
 			assertEquals(20, r.health(), 1e-3, "lost health: " + r);
 			assertEquals(0, r.fails(), "refused a move: " + r);
-			// Some walks disturbed on their way to a landing one block wide, with a gap
+			// Some walks stopped on their way to a landing one block wide, with a gap
 			// after it, miss it: the table counts them.
-			if (r.aCase().upset() == Upset.NONE || !r.aCase().row().contains("then a gap")) {
+			var stopped = r.aCase().row().contains("stop and walkTo");
+			if (!stopped || !r.aCase().row().contains("then a gap")) {
 				assertEquals("ARRIVED", r.status(), "did not arrive: " + r);
 			}
+			assertTrue(stopped || !r.airborne(), "took a path in the fall: " + r);
 		}
 	}
 
@@ -3193,11 +3202,13 @@ class ParkourReachIT {
 				for (int moment : moments) {
 					for (int delay : new int[]{0, 5, 20}) {
 						cases.add(hatch.upset("stop and walkTo at air tick " + moment + ", answer after " + delay,
-								delay, drive -> drive.restart(moment, true)));
+								delay, drive -> drive.restart(moment, Restart.STOP)));
+						cases.add(hatch.upset("rewalkTo at air tick " + moment + ", answer after " + delay, delay,
+								drive -> drive.restart(moment, Restart.REWALK)));
 					}
 					if (depth != 5) {
 						cases.add(hatch.upset("walkTo alone at air tick " + moment, 0,
-								drive -> drive.restart(moment, false)));
+								drive -> drive.restart(moment, Restart.NONE)));
 					}
 				}
 			}
@@ -3218,7 +3229,9 @@ class ParkourReachIT {
 							for (int delay : new int[]{0, 5}) {
 								cases.add(
 										walk.upset("stop and walkTo at air tick " + moment + ", answer after " + delay,
-												delay, drive -> drive.restart(moment, true)));
+												delay, drive -> drive.restart(moment, Restart.STOP)));
+								cases.add(walk.upset("rewalkTo at air tick " + moment + ", answer after " + delay,
+										delay, drive -> drive.restart(moment, Restart.REWALK)));
 							}
 						}
 					}
@@ -3498,14 +3511,19 @@ class ParkourReachIT {
 					(int) Math.floor(lane.l(at)));
 		}
 
-		boolean restart(int moment, boolean stop) {
+		boolean restart(int moment, Restart how) {
 			if (air != moment) {
 				return false;
 			}
-			if (stop) {
+			PathRule rule = (view, x, y, z) -> ruled = true;
+			if (how == Restart.REWALK) {
+				walker.rewalkTo(goal, this, rule);
+				return true;
+			}
+			if (how == Restart.STOP) {
 				walker.stop();
 			}
-			walker.walkTo(goal, this, (view, x, y, z) -> ruled = true);
+			walker.walkTo(goal, this, rule);
 			return true;
 		}
 
@@ -3547,8 +3565,8 @@ class ParkourReachIT {
 			var now = !struck && aCase.upset().strike(this);
 			struck |= now;
 			status = walker.tick().name();
-			var adopted = walker.getPath() != path;
-			airborne |= adopted && path != null && landed < 0 && !grounded;
+			var adopted = walker.getPath() != null && walker.getPath() != path;
+			airborne |= adopted && landed < 0 && !grounded;
 			path = walker.getPath();
 			trace.add("%3d  a %7.3f  y %7.3f  l %7.3f  %s  %-3s look %4.0f  %s%s%s".formatted(ticks, lane.a(here),
 					level, lane.l(here), grounded ? "ground" : "air   ",
