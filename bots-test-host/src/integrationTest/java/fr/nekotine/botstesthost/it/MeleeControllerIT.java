@@ -287,7 +287,8 @@ class MeleeControllerIT {
 			assertEquals(Pace.SPRINT, PaperServer.onMain(() -> running.walker.getPace()),
 					"the controller changed the walker's pace");
 			int closingSprints = 0;
-			for (int i = 0; i < sprinting.size(); i++) {
+			// The fight goes on: distances is the last list each tick fills.
+			for (int i = 0; i < distances.size(); i++) {
 				assertEquals(Pace.SPRINT, paces.get(i), "the walker's pace at tick " + i);
 				if (sprinting.get(i) && distances.get(i) > 4) {
 					closingSprints++;
@@ -400,7 +401,7 @@ class MeleeControllerIT {
 	}
 
 	/**
-	 * Engages a melee bot walking toward a target 6 blocks away, applies
+	 * Engages a melee bot walking toward a target 16 blocks away, applies
 	 * {@code leave} to the target on the main thread outside the tick event, then
 	 * checks the controller disengaged cleanly.
 	 */
@@ -410,8 +411,8 @@ class MeleeControllerIT {
 		Fight fight = null;
 		try {
 			PaperServer.onMain(() -> structure.platform());
-			var target = spawn(roster, TARGET, at(structure, 6, 0));
-			var melee = spawn(roster, MELEE, at(structure, 0, 0));
+			var target = spawn(roster, TARGET, at(structure, 0, 8));
+			var melee = spawn(roster, MELEE, at(structure, 0, -8));
 			PaperServer.awaitTicks(20);
 			var finder = PaperServer.onMain(MeleeControllerIT::finder);
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
