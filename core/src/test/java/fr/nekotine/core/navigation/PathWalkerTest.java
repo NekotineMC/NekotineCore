@@ -7620,6 +7620,36 @@ class PathWalkerTest {
 	}
 
 	@Test
+	void aBodyOverTheEdgeIsInItsDropThoughItStillReportsTheGround() {
+		// On its first tick off the ledge a body still reports the ground its feet
+		// left: a search from there would start on the floor below.
+		for (boolean rewalk : new boolean[]{true, false}) {
+			var walker = walker();
+			body.onGround = true;
+			var finder = walkToTheLedge(walker);
+			body.at(0.5, 6, 3.4);
+			if (rewalk) {
+				walker.rewalkTo(new Location(world, 0.5, 0, 6.5), finder, ANOTHER_RULE);
+			} else {
+				walker.setPace(Pace.FASTEST);
+			}
+			step(walker);
+			assertEquals(1, finder.searches.size(), "searched off the edge, rewalk " + rewalk);
+			stepAt(walker, false, 3, 3.5);
+			stepAt(walker, true, 0, 3.6);
+			assertEquals(2, finder.searches.size(), "no search once landed, rewalk " + rewalk);
+		}
+		var walker = walker();
+		body.onGround = true;
+		var finder = walkToTheLedge(walker);
+		var first = walker.getPath();
+		walker.walkTo(new Location(world, 0.5, 0, 8.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(dropThenGap());
+		stepAt(walker, true, 6, 3.4);
+		assertSame(first, walker.getPath(), "a path was adopted off the edge");
+	}
+
+	@Test
 	void aBodyHeldInMidDropWithAnAnswerWaitingEndsStuck() {
 		var walker = walker(5);
 		var finder = walkToTheLedge(walker);

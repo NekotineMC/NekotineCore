@@ -1723,10 +1723,21 @@ public final class PathWalker {
 	 * a path adopted there would skip the landing, and a search would start from a
 	 * column with no floor. A body floating has landed. One that never lands is not
 	 * waited for longer than the stuck delay, which its track still counts.
+	 *
+	 * <p>
+	 * A drop begins with the body still at the edge's level, its centre over the
+	 * column it falls down, whatever the body reports: on its first tick off an
+	 * edge a body still reports the ground its feet left ({@code ParkourReachIT}).
 	 */
 	private boolean midFlight(Location location) {
-		return track != null && (track.isGap(cursor) || track.isDrop(cursor)) && !body.isOnGround()
-				&& !afloat(location);
+		if (track == null || !track.isGap(cursor) && !track.isDrop(cursor)) {
+			return false;
+		}
+		if (body.isOnGround()) {
+			return track.isDrop(cursor) && location.getBlockX() == track.xs()[cursor]
+					&& location.getBlockZ() == track.zs()[cursor] && location.getY() > track.ys()[cursor - 1] - 1;
+		}
+		return !afloat(location);
 	}
 
 	/**
