@@ -882,16 +882,16 @@ final class AStarSearch {
 	 * that does not reach the goal is run again at {@link #MAX_DROP}, from the same
 	 * settled start and with a budget of its own, and that answer is given: the
 	 * position nearest an unreachable goal may be the bottom of a pit with no way
-	 * out (Story 7.19).
+	 * out (Story 7.19). Its node count is that of both searches.
 	 */
 	private Result answer(Pace pace, int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
 		int startY = settle(grid, maxDrop, sx, sy, sz);
 		int goalY = settle(grid, MAX_DROP, gx, gy, gz);
-		var result = run(sx, startY, sz, gx, goalY, gz, budget);
+		var result = run(sx, startY, sz, gx, goalY, gz, budget, 0);
 		return result.reached() || maxDrop == MAX_DROP
 				? result
 				: new AStarSearch(grid, view, rule, pace, step, weight, MAX_DROP).run(sx, startY, sz, gx, goalY, gz,
-						budget);
+						budget, result.expanded());
 	}
 
 	/**
@@ -1035,7 +1035,12 @@ final class AStarSearch {
 		return y;
 	}
 
-	private Result run(int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
+	/**
+	 * @param before
+	 *            how many nodes an earlier search for the same goal expanded: added
+	 *            to the result's count, not taken from the budget
+	 */
+	private Result run(int sx, int sy, int sz, int gx, int gy, int gz, int budget, int before) {
 		this.gx = gx;
 		this.gy = gy;
 		this.gz = gz;
@@ -1066,7 +1071,7 @@ final class AStarSearch {
 			}
 			expand(current);
 		}
-		return path(best, reached, expanded);
+		return path(best, reached, before + expanded);
 	}
 
 	private void expand(int current) {
