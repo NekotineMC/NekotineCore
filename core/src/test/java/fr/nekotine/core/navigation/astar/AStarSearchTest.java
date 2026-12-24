@@ -5076,10 +5076,10 @@ class AStarSearchTest {
 	/**
 	 * Asserts that {@code PathWalker} makes the hop the path records at index
 	 * {@code index}: the walk replays it with the pace's flat reach, from the
-	 * charge and apex {@link AStarSearch#recordHop} kept
-	 * ({@code Track.hopRefused}), and the climb exit's charge is recorded as what
-	 * the hang law spent of that reach, so the replay lands whatever the search
-	 * offered (Story 7.16's review, W1).
+	 * charge and apex {@link AStarSearch#recordHop} kept ({@code PathWalker.tick}),
+	 * and the climb exit's charge is recorded as what the hang law spent of that
+	 * reach, so the replay lands whatever the search offered (Story 7.16's review,
+	 * W1).
 	 */
 	private static void assertWalkerMakesHop(AStarSearch.Result result, int index, Pace pace, String message) {
 		double reach = pace == Pace.WALK ? ParkourReach.WALK_REACH : ParkourReach.REACH;
@@ -5657,7 +5657,7 @@ class AStarSearchTest {
 	@Test
 	void aBankWhoseFloorIsAnOpenTrapdoorLeafIsNotClimbedOutOf() {
 		// A non-climbable plate is a floor to holds and its top stands at the
-		// climb's own +1.0 — but PathWalker's isBank reads the block under the
+		// climb's own +1.0 — but PathWalker's exitDrive reads the block under the
 		// point as a plain Kind.FLOOR and refuses a point standing on a plate,
 		// which is where a body was aimed: it never arms the dip-and-rise there,
 		// so no exit is offered. The water under the leaf's cell keeps the body
@@ -5673,7 +5673,7 @@ class AStarSearchTest {
 	void aBankWhoseFloorIsScaffoldingIsNotClimbedOutOf() {
 		// The same course reads as scaffolding, which holds counts as a floor at
 		// the climb's own +1.0 too — but a scaffold reads Kind.SCAFFOLD, a body
-		// hangs in it rather than standing a bank, and PathWalker's isBank never
+		// hangs in it rather than standing a bank, and PathWalker's exitDrive never
 		// arms the dip-and-rise under it. As in the leaf's row, the water under
 		// the course leaves the body no cell to stand and jump from, and the
 		// scaffold's top stays unreached.
