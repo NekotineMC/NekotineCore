@@ -165,8 +165,7 @@ public final class ParkourReach {
 
 	/**
 	 * How far past the centre of its take-off cell a walking body actually lets go
-	 * of the ground, in blocks: the seam the jump key is pressed at. It mirrors
-	 * {@code PathWalker.GAP_TAKEOFF}, which drives the body off that point. The
+	 * of the ground, in blocks: the seam {@code PathWalker} presses jump at. The
 	 * reach law charges a hop from the cell's centre, so the box already carries
 	 * this much of the flight over the take-off's own ground before the arc begins,
 	 * and a body flying a capped arc onto a raised lip cannot spend it twice.
@@ -297,6 +296,42 @@ public final class ParkourReach {
 	 */
 	static double shelf(double apex, double lip, double floor) {
 		return Math.min(apex, Math.max(0, lip - floor));
+	}
+
+	/**
+	 * Whether a body flying past a ceiling that hangs over the landing only gets
+	 * under it onto a higher floor (Story 8.4). The ceiling's side stops the body
+	 * until a tick of its fall has the feet over the floor and the head under the
+	 * ceiling. {@code SneakHopIT}: with 2 blocks of room a jump comes down onto a
+	 * floor one block up, by its tick at 1.02, and past one half a block up, from
+	 * 0.80 to 0.495. A hop short enough to get under on its way up is refused too.
+	 *
+	 * @param apex
+	 *            how far above the floor it leaves the arc rises before the landing
+	 * @param ceiling
+	 *            how far above that floor the feet may be under the landing's
+	 *            ceiling
+	 * @param rise
+	 *            how far above that floor the landing's top is
+	 */
+	static boolean comesDownUnder(double apex, double ceiling, double rise) {
+		if (rise <= EPSILON || ceiling + EPSILON >= apex) {
+			return true;
+		}
+		double height = 0;
+		double step = 0.42;
+		while (step > 0 || height >= rise) {
+			height += step;
+			if (step > 0 && capped(apex) && height >= apex) {
+				height = apex;
+				step = 0;
+			}
+			if (step <= 0 && height >= rise && height <= ceiling) {
+				return true;
+			}
+			step = (step - 0.08) * 0.98;
+		}
+		return false;
 	}
 
 	/**

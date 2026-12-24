@@ -1326,6 +1326,28 @@ class PathWalkerIT {
 	}
 
 	@Test
+	void carpetsOverTripwireBetweenTheCornersAreWalkedRound() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var run = roomWalk(s -> {
+				for (int dz = -3; dz <= 2; dz++) {
+					place(s, 0, FEET_Y, dz, Material.TRIPWIRE.createBlockData());
+					place(s, 0, FEET_Y + 1, dz, Material.WHITE_CARPET.createBlockData());
+				}
+			}, FEET_Y, pace, PathRule.ANY, w -> {
+			});
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+			var structure = structure();
+			try {
+				assertEquals(List.of(), run.feet().stream()
+						.filter(p -> p.x() == structure.cx && Math.abs(2 * (p.z() - structure.cz) + 1) <= 5).toList(),
+						pace + " went under the carpets: " + run.feet());
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
 	void aBotKnockedOffItsLineGetsBackToItsPath() throws Exception {
 		// Sideways to the line, 15 ticks into the walk.
 		var push = new Vector(-ROOM_TO_DZ + ROOM_FROM_DZ, 0, ROOM_TO_DX - ROOM_FROM_DX).normalize().multiply(0.8);
