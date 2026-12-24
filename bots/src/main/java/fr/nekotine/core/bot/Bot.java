@@ -50,9 +50,11 @@ import org.bukkit.inventory.EquipmentSlot;
  * one-shot called on a failed or removed bot is dropped at once.
  *
  * <p>
- * After each respawn the server sends (death or world change), the bot answers
- * with the player-loaded ack and resends its held keys, as a fresh client
- * player does.
+ * A dead bot sends its keys as released, as a client's death screen does (also
+ * under the immediate-respawn game rule, where a client opens none); the
+ * getters still return them. After each respawn the server sends (death or
+ * world change), the bot answers with the player-loaded ack and resends its
+ * held keys, as a fresh client player does.
  *
  * <p>
  * Initially every key is released, the heading follows the look and the look is
