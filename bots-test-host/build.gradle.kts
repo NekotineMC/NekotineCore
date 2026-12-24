@@ -45,7 +45,8 @@ paperJunitServer {
             .orElse(1000f)
 }
 
-// ParkourReachIT measures jump physics for about 4 minutes: it only runs with
+// ParkourReachIT measures jump physics for about 4 minutes, SneakHopIT's table
+// sneaking hops for about 2: they only run with
 // -Pnekotine.measureJumps.
 tasks.named<Test>("integrationTest") {
     systemProperty(

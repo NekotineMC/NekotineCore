@@ -100,6 +100,9 @@ public final class BotBody implements Bot {
 
 	private boolean loadedAckSent;
 
+	/** Whether Paper may still drop a move since the last teleport. */
+	private boolean teleported;
+
 	private boolean removed;
 
 	private RuntimeException fault;
@@ -626,8 +629,16 @@ public final class BotBody implements Bot {
 		// Knockback and setVelocity, as the client takes them before its tick.
 		handle.setClientVelocity(connection.takeVelocity(handle.clientVelocity()));
 		var target = handle.simulate(input, heading != null ? heading : lookYaw, lookPitch);
-		writeInbound(new ServerboundMovePlayerPacket.PosRot(target, lookYaw, lookPitch, handle.clientOnGround(),
-				handle.clientHorizontalCollision()));
+		var move = new ServerboundMovePlayerPacket.PosRot(target, lookYaw, lookPitch, handle.clientOnGround(),
+				handle.clientHorizontalCollision());
+		writeInbound(move);
+		if (teleported && connection.isConnected() && !connection.teleports() && !handle.position().equals(target)) {
+			// Paper drops one move after a teleport, the one that follows a step too short
+			// for a PlayerMoveEvent, and does not tell the client, which goes on from where
+			// it is. The next simulation starts from the server's position: sent again.
+			teleported = false;
+			writeInbound(move);
+		}
 		if (slot != sentSlot && connection.isConnected()) {
 			sentSlot = slot;
 			writeInbound(new ServerboundSetCarriedItemPacket(slot));
@@ -694,6 +705,7 @@ public final class BotBody implements Bot {
 		if (teleportId != BotConnection.NO_TELEPORT) {
 			// The client lands on the teleport target with no velocity.
 			handle.resetClientVelocity();
+			teleported = true;
 			writeInbound(new ServerboundAcceptTeleportationPacket(teleportId));
 		}
 		for (var keepAlive = connection.pollKeepAlive(); keepAlive != null; keepAlive = connection.pollKeepAlive()) {

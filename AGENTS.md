@@ -53,7 +53,7 @@ Utility library for PaperMC plugins (French README and Javadoc), consumed as sou
 ## How often to run the tests
 
 - Full checks run once per story, on the final code, after the review fixes: `gradlew build` and the full `integrationTest` in each repository the story changes.
-- `ParkourReachIT` (about 4 minutes) only runs with `-Pnekotine.measureJumps`. Run it once when `PathWalker`, the path search, bot physics or the Paper version changes.
+- `ParkourReachIT` (about 4 minutes) only runs with `-Pnekotine.measureJumps`. Run it once when `PathWalker`, the path search, bot physics or the Paper version changes. The table of `SneakHopIT` (sneaking in the air, about 2 minutes) runs with the same flag: when bot physics or the Paper version changes.
 - New or changed test classes run 3 times in a row, those classes only (`--tests '*ClassIT'`). While working, run only the classes a change touches.
 - A failure is never dismissed by a green rerun: run it alone and explain it, or record it in Vi6Clean's `_bmad-output/implementation-artifacts/deferred-work.md`.
 - A finding which says a test may pass or fail wrongly is settled when it is found, never deferred.

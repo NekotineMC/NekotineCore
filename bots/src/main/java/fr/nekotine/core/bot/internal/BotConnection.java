@@ -131,6 +131,11 @@ final class BotConnection extends Connection {
 		return pendingTeleportId.getAndSet(NO_TELEPORT);
 	}
 
+	/** @return whether the server sent a teleport not taken yet. */
+	boolean teleports() {
+		return pendingTeleportId.get() != NO_TELEPORT;
+	}
+
 	/** @return the oldest unanswered keep-alive id, or {@code null}. */
 	Long pollKeepAlive() {
 		return pendingKeepAlives.poll();
