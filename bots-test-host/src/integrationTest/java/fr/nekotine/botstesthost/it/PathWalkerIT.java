@@ -3892,7 +3892,11 @@ class PathWalkerIT {
 		var goal = new Point(1, FEET_Y + 1, 2);
 		var run = parkourWalk(s -> windowPane(s, false, panes), new Point(0, FEET_Y, -4), goal, Pace.FASTEST,
 				Pace.FASTEST);
-		assertParkourWalk(run, "window panes diagonal at FASTEST", new Point(1, FEET_Y + 1, 1), true);
+		assertCleanParkourWalk(run, "window panes diagonal at FASTEST", true);
+		assertEquals(goal, run.arrival(), "not on the pane's cell: " + run);
+		// It flies across x, and rests along the strip past the block it reached.
+		assertEquals(FEET_Y + 1, run.end().y(), "off the ledge: " + run);
+		assertEquals(1, run.end().z(), "not beside the panes, on the take-off's side: " + run);
 		// The name is a two-by diagonal, not just a walk onto the pane's cell: a
 		// straight hop from the dx 1 slab lands the same cell (the sibling test's own
 		// move), and P2's time-based costs could flip that tie silently. Pin that the
