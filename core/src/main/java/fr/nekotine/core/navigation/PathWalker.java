@@ -157,7 +157,8 @@ public final class PathWalker {
 	/**
 	 * How far, horizontally, from a stretch's last point the body must stand to
 	 * sprint-jump, in blocks: one sprint-jump (about 3.7 to 4 blocks, measured on a
-	 * bot in {@code PathWalkerIT}) plus a stride to settle.
+	 * bot in {@code PathWalkerIT}) plus a stride to settle. The search costs a
+	 * stretch as sprint-jumped from the same length on.
 	 */
 	public static final double SPRINT_JUMP_REACH = 5.0;
 
@@ -171,9 +172,9 @@ public final class PathWalker {
 	 * How far past the take-off block's centre, along the leap, the body jumps, in
 	 * blocks. Its box leaves the block past 0.8, so a body moving up to 0.5 block a
 	 * tick still jumps from the block. {@code ParkourReachIT} measured the reach of
-	 * hops from this seam.
+	 * hops from this seam, which the search counts from too.
 	 */
-	public static final double GAP_TAKEOFF = 0.3;
+	public static final double GAP_TAKEOFF = ParkourReach.GAP_TAKEOFF;
 
 	/**
 	 * How far apart, centre to centre, the blocks of a hop may be for a walking
@@ -555,11 +556,15 @@ public final class PathWalker {
 
 		@Override
 		public Reading read(World world, int x, int y, int z) {
-			return BlockModel.read(data(world, x, y, z), world);
+			return BlockModel.read(view(world), data -> BlockModel.read(data, world), x, y, z);
 		}
 
 		@Override
 		public BlockModel.Footprint footprint(World world, int x, int y, int z) {
+			// The very constant: a panel or scaffolding under a carpet, see BlockModel.
+			if (read(world, x, y, z) == Reading.FULL_FLOOR) {
+				return BlockModel.Footprint.FULL;
+			}
 			var footprint = BlockModel.footprint(data(world, x, y, z), world);
 			return footprint == null ? BlockModel.Footprint.FULL : footprint;
 		}
@@ -1767,7 +1772,8 @@ public final class PathWalker {
 			double touches = Math.max(roomX > 0 ? roomX * length / Math.abs(dx) : 0,
 					roomZ > 0 ? roomZ * length / Math.abs(dz) : 0);
 			var floor = clearance.read(track.world(), track.xs()[cursor], track.ys()[cursor] - 1, track.zs()[cursor]);
-			double top = track.ys()[cursor] - 1 + (floor.kind() == Kind.FLOOR ? floor.low() : 1);
+			// The highest top, as the search counts: stairs met from the side
+			double top = track.ys()[cursor] - 1 + floor.high();
 
 			// The flight from here, forward held
 			speed += sprints ? SPRINT_JUMP_PUSH : 0;
@@ -1909,7 +1915,7 @@ public final class PathWalker {
 			ux /= length;
 			uz /= length;
 			var floor = clearance.read(world, x, y - 1, z);
-			double top = y - 1 + floor.low();
+			double top = y - 1 + floor.high();
 			boolean mayBrake = previous != null && (floor.kind() == Kind.FLOOR || floor.kind() == Kind.SCAFFOLD)
 					&& location.getY() >= top;
 			// What catches a body one block past the aim: a floor no lower than a step

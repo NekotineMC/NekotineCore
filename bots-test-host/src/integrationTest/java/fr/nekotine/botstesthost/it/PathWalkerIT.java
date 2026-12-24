@@ -1326,6 +1326,28 @@ class PathWalkerIT {
 	}
 
 	@Test
+	void carpetsOverTripwireBetweenTheCornersAreWalkedRound() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var run = roomWalk(s -> {
+				for (int dz = -3; dz <= 2; dz++) {
+					place(s, 0, FEET_Y, dz, Material.TRIPWIRE.createBlockData());
+					place(s, 0, FEET_Y + 1, dz, Material.WHITE_CARPET.createBlockData());
+				}
+			}, FEET_Y, pace, PathRule.ANY, w -> {
+			});
+			assertEquals(List.of(WalkStatus.WALKING, WalkStatus.ARRIVED), run.phases(), "not arrived: " + run);
+			var structure = structure();
+			try {
+				assertEquals(List.of(), run.feet().stream()
+						.filter(p -> p.x() == structure.cx && Math.abs(2 * (p.z() - structure.cz) + 1) <= 5).toList(),
+						pace + " went under the carpets: " + run.feet());
+			} finally {
+				clear(structure);
+			}
+		}
+	}
+
+	@Test
 	void aBotKnockedOffItsLineGetsBackToItsPath() throws Exception {
 		// Sideways to the line, 15 ticks into the walk.
 		var push = new Vector(-ROOM_TO_DZ + ROOM_FROM_DZ, 0, ROOM_TO_DX - ROOM_FROM_DX).normalize().multiply(0.8);
@@ -3870,7 +3892,11 @@ class PathWalkerIT {
 		var goal = new Point(1, FEET_Y + 1, 2);
 		var run = parkourWalk(s -> windowPane(s, false, panes), new Point(0, FEET_Y, -4), goal, Pace.FASTEST,
 				Pace.FASTEST);
-		assertParkourWalk(run, "window panes diagonal at FASTEST", new Point(1, FEET_Y + 1, 1), true);
+		assertCleanParkourWalk(run, "window panes diagonal at FASTEST", true);
+		assertEquals(goal, run.arrival(), "not on the pane's cell: " + run);
+		// It flies across x, and rests along the strip past the block it reached.
+		assertEquals(FEET_Y + 1, run.end().y(), "off the ledge: " + run);
+		assertEquals(1, run.end().z(), "not beside the panes, on the take-off's side: " + run);
 		// The name is a two-by diagonal, not just a walk onto the pane's cell: a
 		// straight hop from the dx 1 slab lands the same cell (the sibling test's own
 		// move), and P2's time-based costs could flip that tie silently. Pin that the

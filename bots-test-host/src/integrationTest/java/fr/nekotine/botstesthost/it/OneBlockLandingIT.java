@@ -25,6 +25,8 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.type.Stairs;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
@@ -64,6 +66,10 @@ class OneBlockLandingIT {
 	private enum After {
 		/** Air: the path ends on the landing. */
 		AIR,
+		/** The same, the landing being stairs whose high half is the far one. */
+		AIR_PAST_STAIRS_UP,
+		/** The same, the high half being the near one. */
+		AIR_PAST_STAIRS_DOWN,
 		/** Air, then the same hop again, level, onto a floor. */
 		HOP,
 		/** Air, then a hop to the side over one block, onto a floor. */
@@ -144,6 +150,18 @@ class OneBlockLandingIT {
 	}
 
 	@Test
+	void aHopLandsOnStairsFromEitherSide() throws Exception {
+		var courses = new ArrayList<Course>();
+		for (int a = 2; a <= 3; a++) {
+			for (var after : List.of(After.AIR_PAST_STAIRS_UP, After.AIR_PAST_STAIRS_DOWN)) {
+				courses.add(new Course(Pace.SPRINT, a, 0, 1, RunUp.LEVEL, after));
+				courses.add(new Course(Pace.FASTEST, a, 0, 1, RunUp.LEVEL, after));
+			}
+		}
+		assertLands(courses);
+	}
+
+	@Test
 	void aHopOntoAFloorThatGoesOnIsNotBraked() throws Exception {
 		var courses = new ArrayList<Course>();
 		for (int rise = -1; rise <= 1; rise++) {
@@ -202,7 +220,13 @@ class OneBlockLandingIT {
 				}
 				put(structure, lane, 0, 0, 0);
 				put(structure, lane, a, course.rise, l);
-				for (int on = 0; on < 3 && course.after != After.AIR; on++) {
+				boolean stairs = course.after == After.AIR_PAST_STAIRS_UP || course.after == After.AIR_PAST_STAIRS_DOWN;
+				if (stairs) {
+					var data = (Stairs) Material.STONE_STAIRS.createBlockData();
+					data.setFacing(course.after == After.AIR_PAST_STAIRS_UP ? BlockFace.EAST : BlockFace.WEST);
+					structure.placed.getLast().setBlockData(data, false);
+				}
+				for (int on = 0; on < 3 && course.after != After.AIR && !stairs; on++) {
 					switch (course.after) {
 						case HOP -> put(structure, lane, 2 * a + on, course.rise, 2 * l);
 						case TURN -> put(structure, lane, a, course.rise, l + 2 + on);
@@ -211,7 +235,7 @@ class OneBlockLandingIT {
 					}
 				}
 				searches.add(finder.find(at(structure, lane, -RUN_UP, startY, 0), switch (course.after) {
-					case AIR -> at(structure, lane, a, landingY, l);
+					case AIR, AIR_PAST_STAIRS_UP, AIR_PAST_STAIRS_DOWN -> at(structure, lane, a, landingY, l);
 					case HOP -> at(structure, lane, 2 * a + 1, landingY, 2 * l);
 					case TURN -> at(structure, lane, a, landingY, l + 3);
 					case FLOOR -> at(structure, lane, a + 3, landingY, l);

@@ -4,6 +4,7 @@ import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.Passage;
 import java.util.Arrays;
 
@@ -373,16 +374,6 @@ final class AStarSearch {
 	 * sprinting alone needs 7.
 	 */
 	static final double CHAIN_SPEED = 0.36;
-
-	/**
-	 * How far a chain-jumped stretch must run, in blocks, for a walked block to be
-	 * costed at {@link #CHAIN_SPEED}: the headroom a sprint-jump needs to chain,
-	 * which is {@link fr.nekotine.core.navigation.PathWalker}'s own reach of the
-	 * same name. The search mirrors the walker's drive condition — a straight, flat
-	 * run with headroom this far — rather than a body's path history (Story 7.16's
-	 * PF-2).
-	 */
-	static final double CHAIN_REACH = 5.0;
 
 	/**
 	 * The default how far the priority is inflated: the open set orders by
@@ -2169,11 +2160,10 @@ final class AStarSearch {
 			return;
 		}
 		// The landing's own ceiling is the last word on the apex: it caps the arc where
-		// the body stands. And a landing one level up must not hang under an overhang
-		// lower than the one the flight passes: the body rises into it head-first,
-		// which
-		// is a stall, whereas a jump through a low tunnel lands on a step inside it
-		// (Story 7.16's Secretariat window, where both ceilings are the same slab).
+		// the body stands. And under one lower than the flight's own, a body comes down
+		// onto a higher floor from beside it, or not at all, whereas a jump through a
+		// low tunnel lands on a step inside it (Story 7.16's Secretariat window, where
+		// both ceilings are the same slab).
 		double ceiling = ceilingRise(lx, lz, ly, floor);
 		if (ly < y) {
 			// And the ceiling over the flight down the landing column caps the arc the way
@@ -2182,14 +2172,14 @@ final class AStarSearch {
 			// comes down to stand.
 			ceiling = Math.min(ceiling, ceilingRise(lx, lz, y, floor));
 		}
-		if (ly > y && ceiling + EPSILON < rise) {
+		if (!ParkourReach.comesDownUnder(rise, ceiling, ly - 1 + grid.high(lx, ly - 1, lz) - floor)) {
 			return;
 		}
 		double apex = Math.min(rise, ceiling);
 		if (apex <= 0) {
 			return;
 		}
-		int highest = apex < ParkourReach.APEX - EPSILON ? y + 1 : y + 2;
+		int highest = rise < ParkourReach.APEX - EPSILON ? y + 1 : y + 2;
 		if (meetsBesideAPanel(x, y, z, dx, dz, n, y, highest)
 				|| meetsBesideAPanel(lx, ly, lz, -dx, -dz, n, Math.min(y, ly), highest)) {
 			return;
@@ -3182,18 +3172,19 @@ final class AStarSearch {
 	 * Whether a walked block from (x, y, z) along (dx, dz) is run at the chained
 	 * sprint-jump speed: only {@link Pace#FASTEST} chains, and only along a
 	 * straight stretch the body would sprint-jump its whole length of — same floor
-	 * level, {@link #CHAIN_REACH} blocks clear ahead with room over the head for
-	 * the jump (feet, head and feet+2 open), no column or door to break the stride.
-	 * It is read from the ground the move sees, not the route taken to reach it:
-	 * the same test {@link fr.nekotine.core.navigation.PathWalker} drives its
-	 * sprint-jump by, given as a property of the move (Story 7.16's PF-2). A
-	 * diagonal needs both the cells its box sweeps beside it clear as well.
+	 * level, {@link PathWalker#SPRINT_JUMP_REACH} blocks clear ahead with room over
+	 * the head for the jump (feet, head and feet+2 open), no column or door to
+	 * break the stride. It is read from the ground the move sees, not the route
+	 * taken to reach it: the same test
+	 * {@link fr.nekotine.core.navigation.PathWalker} drives its sprint-jump by,
+	 * given as a property of the move (Story 7.16's PF-2). A diagonal needs both
+	 * the cells its box sweeps beside it clear as well.
 	 */
 	private boolean chained(int x, int y, int z, int dx, int dz) {
 		if (!chains) {
 			return false;
 		}
-		int steps = (int) Math.ceil(CHAIN_REACH);
+		int steps = (int) Math.ceil(PathWalker.SPRINT_JUMP_REACH);
 		for (int s = 0; s < steps; s++) {
 			int nx = x + dx * s;
 			int nz = z + dz * s;

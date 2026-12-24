@@ -1043,10 +1043,22 @@ class AStarSearchTest {
 				assertFalse(result.reached(), "a 3-block gap up is jumped: " + points(result));
 			}
 		}
-		// Up needs the landing column open up to the take-off feet + 3.
+		// A block at the landing's y+2 leaves a jump the tick at 1.02 to come down in
+		// (SneakHopIT), and one 0.1875 lower none on its way down.
 		var low = gapCorridor(2).solid(0, 1, 5, 0, 1, 12).solid(0, 4, 5, 0, 4, 5);
-		assertFalse(search(low, PathRule.ANY, Pace.FASTEST, GAP_FROM, new Point(0, 2, 12)).reached(),
-				"jumped up under a block at the landing's y+2");
+		assertTrue(search(low, PathRule.ANY, Pace.FASTEST, GAP_FROM, new Point(0, 2, 12)).reached(),
+				"not jumped up under a block at the landing's y+2");
+	}
+
+	@Test
+	void aCeilingOverTheLandingOnlyLetsTheTicksThatFitUnderIt() {
+		// The feet of a jump, falling: 1.18, 1.02, 0.80, 0.495, 0.12 (SneakHopIT).
+		assertFalse(ParkourReach.comesDownUnder(ParkourReach.APEX, 0.7, 0.5), "half a block up, 2 of room");
+		assertTrue(ParkourReach.comesDownUnder(ParkourReach.APEX, 1.2, 0.5), "half a block up, 2.5 of room");
+		assertTrue(ParkourReach.comesDownUnder(ParkourReach.APEX, 1.2, 1), "a block up, 2 of room");
+		assertFalse(ParkourReach.comesDownUnder(ParkourReach.APEX, 1.0125, 1), "a block up, 1.8125 of room");
+		assertTrue(ParkourReach.comesDownUnder(0.7, 0.7, 0.5), "the same ceiling over the whole flight");
+		assertTrue(ParkourReach.comesDownUnder(ParkourReach.APEX, 0.2, 0), "a level landing");
 	}
 
 	@Test
@@ -3357,11 +3369,9 @@ class AStarSearchTest {
 		var to = new Point(3, 2, 1);
 		var capped = search(secretariatCorner(true), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, to);
 		assertFalse(hops(capped, WINDOW_FROM, to), "the (+2,-1) window corner was leapt to: " + points(capped));
-		// And no parkour stride lands on the corner at all, however the path is routed:
-		// the capped arc onto the raised lip is gone round, never leapt to.
-		var pts = points(capped);
-		assertFalse(parkourJumps(capped).stream().anyMatch(i -> pts.get(i).equals(to)),
-				"the (+2,-1) corner was a parkour landing: " + pts + " " + List.of(capped.moves()));
+		// Off the floor under the window instead, straight and a block up, where the
+		// ceiling leaves the jump its height.
+		assertEquals(List.of(WINDOW_FROM, new Point(1, 1, 1), to), points(capped));
 	}
 
 	@Test

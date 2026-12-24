@@ -5284,6 +5284,27 @@ class PathWalkerTest {
 		return z + 3 / 32.0;
 	}
 
+	@Test
+	void aHopOntoStairsBrakesForTheirHighestTopAsTheSearchCounts() {
+		for (double low : new double[]{1, 0.5}) {
+			floor(0, 0, 0, 0);
+			solid.add("0 -1 3");
+			floors.put("0 -1 3", new Reading(Kind.FLOOR, low, 1, 0));
+			var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 3), Set.of(1)));
+			body.onGround = true;
+			body.at(0.5, 0, 0.5 + PathWalker.GAP_TAKEOFF);
+			step(walker);
+			body.onGround = false;
+			body.at(0.5, 0.2522, 2.42);
+			step(walker);
+			body.at(0.5, 0.1768, 2.7);
+			step(walker);
+			var flying = movement(body.applied());
+			assertTrue(flying.contains("forward true"),
+					"braked over a floor " + low + " high at its lowest: " + flying);
+		}
+	}
+
 	/**
 	 * A hop from (0, 0, 0) over two void cells onto the plate of the leaf at (0,
 	 * -1, 3), at {@code pace}.
@@ -5588,6 +5609,20 @@ class PathWalkerTest {
 		body.at(0.5, 0, 0.954);
 		step(walker);
 		assertHopKeys(0, true, true, movement(body.applied()));
+	}
+
+	@Test
+	void aSlowBodyRunsOnForTheHighestTopOfStairs() {
+		floor(0, 0, 0, 0);
+		solid.add("0 -1 4");
+		floors.put("0 -1 4", new Reading(Kind.FLOOR, 0.5, 1, 0));
+		var walker = hopWalker(Pace.FASTEST, new Parkour(path(0, 0, 0, 0, 0, 4), Set.of(1)));
+		body.onGround = true;
+		body.at(0.5, 0, 0.78);
+		step(walker);
+		body.at(0.5, 0, 0.81);
+		step(walker);
+		assertHopKeys(0, false, true, movement(body.applied()));
 	}
 
 	@Test

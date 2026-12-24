@@ -171,31 +171,31 @@ public final class SwimReach {
 
 	/**
 	 * The bottom edge of the surface float band, feet offset above the top water
-	 * block's bottom: {@code SURFACE/WALK} rode its lowest tick at exactly 0.228
+	 * block's bottom: {@code SURFACE/WALK} rode its lowest tick at exactly 0.221
 	 * and never below it across the row's 113-tick run — window: min and max feet
 	 * over a whole round. The walked float sits the body <em>at</em> this edge,
-	 * tapping jump once per bob (14 taps in 113 ticks, no hold longer than a tick).
-	 * It is the edge of a float left to itself: a walked bank round dips under it
-	 * once the exit arms, to the depth {@link #EXIT_DIP} states.
+	 * tapping jump once per bob (13 taps in 113 ticks, no hold longer than two). It
+	 * is the edge of a float left to itself: a walked bank round dips under it once
+	 * the exit arms, to the depth {@link #EXIT_DIP} states.
 	 */
-	public static final double FLOAT_LOW = 0.228;
+	public static final double FLOAT_LOW = 0.221;
 
 	/**
-	 * The top edge of the same band: {@code SURFACE/FASTEST} rode to exactly 0.368
+	 * The top edge of the same band: {@code SURFACE/FASTEST} rode to exactly 0.375
 	 * and never above, and so did each {@code BANK_*} round M1c measured riding the
-	 * wall unclimbed — those wall-rides read 0.368 or 0.318 depending on their sink
-	 * phase, never higher. The band is the whole story of a dry-head float — feet
-	 * between 0.228 and 0.368 of the top water block, head dry, air at
-	 * {@link #AIR_MAX} forever, the swim pose never engaging — and from inside the
-	 * band both paces now climb every bank up to the rise maximum, from every bob
-	 * phase: the walked body with the exit's dip-and-rise, the sprinted body with
-	 * the same manoeuvre or, at the earliest phase, on momentum
-	 * ({@link #BANK_RISE_MAX}). Each pace rides one edge: walked at the bottom,
-	 * sprinted at the top. The edges are bit-reproducible across rounds when the
-	 * start phase is pinned (the gates below); un-pinned starts settle anywhere
-	 * between them, so a search may count on the band, never on where in it.
+	 * wall unclimbed — those wall-rides read lower, depending on their sink phase,
+	 * never higher. The band is the whole story of a dry-head float — feet between
+	 * 0.221 and 0.375 of the top water block, head dry, air at {@link #AIR_MAX}
+	 * forever, the swim pose never engaging — and from inside the band both paces
+	 * now climb every bank up to the rise maximum, from every bob phase: the walked
+	 * body with the exit's dip-and-rise, the sprinted body with the same manoeuvre
+	 * or, at the earliest phase, on momentum ({@link #BANK_RISE_MAX}). Each pace
+	 * rides one edge: walked at the bottom, sprinted at the top. The edges are
+	 * bit-reproducible across rounds when the start phase is pinned (the gates
+	 * below); un-pinned starts settle anywhere between them, so a search may count
+	 * on the band, never on where in it.
 	 */
-	public static final double FLOAT_HIGH = 0.368;
+	public static final double FLOAT_HIGH = 0.375;
 
 	/**
 	 * The highest bank top, in feet offsets above the top water block's bottom,

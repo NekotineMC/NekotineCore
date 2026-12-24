@@ -1,6 +1,8 @@
 package fr.nekotine.core.navigation.astar;
 
+import fr.nekotine.core.navigation.BlockView;
 import java.util.Collection;
+import java.util.function.Function;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
@@ -10,6 +12,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.block.data.type.MossyCarpet;
 import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.util.BoundingBox;
 
@@ -30,14 +33,14 @@ import org.bukkit.util.BoundingBox;
  * panes, bars (iron or copper), end rods, lightning rods and chains are
  * {@link Kind#POST}s, thin posts that a body passes beside (see
  * {@link #postGap}) through their collision {@link Footprint}; carpets are
- * {@link Kind#OPEN}, which holds over a floor only: {@link SnapshotView} reads
- * what lies under them. A waterlogged post blocks. The blocks whose collision
- * shape depends on their position are classified by material too (moving
- * pistons and bamboo block, firefly bushes are open, scaffolding: a block that
- * stands on something, vanilla's {@code bottom=false}, is a
- * {@link Kind#SCAFFOLD} block the body hangs in and stands on, one held up
- * sideways over air ({@code bottom=true}) a full floor). Every other block is
- * read from its collision shape, the boxes of
+ * {@link Kind#OPEN}, which holds over a floor only:
+ * {@link #read(BlockView, Function, int, int, int)} reads what lies under them.
+ * A waterlogged post blocks. The blocks whose collision shape depends on their
+ * position are classified by material too (moving pistons and bamboo block,
+ * firefly bushes are open, scaffolding: a block that stands on something,
+ * vanilla's {@code bottom=false}, is a {@link Kind#SCAFFOLD} block the body
+ * hangs in and stands on, one held up sideways over air ({@code bottom=true}) a
+ * full floor). Every other block is read from its collision shape, the boxes of
  * {@link BlockData#getCollisionShape}, in block coordinates:
  * <ul>
  * <li>no box: {@link Kind#OPEN};</li>
@@ -284,6 +287,40 @@ public final class BlockModel {
 		// Nothing but the block's own collision shape decides it.
 		return classifyShape(ofShape(data.getCollisionShape(new Location(world, 0, 0, 0)).getBoundingBoxes()),
 				waterlogged);
+	}
+
+	/**
+	 * What the block at a position is to the body, with a carpet read with the
+	 * block under it: open over a floor only, where a body on that floor is lifted
+	 * onto it by its step height (Story 7.29). On a scaffolding block or an open
+	 * trapdoor, which hold a body, the two are one {@link Reading#FULL_FLOOR}, that
+	 * very constant; on anything else the carpet blocks.
+	 *
+	 * @param read
+	 *            reads one block by itself, as {@link #read(BlockData, World)}; it
+	 *            gets {@code null} where the view has no data
+	 */
+	public static Reading read(BlockView view, Function<BlockData, Reading> read, int x, int y, int z) {
+		var data = view.getBlockData(x, y, z);
+		var reading = read.apply(data);
+		if (isCarpet(data)) {
+			var under = view.getBlockData(x, y - 1, z);
+			var kind = read.apply(under).kind();
+			return kind == Kind.FLOOR || kind == Kind.SCAFFOLD
+					|| kind == Kind.EDGE && !Tag.CLIMBABLE.isTagged(under.getMaterial()) ? reading : Reading.BLOCKED;
+		}
+		boolean holds = reading.kind() == Kind.SCAFFOLD
+				|| reading.kind() == Kind.EDGE && !Tag.CLIMBABLE.isTagged(data.getMaterial());
+		return holds && isCarpet(view.getBlockData(x, y + 1, z)) ? Reading.FULL_FLOOR : reading;
+	}
+
+	private static boolean isCarpet(BlockData data) {
+		if (data instanceof MossyCarpet moss) {
+			// What grows up the walls beside it is not solid.
+			return moss.isBottom();
+		}
+		return data != null
+				&& (Tag.WOOL_CARPETS.isTagged(data.getMaterial()) || data.getMaterial() == Material.MOSS_CARPET);
 	}
 
 	/**
