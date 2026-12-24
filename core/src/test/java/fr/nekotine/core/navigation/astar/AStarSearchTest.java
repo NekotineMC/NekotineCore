@@ -2067,6 +2067,19 @@ class AStarSearchTest {
 		assertEquals(new Point(1, 1, 1), points(result).getFirst());
 	}
 
+	@Test
+	void aBodyAlreadyNearestAnUnreachableGoalStaysInItsOwnCell() {
+		// The same place in its cell, with moves to leave it: one search, whose answer
+		// is where the body stands.
+		var grid = new Grid(5, 5).set(Cell.SOLID, 1, 1, 0, 1, 6, 0);
+		var goal = new Point(1, 7, 0);
+		var centred = search(grid, PathRule.ANY, 1.5, 1.0, 1.5, goal);
+		var leaning = search(grid, PathRule.ANY, 1.95, 1.0, 1.5, goal);
+		assertFalse(leaning.reached(), "the pillar's top was reached: " + points(leaning));
+		assertEquals(List.of(new Point(1, 1, 1)), points(leaning));
+		assertEquals(centred.expanded(), leaning.expanded(), "expanded nodes");
+	}
+
 	/**
 	 * An unconnected pane, or iron bars: a 2/16 square in the middle of the block.
 	 */

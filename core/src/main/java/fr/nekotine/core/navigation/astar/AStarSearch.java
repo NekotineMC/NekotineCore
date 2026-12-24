@@ -869,7 +869,8 @@ final class AStarSearch {
 	 * overlaps, that it may enter (standable or a post cell), the largest overlap,
 	 * x before z on a tie. A body leaning in the gap beside a post therefore starts
 	 * and ends on the ledge it leans back to, not over the void, and a path planned
-	 * from there agrees with the one it came on.
+	 * from there agrees with the one it came on. A start with a floor of its own
+	 * moves there too when no move at all leaves its cell; a goal does not.
 	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double sx,
 			double sy, double sz, double gx, double gy, double gz, int budget) {
@@ -888,7 +889,9 @@ final class AStarSearch {
 		int[] start = search.stoodOn(sx, sy, sz);
 		int[] goal = search.stoodOn(gx, gy, gz);
 		var result = search.answer(pace, start[0], start[1], start[2], goal[0], goal[1], goal[2], budget);
-		if (result.reached() || result.size() > 1) {
+		// Deeper drops are searched twice when the goal is not reached (see answer)
+		int searches = maxDrop == MAX_DROP ? 1 : 2;
+		if (result.reached() || result.expanded() > searches) {
 			return result;
 		}
 		// No move leaves the start: a body whose centre came to rest in the cell of a
