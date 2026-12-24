@@ -56,4 +56,5 @@ Utility library for PaperMC plugins (French README and Javadoc), consumed as sou
 - `ParkourReachIT` (about 4 minutes) only runs with `-Pnekotine.measureJumps`. Run it once when `PathWalker`, the path search, bot physics or the Paper version changes.
 - New or changed test classes run 3 times in a row, those classes only (`--tests '*ClassIT'`). While working, run only the classes a change touches.
 - A failure is never dismissed by a green rerun: run it alone and explain it, or record it in Vi6Clean's `_bmad-output/implementation-artifacts/deferred-work.md`.
+- A finding which says a test may pass or fail wrongly is settled when it is found, never deferred.
 - Vi6Clean runs everything 3 times in a row once per epic, in its last story.

@@ -766,7 +766,11 @@ class BotHandsIT {
 			PaperServer.awaitTicks(2);
 			control(() -> bot.player().setHealth(0));
 			PaperServer.awaitTicks(3);
-			assertTrue(PaperServer.onMain(() -> bot.player().isDead()), "the bot did not die");
+			PaperServer.onMain(() -> {
+				assertTrue(bot.player().isDead(), "the bot did not die");
+				assertFalse(bot.player().getCurrentInput().isSneak(), "the dead bot still holds sneak");
+				return null;
+			});
 			scene.packets().seen.clear();
 			control(bot::respawn);
 			PaperServer.awaitTicks(5);

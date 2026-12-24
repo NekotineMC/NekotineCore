@@ -572,22 +572,25 @@ public final class BotBody implements Bot {
 	}
 
 	/**
-	 * Sends the controls as a client would: the input if it changed (and the sprint
-	 * command if sprint changed: STOP_SPRINTING on a release only while the server
-	 * sprints the bot, START_SPRINTING on a press only if a client could start
-	 * sprinting, see {@link #couldStartSprinting}), STOP_SPRINTING if the key is
-	 * held while the server sprints a bot that no longer has the food to sprint,
-	 * START_SPRINTING again if sprint did not change but the server cleared the
-	 * sprinting of a bot that holds sprint and could sprint (see
-	 * {@link #shouldResyncSprint}), then one client physics step along the heading,
-	 * from the velocity the server last gave the bot if any, and the resulting
-	 * position with the look, then the slot if it changed, then the queued
-	 * one-shots in call order. Stops writing as soon as the connection closes; what
-	 * is left is dropped.
+	 * Sends the controls as a client would, with every key released while the bot
+	 * is dead: the input if it changed (and the sprint command if sprint changed:
+	 * STOP_SPRINTING on a release only while the server sprints the bot,
+	 * START_SPRINTING on a press only if a client could start sprinting, see
+	 * {@link #couldStartSprinting}), STOP_SPRINTING if the key is held while the
+	 * server sprints a bot that no longer has the food to sprint, START_SPRINTING
+	 * again if sprint did not change but the server cleared the sprinting of a bot
+	 * that holds sprint and could sprint (see {@link #shouldResyncSprint}), then
+	 * one client physics step along the heading, from the velocity the server last
+	 * gave the bot if any, and the resulting position with the look, then the slot
+	 * if it changed, then the queued one-shots in call order. Stops writing as soon
+	 * as the connection closes; what is left is dropped.
 	 */
 	private void apply() {
 		applySteps++;
-		var input = new Input(forward, backward, left, right, jump, sneak, sprint);
+		// The death screen releases a client's keys, and closing it presses those still
+		// held. Paper keeps the last input across a respawn: without the release, a
+		// held sneak would be no change to it, and the respawned bot would stand.
+		var input = handle.isAlive() ? new Input(forward, backward, left, right, jump, sneak, sprint) : Input.EMPTY;
 		boolean sprintChanged = input.sprint() != sentInput.sprint();
 		if (!input.equals(sentInput)) {
 			sentInput = input;
