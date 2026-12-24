@@ -2056,6 +2056,17 @@ class AStarSearchTest {
 	 */
 	private static final BlockModel.Footprint PANE_EW = new BlockModel.Footprint(0, 1, 7 / 16.0, 9 / 16.0);
 
+	@Test
+	void aBodyWhoseCentreRestsInAPanesCellStartsOnTheFloorBesideIt() {
+		// The pane at x 1 runs from a wall to another pane, with a block beside that
+		// one: no move leaves its cell.
+		var grid = new Grid(5, 5).set(Cell.SOLID, 0, 1, 0, 0, 2, 0).set(Cell.SOLID, 2, 1, 1, 2, 2, 1)
+				.post(1, 1, 0, PANE_EW).post(2, 1, 0, PANE_EW);
+		var result = search(grid, PathRule.ANY, 1.44, 1.0, 0.96, new Point(1, 1, 3));
+		assertTrue(result.reached(), "the start in the pane's cell reached nothing: " + points(result));
+		assertEquals(new Point(1, 1, 1), points(result).getFirst());
+	}
+
 	/**
 	 * An unconnected pane, or iron bars: a 2/16 square in the middle of the block.
 	 */

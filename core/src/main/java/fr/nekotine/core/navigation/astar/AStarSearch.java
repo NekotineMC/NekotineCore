@@ -887,7 +887,18 @@ final class AStarSearch {
 		var search = new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, WEIGHT, maxDrop);
 		int[] start = search.stoodOn(sx, sy, sz);
 		int[] goal = search.stoodOn(gx, gy, gz);
-		return search.answer(pace, start[0], start[1], start[2], goal[0], goal[1], goal[2], budget);
+		var result = search.answer(pace, start[0], start[1], start[2], goal[0], goal[1], goal[2], budget);
+		if (result.reached() || result.size() > 1) {
+			return result;
+		}
+		// No move leaves the start: a body whose centre came to rest in the cell of a
+		// pane stands on the floor beside it
+		int[] beside = search.besideOn(sx, sy, sz);
+		if (Arrays.equals(beside, start)) {
+			return result;
+		}
+		return new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, WEIGHT, maxDrop)
+				.answer(pace, beside[0], beside[1], beside[2], goal[0], goal[1], goal[2], budget);
 	}
 
 	/**
@@ -940,9 +951,17 @@ final class AStarSearch {
 		int fx = (int) Math.floor(x);
 		int fy = (int) Math.floor(y);
 		int fz = (int) Math.floor(z);
-		if (holds(fx, fy - 1, fz)) {
-			return new int[]{fx, fy, fz};
-		}
+		return holds(fx, fy - 1, fz) ? new int[]{fx, fy, fz} : besideOn(x, y, z);
+	}
+
+	/**
+	 * @return the neighbouring column on its feet level that a body at that exact
+	 *         position stands on, or its own feet block when it stands on none
+	 */
+	private int[] besideOn(double x, double y, double z) {
+		int fx = (int) Math.floor(x);
+		int fy = (int) Math.floor(y);
+		int fz = (int) Math.floor(z);
 		double half = BlockModel.BODY_HALF_WIDTH;
 		// The body's box reaches half a block past its centre, so it overlaps a
 		// neighbour column when it stands within that of the face between them.
