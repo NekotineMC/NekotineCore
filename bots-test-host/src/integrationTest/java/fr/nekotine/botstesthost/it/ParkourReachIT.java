@@ -6,6 +6,7 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static fr.nekotine.botstesthost.it.InstantFinder.instantFinder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -16,19 +17,16 @@ import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
-import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.io.IOException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -41,7 +39,6 @@ import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToIntFunction;
@@ -51,7 +48,6 @@ import org.bukkit.Chunk;
 import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.Server;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -60,11 +56,7 @@ import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.type.Ladder;
 import org.bukkit.block.data.type.Slab;
 import org.bukkit.block.data.type.TrapDoor;
-import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -932,10 +924,10 @@ class ParkourReachIT {
 			PaperServer.awaitUntil(drive::done, 70);
 		} finally {
 			PaperServer.onMain(() -> {
-				HandlerList.unregisterAll(drive);
 				roster.remove(bot);
 				return null;
 			});
+			BotDriver.stop(List.of(drive));
 		}
 		return PaperServer.onMain(drive::trace);
 	}
@@ -945,7 +937,7 @@ class ParkourReachIT {
 	}
 
 	/** Forward-held drive; presses jump at the measured last-standing centre. */
-	private static final class LeafDrive implements Listener {
+	private static final class LeafDrive extends BotDriver {
 
 		final Bot bot;
 		final double ux;
@@ -975,9 +967,9 @@ class ParkourReachIT {
 			this.originZ = originZ;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished) {
 				return;
 			}
 			ticks++;
@@ -1029,7 +1021,7 @@ class ParkourReachIT {
 		}
 
 		boolean done() {
-			return finished;
+			return failed() || finished;
 		}
 
 		LeafTrace trace() {
@@ -1500,17 +1492,16 @@ class ParkourReachIT {
 			return done;
 		} finally {
 			var runner = bot;
-			var listener = drive;
 			PaperServer.onMain(() -> {
 				HandlerList.unregisterAll(events);
-				if (listener != null) {
-					HandlerList.unregisterAll(listener);
-				}
 				if (runner != null) {
 					roster.remove(runner);
 				}
 				return null;
 			});
+			if (drive != null) {
+				BotDriver.stop(List.of(drive));
+			}
 		}
 	}
 
@@ -1590,7 +1581,7 @@ class ParkourReachIT {
 	 * centre, the first tick back on it, the first grounded tick standing at a rest
 	 * height (the plate's top or the floor's), and the keys the walk held between.
 	 */
-	private static final class NearDrive implements Listener {
+	private static final class NearDrive extends BotDriver {
 
 		final Bot bot;
 		final PathWalker walker;
@@ -1630,9 +1621,9 @@ class ParkourReachIT {
 			this.uz = dz / n;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished) {
 				return;
 			}
 			ticks++;
@@ -1674,7 +1665,7 @@ class ParkourReachIT {
 		}
 
 		boolean done() {
-			return finished;
+			return failed() || finished;
 		}
 
 		/**
@@ -2293,7 +2284,7 @@ class ParkourReachIT {
 				}
 				return null;
 			});
-			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.finished), FAR_WATCH + 40);
+			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.failed() || d.finished), FAR_WATCH + 40);
 			return PaperServer.onMain(() -> {
 				var runs = new ArrayList<FarRun>();
 				for (int phase = 0; phase < FAR_PHASES; phase++) {
@@ -2302,10 +2293,7 @@ class ParkourReachIT {
 				return runs;
 			});
 		} finally {
-			PaperServer.onMain(() -> {
-				drives.forEach(HandlerList::unregisterAll);
-				return null;
-			});
+			BotDriver.stop(drives);
 		}
 	}
 
@@ -2372,7 +2360,7 @@ class ParkourReachIT {
 	}
 
 	/** Ticks one lane's walker and reads its hop off the body's own contacts. */
-	private static final class FarDrive implements Listener {
+	private static final class FarDrive extends BotDriver {
 
 		final Bot bot;
 		final PathWalker walker;
@@ -2409,9 +2397,9 @@ class ParkourReachIT {
 			this.lineL = dl / Math.hypot(da, dl);
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished) {
 				return;
 			}
 			ticks++;
@@ -2818,7 +2806,7 @@ class ParkourReachIT {
 				}
 				return null;
 			});
-			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.finished), FAR_WATCH + 40);
+			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.failed() || d.finished), FAR_WATCH + 40);
 			return PaperServer.onMain(() -> {
 				var runs = new ArrayList<DropRun>();
 				for (int phase = 0; phase < FAR_PHASES; phase++) {
@@ -2827,10 +2815,7 @@ class ParkourReachIT {
 				return runs;
 			});
 		} finally {
-			PaperServer.onMain(() -> {
-				drives.forEach(HandlerList::unregisterAll);
-				return null;
-			});
+			BotDriver.stop(drives);
 		}
 	}
 
@@ -2863,7 +2848,7 @@ class ParkourReachIT {
 	}
 
 	/** Ticks one lane's walker down its drop, and times it. */
-	private static final class DropDrive implements Listener {
+	private static final class DropDrive extends BotDriver {
 
 		final Bot bot;
 		final PathWalker walker;
@@ -2908,9 +2893,9 @@ class ParkourReachIT {
 			walker.walkTo(path.getFinalPoint(), finder, PathRule.ANY);
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished) {
 				return;
 			}
 			ticks++;
@@ -3416,7 +3401,7 @@ class ParkourReachIT {
 				}
 				return null;
 			});
-			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.finished), UPSET_WATCH + 40);
+			PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.failed() || d.finished), UPSET_WATCH + 40);
 			return PaperServer.onMain(() -> {
 				var runs = new ArrayList<UpsetRun>();
 				for (int phase = 0; phase < FAR_PHASES; phase++) {
@@ -3425,35 +3410,12 @@ class ParkourReachIT {
 				return runs;
 			});
 		} finally {
-			PaperServer.onMain(() -> {
-				drives.forEach(HandlerList::unregisterAll);
-				return null;
-			});
+			BotDriver.stop(drives);
 		}
 	}
 
-	/**
-	 * The real finder, its search run at once on the main thread: the plugin it is
-	 * given schedules nothing.
-	 */
-	private static PathFinder instantFinder() {
-		var plugin = PaperServer.plugin();
-		var scheduler = instead(BukkitScheduler.class, plugin.getServer().getScheduler(), "runTask", args -> {
-			((Runnable) args[1]).run();
-			return null;
-		});
-		var server = instead(Server.class, plugin.getServer(), "getScheduler", args -> scheduler);
-		return new AStarPathFinder(instead(Plugin.class, plugin, "getServer", args -> server));
-	}
-
-	/** @return {@code real}, but for the methods whose name begins as given */
-	private static <T> T instead(Class<T> type, T real, String method, Function<Object[], Object> answer) {
-		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (self, called,
-				args) -> called.getName().startsWith(method) ? answer.apply(args) : called.invoke(real, args)));
-	}
-
 	/** Ticks one lane's walk, strikes it once, and holds its searches back. */
-	private static final class UpsetDrive implements Listener, PathFinder {
+	private static final class UpsetDrive extends BotDriver implements PathFinder {
 
 		final Bot bot;
 		final PathWalker walker;
@@ -3566,9 +3528,9 @@ class ParkourReachIT {
 			return true;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished) {
 				return;
 			}
 			ticks++;
@@ -3944,16 +3906,15 @@ class ParkourReachIT {
 					List.copyOf(drive.trace), aCase.shape() == Shape.HANG ? hangRow(drive) : null);
 		} finally {
 			var runner = bot;
-			var listener = watched;
 			PaperServer.onMain(() -> {
-				if (listener != null) {
-					HandlerList.unregisterAll(listener);
-				}
 				if (runner != null) {
 					roster.remove(runner);
 				}
 				return null;
 			});
+			if (watched != null) {
+				BotDriver.stop(List.of(watched));
+			}
 		}
 	}
 
@@ -3991,7 +3952,7 @@ class ParkourReachIT {
 	 * Holds the raw keys for one run and records its trajectory, from the bot's
 	 * tick event so every key takes effect the tick it is set. Main thread only.
 	 */
-	private static final class Drive implements Listener {
+	private static final class Drive extends BotDriver {
 
 		final Bot bot;
 		final Case aCase;
@@ -4067,9 +4028,9 @@ class ParkourReachIT {
 							: Math.floor(takeOffFeet(aCase)) + aCase.headroom();
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || ended != null) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || ended != null) {
 				return;
 			}
 			ticks++;
@@ -4295,7 +4256,7 @@ class ParkourReachIT {
 		}
 
 		boolean settled() {
-			return ended != null;
+			return failed() || ended != null;
 		}
 	}
 

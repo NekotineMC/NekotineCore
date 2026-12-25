@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.bukkit.Bukkit;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,34 @@ class PaperServerIT {
 				PaperServerIT.<RuntimeException>raise(failure);
 				return true;
 			}, 5));
+		}
+	}
+
+	/**
+	 * The server may tick past the limit between a "no" and the look at the clock:
+	 * threads that never rest make this one wait for its turn there.
+	 */
+	@Test
+	void aConditionIsAskedAgainOnceItsTimeIsUp() throws Exception {
+		var tested = Thread.currentThread();
+		int priority = tested.getPriority();
+		var over = new AtomicBoolean();
+		tested.setPriority(Thread.MIN_PRIORITY);
+		for (int i = 0; i < 2 * Runtime.getRuntime().availableProcessors(); i++) {
+			Thread.ofPlatform().daemon().start(() -> {
+				while (!over.get()) {
+					Thread.onSpinWait();
+				}
+			});
+		}
+		try {
+			for (int i = 0; i < 50; i++) {
+				int limit = Bukkit.getCurrentTick() + 1;
+				PaperServer.awaitUntil(() -> Bukkit.getCurrentTick() > limit, 1);
+			}
+		} finally {
+			over.set(true);
+			tested.setPriority(priority);
 		}
 	}
 

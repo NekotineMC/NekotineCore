@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,9 +27,6 @@ import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.type.Slab;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -106,16 +102,16 @@ class SneakHopIT {
 	private record Tick(double x, double y, double z, boolean onGround, double height) {
 	}
 
-	public static final class Drivers implements Listener {
+	public static final class Drivers extends BotDriver {
 		private final Map<Bot, Drive> drives = new HashMap<>();
 
 		Drivers(List<Drive> drives) {
 			drives.forEach(drive -> this.drives.put(drive.bot, drive));
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			var drive = drives.get(event.getBot());
+		@Override
+		protected void tick(Bot ticked) {
+			var drive = drives.get(ticked);
 			if (drive != null && !drive.over) {
 				drive.tick();
 			}
@@ -366,12 +362,10 @@ class SneakHopIT {
 							return null;
 						});
 						try {
-							PaperServer.awaitUntil(() -> drives.stream().allMatch(d -> d.over), WATCH_TICKS + 100);
+							PaperServer.awaitUntil(() -> drivers.failed() || drives.stream().allMatch(d -> d.over),
+									WATCH_TICKS + 100);
 						} finally {
-							PaperServer.onMain(() -> {
-								HandlerList.unregisterAll(drivers);
-								return null;
-							});
+							BotDriver.stop(List.of(drivers));
 						}
 						done.addAll(drives);
 					}

@@ -3,14 +3,12 @@ package fr.nekotine.botstesthost.it;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -27,9 +25,6 @@ import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.type.Stairs;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -83,7 +78,7 @@ class OneBlockLandingIT {
 	private record Course(Pace pace, int a, int l, double rise, RunUp runUp, After after) {
 	}
 
-	public static final class Drive implements Listener {
+	public static final class Drive extends BotDriver {
 		final Bot bot;
 		final PathWalker walker;
 		final List<Location> locations = new ArrayList<>();
@@ -95,9 +90,9 @@ class OneBlockLandingIT {
 			this.walker = walker;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished()) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished()) {
 				return;
 			}
 			locations.add(bot.player().getLocation());
@@ -108,7 +103,7 @@ class OneBlockLandingIT {
 		}
 
 		boolean finished() {
-			return over > REST_TICKS || locations.size() >= WATCH_TICKS;
+			return failed() || over > REST_TICKS || locations.size() >= WATCH_TICKS;
 		}
 	}
 
@@ -197,8 +192,7 @@ class OneBlockLandingIT {
 				run(structure, bots, course, failures);
 			}
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 		assertEquals(List.of(), failures);
 	}
@@ -275,10 +269,7 @@ class OneBlockLandingIT {
 			try {
 				PaperServer.awaitUntil(() -> drives.stream().allMatch(Drive::finished), WATCH_TICKS + 100);
 			} finally {
-				PaperServer.onMain(() -> {
-					drives.forEach(HandlerList::unregisterAll);
-					return null;
-				});
+				BotDriver.stop(drives);
 			}
 			PaperServer.onMain(() -> {
 				for (int i = 0; i < LANES.length; i++) {

@@ -891,11 +891,7 @@ class SwimReachIT {
 			return result;
 		} finally {
 			var runner = bot;
-			var listener = walk;
 			PaperServer.onMain(() -> {
-				if (listener != null) {
-					HandlerList.unregisterAll(listener);
-				}
 				HandlerList.unregisterAll(events);
 				if (runner != null) {
 					botRoster.remove(runner);
@@ -903,6 +899,9 @@ class SwimReachIT {
 				return null;
 			});
 			clear(structure);
+			if (walk != null) {
+				BotDriver.stop(List.of(walk));
+			}
 		}
 	}
 

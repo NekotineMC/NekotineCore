@@ -14,12 +14,14 @@ import com.comphenix.protocol.PacketType;
 import com.comphenix.protocol.ProtocolLibrary;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketEvent;
+import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotState;
 import fr.nekotine.core.bot.internal.BotBody;
 import fr.nekotine.core.ioc.Ioc;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import io.papermc.paper.util.KeepAlive;
 import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -31,11 +33,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 import net.kyori.adventure.text.Component;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -71,10 +77,17 @@ class BotLifecycleIT {
 	}
 
 	static void cleanUp(BotRoster roster, Object... listeners) throws Exception {
-		PaperServer.onMain(() -> {
-			for (var bot : roster.list()) {
-				roster.remove(bot);
-			}
+		cleanUp(roster, (Structure) null, listeners);
+	}
+
+	/**
+	 * Stops the listeners, removes the bots and clears the blocks, each whatever
+	 * happened to the one before, then throws the first error: a tick's of a
+	 * {@link BotDriver}, if one threw.
+	 */
+	static void cleanUp(BotRoster roster, Structure structure, Object... listeners) throws Exception {
+		var steps = new ArrayList<Callable<Void>>();
+		steps.add(() -> {
 			var manager = ProtocolLibrary.getProtocolManager();
 			for (var listener : listeners) {
 				if (listener instanceof PacketAdapter adapter) {
@@ -82,6 +95,41 @@ class BotLifecycleIT {
 				} else if (listener instanceof Listener bukkit) {
 					HandlerList.unregisterAll(bukkit);
 				}
+			}
+			BotDriver
+					.stop(Stream.of(listeners).filter(BotDriver.class::isInstance).map(BotDriver.class::cast).toList());
+			return null;
+		});
+		steps.add(() -> {
+			for (var bot : roster.list()) {
+				roster.remove(bot);
+			}
+			return null;
+		});
+		steps.add(() -> {
+			if (structure != null) {
+				structure.clear();
+			}
+			return null;
+		});
+		PaperServer.onMain(() -> {
+			Throwable first = null;
+			for (var step : steps) {
+				try {
+					step.call();
+				} catch (Throwable t) {
+					if (first == null) {
+						first = t;
+					} else {
+						first.addSuppressed(t);
+					}
+				}
+			}
+			if (first instanceof Error error) {
+				throw error;
+			}
+			if (first != null) {
+				throw (Exception) first;
 			}
 			return null;
 		});
@@ -103,6 +151,39 @@ class BotLifecycleIT {
 
 	private static ServerGamePacketListenerImpl listenerOf(Bot bot) {
 		return ((CraftPlayer) bot.player()).getHandle().connection;
+	}
+
+	/**
+	 * Has the server ask {@code bot} for a sign of life at its next tick, and
+	 * checks that the bot answers. The server throws out a player who leaves one
+	 * unanswered for 30 seconds of real time, which no test waits for, or who
+	 * answers one it did not send.
+	 */
+	static void assertAnswersKeepAlive(Bot bot) throws Exception {
+		var answers = new Receiving(PacketType.Play.Client.KEEP_ALIVE);
+		register(answers);
+		try {
+			PaperServer.onMain(() -> {
+				// It sends one each second of real time
+				keepAlivesOf(bot).lastKeepAliveTx = System.nanoTime() - TimeUnit.SECONDS.toNanos(1);
+				return null;
+			});
+			PaperServer.awaitTicks(5);
+			assertTrue(answers.players.contains(bot.player().getUniqueId()),
+					bot.name() + " did not answer a keep-alive");
+		} finally {
+			PaperServer.onMain(() -> {
+				ProtocolLibrary.getProtocolManager().removePacketListener(answers);
+				return null;
+			});
+		}
+	}
+
+	/** The keep-alives the server sent the bot; main thread only. */
+	static KeepAlive keepAlivesOf(Bot bot) throws ReflectiveOperationException {
+		var field = ServerCommonPacketListenerImpl.class.getDeclaredField("keepAlive");
+		field.setAccessible(true);
+		return (KeepAlive) field.get(listenerOf(bot));
 	}
 
 	/** Records the players of the Bukkit events it listens to. */
@@ -309,7 +390,7 @@ class BotLifecycleIT {
 	}
 
 	@Test
-	void idleBotIsLoadedAndNotKicked() throws Exception {
+	void idleBotIsLoadedAndAnswersKeepAlives() throws Exception {
 		var roster = roster();
 		var events = new PlayerEvents();
 		register(events);
@@ -319,7 +400,7 @@ class BotLifecycleIT {
 			PaperServer.awaitTicks(5);
 			assertTrue(PaperServer.onMain(() -> listenerOf(bot).hasClientLoaded()),
 					"hasClientLoaded() false 5 ticks after spawn: no player-loaded ack");
-			PaperServer.awaitTicks(700);
+			assertAnswersKeepAlive(bot);
 			PaperServer.onMain(() -> {
 				assertTrue(bot.player().isOnline(), "idle bot was disconnected");
 				assertEquals(List.of(bot), roster.list(), "idle bot is no longer listed");

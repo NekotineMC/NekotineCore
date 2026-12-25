@@ -3,10 +3,10 @@ package fr.nekotine.botstesthost.it;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
@@ -19,6 +19,7 @@ import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -28,7 +29,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.data.type.Slab;
-import org.bukkit.event.HandlerList;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -88,6 +88,17 @@ class LandingCeilingIT {
 			}
 		}
 		var offered = offered(courses);
+		var known = new ArrayList<String>();
+		try (var in = LandingCeilingIT.class.getResourceAsStream("/landing-ceiling/offered.txt")) {
+			assertNotNull(in, "no list of the courses offered");
+			new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().forEach(known::add);
+		}
+		var seen = offered.stream().map(Course::toString).toList();
+		assertTrue(seen.equals(known),
+				() -> "offered, not in the list:\n"
+						+ String.join("\n", seen.stream().filter(line -> !known.contains(line)).toList())
+						+ "\nin the list, not offered any more:\n"
+						+ String.join("\n", known.stream().filter(line -> !seen.contains(line)).toList()));
 		for (var landed : List.of(new Course(Pace.FASTEST, 1, 1, 0.5, 1, 2, false),
 				new Course(Pace.FASTEST, 2, 0, 0.5, 1, 2.5, false), new Course(Pace.FASTEST, 2, 0, 1, 2, 2, false),
 				new Course(Pace.FASTEST, 3, 0, 1, 2, 2, false), new Course(Pace.FASTEST, 2, 1, 0.5, 1, 2.5, false),
@@ -127,8 +138,7 @@ class LandingCeilingIT {
 				run(structure, bots, course, offered, failures);
 			}
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 		assertEquals(List.of(), failures);
 		return offered;
@@ -195,10 +205,7 @@ class LandingCeilingIT {
 			try {
 				PaperServer.awaitUntil(() -> drives.stream().allMatch(Drive::finished), WATCH_TICKS + 100);
 			} finally {
-				PaperServer.onMain(() -> {
-					drives.forEach(HandlerList::unregisterAll);
-					return null;
-				});
+				BotDriver.stop(drives);
 			}
 			for (int i = 0; i < LANES.length; i++) {
 				var drive = drives.get(i);

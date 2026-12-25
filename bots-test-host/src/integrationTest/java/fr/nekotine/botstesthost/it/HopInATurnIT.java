@@ -3,14 +3,12 @@ package fr.nekotine.botstesthost.it;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -25,9 +23,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -74,7 +69,7 @@ class HopInATurnIT {
 	private record Course(Pace pace, int a, int l, int rise, int dx, int dz, Place place) {
 	}
 
-	public static final class Drive implements Listener {
+	public static final class Drive extends BotDriver {
 		final Bot bot;
 		final PathWalker walker;
 		final List<Location> locations = new ArrayList<>();
@@ -84,9 +79,9 @@ class HopInATurnIT {
 			this.walker = walker;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || finished()) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished()) {
 				return;
 			}
 			locations.add(bot.player().getLocation());
@@ -94,7 +89,7 @@ class HopInATurnIT {
 		}
 
 		boolean finished() {
-			return walker.getStatus() != WalkStatus.WALKING || locations.size() >= WATCH_TICKS;
+			return failed() || walker.getStatus() != WalkStatus.WALKING || locations.size() >= WATCH_TICKS;
 		}
 	}
 
@@ -151,8 +146,7 @@ class HopInATurnIT {
 				run(structure, bots, course, failures);
 			}
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 		assertEquals(List.of(), failures);
 	}
@@ -242,10 +236,7 @@ class HopInATurnIT {
 			try {
 				PaperServer.awaitUntil(() -> drives.stream().allMatch(Drive::finished), WATCH_TICKS + 100);
 			} finally {
-				PaperServer.onMain(() -> {
-					drives.forEach(HandlerList::unregisterAll);
-					return null;
-				});
+				BotDriver.stop(drives);
 			}
 			for (int i = 0; i < LANES.length; i++) {
 				var drive = drives.get(i);
