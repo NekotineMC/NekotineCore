@@ -906,8 +906,9 @@ class PathFinderIT {
 	void aRiseUnderALowCeilingIsPassedOnlyByABodyThatWalksItUp() throws Exception {
 		var structure = structure();
 		try {
-			// A closed 1-wide corridor whose floor sinks onto trapdoors under a ceiling two
-			// blocks over the feet: the 0.8125 back up leaves no room to jump.
+			// A closed 1-wide corridor whose floor sinks onto trapdoors, under a ceiling
+			// two blocks over the feet. The search jumps the 0.8125 back up only with a
+			// free cell over the head, which the ceiling takes.
 			Consumer<Structure> sunkenFloor = s -> {
 				s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 6);
 				s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 6);
@@ -2088,8 +2089,7 @@ class PathFinderIT {
 	// Story 7.17 (package S4): the swim on the real blocks. Most lanes below mirror
 	// AStarSearchWaterTest's fixtures (swimPool, wadeLane, sunkPool, deepPool) with
 	// the same geometry: a 1-wide lane cut through a stone field, walled at dx ±1
-	// so
-	// the water is the only road, its floor at FLOOR_Y and the body's feet at
+	// so the water is the only road, its floor at FLOOR_Y and the body's feet at
 	// FEET_Y. A surface cell is water at the feet under a floatable head, over more
 	// water (swum) or over a floor (waded). What each lane costs is checked there
 	// and in AStarSearchPriceTest.
@@ -2376,8 +2376,7 @@ class PathFinderIT {
 		// the body goes round the lake's west end, and a dry diagonal cuts no corner of
 		// the lake, since it asks open ground on both its sides. A sprint swims it. The
 		// fastest pace is no use here: chained jumps round the lake cost it about as
-		// much
-		// as the water.
+		// much as the water.
 		var structure = structure();
 		try {
 			var walking = findAt(structure, PathFinderIT::lake, 0, FEET_Y, 2, 2, FEET_Y, 5, PathRule.ANY, Pace.WALK);

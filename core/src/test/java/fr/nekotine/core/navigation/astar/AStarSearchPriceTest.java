@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The prices of the lanes {@code PathFinderIT} builds out of real blocks, where
- * no other test of the search prices them, and the measures every price is
- * built from. The server test checks the points and the moves only.
+ * no other test of the search prices them at every pace, and the values every
+ * price is built from. The server test checks the points and the moves only.
  */
 class AStarSearchPriceTest extends AStarSearchFixture {
 
@@ -28,6 +28,9 @@ class AStarSearchPriceTest extends AStarSearchFixture {
 	 * The other price tests follow these constants, so a wrong one would go unseen
 	 * there. A value that changes here is a new measurement of the game, never a
 	 * refactor: measure it again before editing this table.
+	 * {@code EXIT_STAND_TICKS} is the slowest measure plus a margin of 2 ticks.
+	 * {@code DROP_TICKS}, also a measure plus a margin, is pinned by
+	 * {@link AStarSearchTest#theDropPricesAreTheMeasuredFallPlusEight}.
 	 */
 	@Test
 	void thePricesAreBuiltFromTheMeasuredValues() {
@@ -49,10 +52,14 @@ class AStarSearchPriceTest extends AStarSearchFixture {
 		assertEquals(2, AStarSearch.CLIMB_RUN_UP_TICKS, "CLIMB_RUN_UP_TICKS");
 		assertEquals(64, SwimReach.EXIT_STAND_TICKS, "EXIT_STAND_TICKS");
 		assertArrayEquals(new double[]{13, 14, 16}, AStarSearch.FALL_TICKS, "FALL_TICKS");
-		assertArrayEquals(new double[]{13, 15, 17, 18, 20, 21, 22, 23, 24, 25, 26, 26, 27, 28, 29, 30},
-				AStarSearch.DROP_TICKS, "DROP_TICKS");
-		// The price of one tick
+		// COSTS built from them, in blocks walked
 		assertEquals(0.2158, AStarSearch.TICK, "TICK");
+		assertEquals(1.7264, AStarSearch.STEP_UP_COST, 1e-9, "STEP_UP_COST");
+		assertEquals(1.8350340136, AStarSearch.CLIMB_UP_COST, 1e-9, "CLIMB_UP_COST");
+		assertEquals(1.4386666667, AStarSearch.CLIMB_DOWN_COST, 1e-9, "CLIMB_DOWN_COST");
+		assertEquals(1.4142135624, AStarSearch.DIAGONAL_COST, 1e-9, "DIAGONAL_COST");
+		// Chosen, not measured
+		assertEquals(2, AStarSearch.DOOR_COST, "DOOR_COST");
 	}
 
 	@Test
