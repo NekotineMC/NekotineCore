@@ -10,7 +10,9 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -28,6 +30,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.UnconfiguredPipelineHandler;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.LastSeenMessages;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ServerboundKeepAlivePacket;
@@ -35,6 +38,7 @@ import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundChatPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -50,6 +54,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.level.storage.LevelResource;
@@ -449,6 +454,18 @@ public final class BotBody implements Bot {
 			throw new IllegalArgumentException(name + " command must not be blank");
 		}
 		queue(() -> new ServerboundChatCommandPacket(line));
+	}
+
+	@Override
+	public void sendChat(String message) {
+		requireMainThread();
+		if (message == null || message.isBlank() || message.length() > MAX_CHAT_LENGTH || message.startsWith("/")
+				|| ServerGamePacketListenerImpl.isChatMessageIllegal(message)) {
+			throw new IllegalArgumentException(name + " cannot say in chat: " + message);
+		}
+		// Acknowledges no message seen: checksum 0 skips the server's check
+		queue(() -> new ServerboundChatPacket(message, Instant.now(), 0, null,
+				new LastSeenMessages.Update(0, new BitSet(), (byte) 0)));
 	}
 
 	@Override
