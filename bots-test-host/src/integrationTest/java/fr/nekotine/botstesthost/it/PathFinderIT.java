@@ -906,12 +906,14 @@ class PathFinderIT {
 	void aRiseUnderALowCeilingIsPassedOnlyByABodyThatWalksItUp() throws Exception {
 		var structure = structure();
 		try {
-			// A 1-wide corridor whose floor sinks onto closed trapdoors under a ceiling two
+			// A closed 1-wide corridor whose floor sinks onto trapdoors under a ceiling two
 			// blocks over the feet: the 0.8125 back up leaves no room to jump.
 			Consumer<Structure> sunkenFloor = s -> {
 				s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 6);
 				s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 6);
 				s.fill(0, FEET_Y + 2, -6, 0, FEET_Y + 2, 6);
+				s.fill(-1, FEET_Y, -7, 1, FEET_Y + 2, -7);
+				s.fill(-1, FEET_Y, 7, 1, FEET_Y + 2, 7);
 				for (int dz = -1; dz <= 1; dz++) {
 					place(s, 0, FLOOR_Y, dz, Material.OAK_TRAPDOOR.createBlockData());
 				}
