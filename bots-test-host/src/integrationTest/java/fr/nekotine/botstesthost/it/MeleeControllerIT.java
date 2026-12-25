@@ -4,7 +4,6 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static fr.nekotine.botstesthost.it.InstantFinder.instantFinder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -237,8 +236,7 @@ class MeleeControllerIT {
 			assertEquals(List.of(), List.copyOf(meleeEvents.fails), "PlayerFailMoveEvent fired for the melee bot");
 			assertEquals(List.of(), List.copyOf(targetEvents.fails), "PlayerFailMoveEvent fired for the target");
 		} finally {
-			clear(structure);
-			cleanUp(roster, meleeEvents, targetEvents, fight);
+			cleanUp(roster, structure, meleeEvents, targetEvents, fight);
 		}
 	}
 
@@ -283,8 +281,7 @@ class MeleeControllerIT {
 			assertTrue(closingSprints >= 5, "the bot did not sprint while closing in: " + sprinting);
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 		} finally {
-			clear(structure);
-			cleanUp(roster, events, fight);
+			cleanUp(roster, structure, events, fight);
 		}
 	}
 
@@ -335,8 +332,7 @@ class MeleeControllerIT {
 			assertFalse(PaperServer.onMain(() -> running.hits.isEmpty()),
 					"no hit within 40 ticks of removing the wall");
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -380,8 +376,7 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -406,9 +401,9 @@ class MeleeControllerIT {
 			});
 			var running = fight;
 			PaperServer.awaitUntil(() -> running.ticks >= 5, 200);
-			assertTrue(PaperServer.onMain(() -> running.walker.getStatus() == WalkStatus.WALKING),
-					"the walker is not walking before the target " + why);
 			int at = PaperServer.onMain(() -> {
+				assertEquals(WalkStatus.WALKING, running.walker.getStatus(),
+						"the walker is not walking before the target " + why);
 				leave.accept(target);
 				return running.ticks;
 			});
@@ -420,8 +415,7 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -438,6 +432,10 @@ class MeleeControllerIT {
 	void aRemovedTargetDisengages() throws Exception {
 		var roster = roster();
 		disengagesWhenTheTarget("was removed", roster::remove);
+	}
+
+	/** How many searches had been made at one tick of a fight. */
+	private record Searched(int count, int tick) {
 	}
 
 	/** Counts the searches of a finder. */
@@ -496,8 +494,7 @@ class MeleeControllerIT {
 			PaperServer.awaitTicks(20);
 			assertEquals(arrived + 1, searches.get(), "not one new search once the goal moved 1 block or more");
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -521,18 +518,16 @@ class MeleeControllerIT {
 			});
 			var running = fight;
 			PaperServer.awaitUntil(() -> running.walker.getStatus() == WalkStatus.STUCK, 200);
-			int stuck = searches.get();
-			int stuckAt = running.ticks;
-			assertTrue(stuck >= 1, "the walker never searched");
-			// Searches land asynchronously: wait for two restarts, however long they take.
-			PaperServer.awaitUntil(() -> searches.get() >= stuck + 2, 250);
-			int restarts = searches.get() - stuck;
-			int elapsed = running.ticks - stuckAt;
+			var stuck = PaperServer.onMain(() -> new Searched(searches.get(), running.ticks));
+			assertTrue(stuck.count() >= 1, "the walker never searched");
+			PaperServer.awaitUntil(() -> searches.get() >= stuck.count() + 2, 250);
+			var restarted = PaperServer.onMain(() -> new Searched(searches.get(), running.ticks));
+			int restarts = restarted.count() - stuck.count();
+			int elapsed = restarted.tick() - stuck.tick();
 			assertTrue(restarts <= elapsed / MeleeController.RETRY_TICKS + 1,
 					restarts + " restarts in " + elapsed + " ticks: more than one per " + MeleeController.RETRY_TICKS);
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -557,9 +552,8 @@ class MeleeControllerIT {
 			});
 			var running = fight;
 			PaperServer.awaitUntil(() -> running.walker.getStatus() == WalkStatus.STUCK, 200);
-			int stuck = searches.get();
-			int stuckAt = running.ticks;
-			assertTrue(stuck >= 1, "the walker never searched");
+			var stuck = PaperServer.onMain(() -> new Searched(searches.get(), running.ticks));
+			assertTrue(stuck.count() >= 1, "the walker never searched");
 			PaperServer.onMain(() -> {
 				double reach = melee.body().getEntityReach() - MeleeController.REACH_MARGIN;
 				double eyeToBox = distance(melee.player().getEyeLocation().toVector(),
@@ -568,17 +562,16 @@ class MeleeControllerIT {
 				assertFalse(melee.body().hasLineOfSight(target.player()), "the wall does not block the sight");
 				return null;
 			});
-			// Searches land asynchronously: wait for two restarts, however long they take.
-			PaperServer.awaitUntil(() -> searches.get() >= stuck + 2, 250);
-			int restarts = searches.get() - stuck;
-			int elapsed = running.ticks - stuckAt;
+			PaperServer.awaitUntil(() -> searches.get() >= stuck.count() + 2, 250);
+			var restarted = PaperServer.onMain(() -> new Searched(searches.get(), running.ticks));
+			int restarts = restarted.count() - stuck.count();
+			int elapsed = restarted.tick() - stuck.tick();
 			assertTrue(restarts >= 2, "fewer than 2 restarts: " + restarts);
 			assertTrue(restarts <= elapsed / MeleeController.RETRY_TICKS + 1,
 					restarts + " restarts in " + elapsed + " ticks: more than one per " + MeleeController.RETRY_TICKS);
 			assertEquals(List.of(), running.hits, "hit through the wall");
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -608,8 +601,7 @@ class MeleeControllerIT {
 			assertFalse(running.hits.isEmpty(), "the target was never in reach");
 			assertEquals(stuck, searches.get(), "a stuck walker restarted while it could hit the target");
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -670,8 +662,7 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -704,8 +695,7 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			clear(structure);
-			cleanUp(roster, fight);
+			cleanUp(roster, structure, fight);
 		}
 	}
 
@@ -743,8 +733,7 @@ class MeleeControllerIT {
 			assertThrows(IllegalStateException.class, controller::tick);
 			assertThrows(IllegalStateException.class, controller::disengage);
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 	}
 

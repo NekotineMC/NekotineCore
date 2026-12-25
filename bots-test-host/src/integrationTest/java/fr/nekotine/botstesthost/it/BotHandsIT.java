@@ -5,7 +5,6 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.build;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -220,8 +219,7 @@ class BotHandsIT {
 		listeners[1] = scene.packets();
 		listeners[2] = scene.players();
 		System.arraycopy(extra, 0, listeners, 3, extra.length);
-		clear(scene.structure());
-		cleanUp(scene.roster(), listeners);
+		cleanUp(scene.roster(), scene.structure(), listeners);
 	}
 
 	private static void control(Runnable change) throws Exception {

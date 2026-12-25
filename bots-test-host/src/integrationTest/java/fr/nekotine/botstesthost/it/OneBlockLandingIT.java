@@ -3,7 +3,6 @@ package fr.nekotine.botstesthost.it;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -193,8 +192,7 @@ class OneBlockLandingIT {
 				run(structure, bots, course, failures);
 			}
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 		assertEquals(List.of(), failures);
 	}
