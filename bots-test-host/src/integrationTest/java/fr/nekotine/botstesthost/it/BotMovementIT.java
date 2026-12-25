@@ -365,8 +365,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -400,8 +399,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -431,8 +429,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -461,8 +458,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -501,8 +497,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -538,8 +533,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -577,8 +571,7 @@ class BotMovementIT {
 			assertTrue(sprinting > plain * 1.15, "sprinting is not clearly faster: " + sprinting + " vs " + plain);
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 	}
 
@@ -605,8 +598,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -615,13 +607,14 @@ class BotMovementIT {
 		var roster = roster();
 		var structure = structure();
 		var events = new MoveEvents(NAME);
+		Ticks ticks = null;
 		try (var logs = new LogCapture()) {
 			build(structure);
 			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
 			PaperServer.awaitTicks(10);
 			register(events);
 			var start = location(bot);
-			var ticks = new Ticks(bot);
+			ticks = new Ticks(bot);
 			var pushed = new AtomicInteger();
 			ticks.hook = () -> {
 				if (pushed.getAndIncrement() == 0) {
@@ -636,7 +629,6 @@ class BotMovementIT {
 			PaperServer.awaitTicks(20);
 			var end = location(bot);
 			assertTrue(pushed.get() > 0, "the tick hook never ran");
-			BotDriver.stop(List.of(ticks));
 			assertTrue(end.getX() - start.getX() >= 1,
 					"the velocity did not push the bot along +X: " + start + " -> " + end);
 			assertTrue(Math.abs(end.getZ() - start.getZ()) < EPSILON, "bot drifted on Z: " + start + " -> " + end);
@@ -644,8 +636,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events, ticks);
 		}
 	}
 
@@ -682,8 +673,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			clear(structure);
-			cleanUp(roster, events, ticks);
+			cleanUp(roster, structure, events, ticks);
 		}
 	}
 
@@ -711,8 +701,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -741,8 +730,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -758,21 +746,21 @@ class BotMovementIT {
 			PaperServer.awaitTicks(10);
 			register(events);
 			register(packets);
-			control(() -> bot.setSneak(true));
-			PaperServer.awaitTicks(5);
-			assertTrue(PaperServer.onMain(() -> bot.isSneak() && bot.player().isSneaking()), "bot is not sneaking");
-			control(() -> bot.setSneak(false));
+			holdKeys(() -> bot.setSneak(true), 5, () -> {
+				assertTrue(bot.isSneak() && bot.player().isSneaking(), "bot is not sneaking");
+				bot.setSneak(false);
+				return null;
+			});
 			PaperServer.awaitTicks(5);
 			assertFalse(PaperServer.onMain(() -> bot.player().isSneaking()), "bot is still sneaking");
 			// Forward with it: a press without forward sends no sprint start.
-			control(() -> {
+			holdKeys(() -> {
 				bot.setForward(true);
 				bot.setSprint(true);
-			});
-			PaperServer.awaitTicks(5);
-			control(() -> {
+			}, 5, () -> {
 				bot.setForward(false);
 				bot.setSprint(false);
+				return null;
 			});
 			PaperServer.awaitTicks(5);
 			assertEquals(4, packets.of(PacketType.Play.Client.STEER_VEHICLE).size(),
@@ -784,8 +772,7 @@ class BotMovementIT {
 			assertEquals(List.of(true, false), List.copyOf(events.sprints),
 					"PlayerToggleSprintEvent not once per change");
 		} finally {
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 
@@ -816,8 +803,7 @@ class BotMovementIT {
 			assertFalse(inputs.isEmpty(), "no input packet");
 			assertEquals(setAt.get(), inputs.getFirst().tick(), "the input was not sent in the tick it was set");
 		} finally {
-			clear(structure);
-			cleanUp(roster, packets, ticks);
+			cleanUp(roster, structure, packets, ticks);
 		}
 	}
 
@@ -852,8 +838,7 @@ class BotMovementIT {
 			assertEquals(tickCount, packets.of(PacketType.Play.Client.POSITION_LOOK).size(),
 					"not one move packet per tick");
 		} finally {
-			clear(structure);
-			cleanUp(roster, packets, ticks);
+			cleanUp(roster, structure, packets, ticks);
 		}
 	}
 
@@ -884,8 +869,7 @@ class BotMovementIT {
 			assertOnGroundAt(bot, FLOOR_Y + 1);
 			assertTrue(PaperServer.onMain(() -> bot.player().isOnline()), "bot was disconnected");
 		} finally {
-			cleanUp(roster, events);
-			clear(structure);
+			cleanUp(roster, structure, events);
 		}
 	}
 
@@ -911,8 +895,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events, players);
-			clear(structure);
+			cleanUp(roster, structure, events, players);
 		}
 	}
 
@@ -938,8 +921,7 @@ class BotMovementIT {
 				return null;
 			});
 		} finally {
-			cleanUp(roster);
-			clear(structure);
+			cleanUp(roster, structure);
 		}
 	}
 
@@ -967,7 +949,8 @@ class BotMovementIT {
 	/**
 	 * Builds the platform plus a 5-wide runway along +Z, spawns the bot, and has it
 	 * sprint forward along +Z for 20 ticks, so its last sprint command is older
-	 * than {@link BotBody#SPRINT_RESYNC_TICKS} ticks.
+	 * than {@link BotBody#SPRINT_RESYNC_TICKS} ticks. It is left sprinting, some
+	 * 250 ticks away from the runway's end.
 	 */
 	private static Bot sprintingBot(BotRoster roster, Structure structure, Packets packets, MoveEvents events)
 			throws Exception {
@@ -976,15 +959,15 @@ class BotMovementIT {
 		PaperServer.awaitTicks(10);
 		register(events);
 		register(packets);
-		control(() -> {
+		return holdKeys(() -> {
 			bot.setHeading(0f);
 			bot.setForward(true);
 			bot.setSprint(true);
+		}, 20, () -> {
+			assertTrue(bot.player().isSprinting(), "the bot is not sprinting");
+			assertEquals(1, sprintCommands(packets), "not one sprint command for the key change: " + packets.seen);
+			return bot;
 		});
-		PaperServer.awaitTicks(20);
-		assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot is not sprinting");
-		assertEquals(1, sprintCommands(packets), "not one sprint command for the key change: " + packets.seen);
-		return bot;
 	}
 
 	/** @return the START_SPRINTING and STOP_SPRINTING commands seen, in order */
@@ -1025,8 +1008,7 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 
@@ -1065,8 +1047,7 @@ class BotMovementIT {
 			if (spawned != null) {
 				control(spawned::remove);
 			}
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 
@@ -1099,8 +1080,7 @@ class BotMovementIT {
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint after the retry");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events, packets, refuse);
-			clear(structure);
+			cleanUp(roster, structure, events, packets, refuse);
 		}
 	}
 
@@ -1125,8 +1105,7 @@ class BotMovementIT {
 			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot sprints " + why);
 			assertTrue(PaperServer.onMain(bot::isSprint), "the sprint key was released");
 		} finally {
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 
@@ -1182,8 +1161,7 @@ class BotMovementIT {
 			assertStart(commands.getLast());
 			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the bot did not sprint again");
 		} finally {
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 
@@ -1205,28 +1183,31 @@ class BotMovementIT {
 			});
 			register(events);
 			register(packets);
-			control(() -> {
+			holdKeys(() -> {
 				bot.setHeading(0f);
 				bot.setForward(true);
 				bot.setSprint(true);
+			}, 20, () -> {
+				assertEquals(List.of(), sprintSeen(packets), "a hungry bot sent a sprint command");
+				assertEquals(List.of(), List.copyOf(events.sprints), "a hungry bot toggled sprinting");
+				assertFalse(bot.player().isSprinting(), "the server sprints a hungry bot");
+				assertTrue(bot.isSprint(), "the sprint key was released");
+				return null;
 			});
-			PaperServer.awaitTicks(20);
-			assertEquals(List.of(), sprintSeen(packets), "a hungry bot sent a sprint command");
-			assertEquals(List.of(), List.copyOf(events.sprints), "a hungry bot toggled sprinting");
-			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the server sprints a hungry bot");
-			assertTrue(PaperServer.onMain(bot::isSprint), "the sprint key was released");
 			// Fed: the held key starts sprinting through the resync.
-			control(() -> bot.player().setFoodLevel(20));
-			PaperServer.awaitTicks(5);
-			var commands = sprintSeen(packets);
-			assertEquals(1, commands.size(), "not one sprint start once fed: " + commands);
-			assertStart(commands.getFirst());
-			assertTrue(PaperServer.onMain(() -> bot.player().isSprinting()), "the fed bot does not sprint");
+			holdKeys(() -> bot.player().setFoodLevel(20), 5, () -> {
+				var commands = sprintSeen(packets);
+				assertEquals(1, commands.size(), "not one sprint start once fed: " + commands);
+				assertStart(commands.getFirst());
+				assertTrue(bot.player().isSprinting(), "the fed bot does not sprint");
+				bot.setForward(false);
+				bot.setSprint(false);
+				return null;
+			});
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 
@@ -1240,26 +1221,30 @@ class BotMovementIT {
 			var bot = spawn(roster, structure.at(FLOOR_Y + 1));
 			PaperServer.awaitTicks(10);
 			register(packets);
-			control(() -> bot.setSprint(true));
-			PaperServer.awaitTicks(5);
-			assertEquals(List.of(), sprintSeen(packets), "a sprint press without forward sent a command");
-			control(() -> bot.setSprint(false));
+			holdKeys(() -> bot.setSprint(true), 5, () -> {
+				assertEquals(List.of(), sprintSeen(packets), "a sprint press without forward sent a command");
+				bot.setSprint(false);
+				return null;
+			});
 			PaperServer.awaitTicks(5);
 			assertEquals(List.of(), sprintSeen(packets), "a release of a bot not sprinting sent a command");
-			control(() -> {
+			holdKeys(() -> {
 				bot.setSneak(true);
 				bot.setForward(true);
 				bot.setSprint(true);
+			}, 5, () -> {
+				assertEquals(List.of(), sprintSeen(packets), "a sneaking sprint press sent a command");
+				assertFalse(bot.player().isSprinting(), "the server sprints a sneaking bot");
+				return null;
 			});
-			PaperServer.awaitTicks(5);
-			assertEquals(List.of(), sprintSeen(packets), "a sneaking sprint press sent a command");
-			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the server sprints a sneaking bot");
-			control(() -> bot.setSprint(false));
-			PaperServer.awaitTicks(5);
-			assertEquals(List.of(), sprintSeen(packets), "a release while sneaking sent a command");
+			holdKeys(() -> bot.setSprint(false), 5, () -> {
+				assertEquals(List.of(), sprintSeen(packets), "a release while sneaking sent a command");
+				bot.setForward(false);
+				bot.setSneak(false);
+				return null;
+			});
 		} finally {
-			cleanUp(roster, packets);
-			clear(structure);
+			cleanUp(roster, structure, packets);
 		}
 	}
 
@@ -1271,19 +1256,19 @@ class BotMovementIT {
 		var packets = new Packets(NAME);
 		try {
 			var bot = sprintingBot(roster, structure, packets, events);
-			control(() -> {
+			holdKeys(() -> {
 				bot.player().setFoodLevel(0);
 				bot.player().setSaturation(0);
+			}, 20, () -> {
+				var commands = sprintSeen(packets);
+				assertEquals(2, commands.size(), "not one sprint stop once out of food: " + commands);
+				assertEquals(Action.STOP_SPRINTING, commands.getLast().action(), "not a sprint stop: " + commands);
+				assertFalse(bot.player().isSprinting(), "the server still sprints the bot");
+				assertTrue(bot.isSprint(), "the sprint key was released");
+				return null;
 			});
-			PaperServer.awaitTicks(20);
-			var commands = sprintSeen(packets);
-			assertEquals(2, commands.size(), "not one sprint stop once out of food: " + commands);
-			assertEquals(Action.STOP_SPRINTING, commands.getLast().action(), "not a sprint stop: " + commands);
-			assertFalse(PaperServer.onMain(() -> bot.player().isSprinting()), "the server still sprints the bot");
-			assertTrue(PaperServer.onMain(bot::isSprint), "the sprint key was released");
 		} finally {
-			cleanUp(roster, events, packets);
-			clear(structure);
+			cleanUp(roster, structure, events, packets);
 		}
 	}
 }

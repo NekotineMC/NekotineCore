@@ -14,6 +14,7 @@ import com.comphenix.protocol.PacketType;
 import com.comphenix.protocol.ProtocolLibrary;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketEvent;
+import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotState;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -74,14 +76,18 @@ class BotLifecycleIT {
 		return PaperServer.onMain(() -> Bukkit.getWorlds().getFirst().getSpawnLocation().add(0.5, 0, 0.5));
 	}
 
-	/**
-	 * Clear the blocks before it: it throws if a tick of a {@link BotDriver} did.
-	 */
 	static void cleanUp(BotRoster roster, Object... listeners) throws Exception {
-		PaperServer.onMain(() -> {
-			for (var bot : roster.list()) {
-				roster.remove(bot);
-			}
+		cleanUp(roster, (Structure) null, listeners);
+	}
+
+	/**
+	 * Stops the listeners, removes the bots and clears the blocks, each whatever
+	 * happened to the one before, then throws the first error: a tick's of a
+	 * {@link BotDriver}, if one threw.
+	 */
+	static void cleanUp(BotRoster roster, Structure structure, Object... listeners) throws Exception {
+		var steps = new ArrayList<Callable<Void>>();
+		steps.add(() -> {
 			var manager = ProtocolLibrary.getProtocolManager();
 			for (var listener : listeners) {
 				if (listener instanceof PacketAdapter adapter) {
@@ -90,9 +96,43 @@ class BotLifecycleIT {
 					HandlerList.unregisterAll(bukkit);
 				}
 			}
+			BotDriver
+					.stop(Stream.of(listeners).filter(BotDriver.class::isInstance).map(BotDriver.class::cast).toList());
 			return null;
 		});
-		BotDriver.stop(Stream.of(listeners).filter(BotDriver.class::isInstance).map(BotDriver.class::cast).toList());
+		steps.add(() -> {
+			for (var bot : roster.list()) {
+				roster.remove(bot);
+			}
+			return null;
+		});
+		steps.add(() -> {
+			if (structure != null) {
+				structure.clear();
+			}
+			return null;
+		});
+		PaperServer.onMain(() -> {
+			Throwable first = null;
+			for (var step : steps) {
+				try {
+					step.call();
+				} catch (Throwable t) {
+					if (first == null) {
+						first = t;
+					} else {
+						first.addSuppressed(t);
+					}
+				}
+			}
+			if (first instanceof Error error) {
+				throw error;
+			}
+			if (first != null) {
+				throw (Exception) first;
+			}
+			return null;
+		});
 	}
 
 	static void register(Listener listener) throws Exception {

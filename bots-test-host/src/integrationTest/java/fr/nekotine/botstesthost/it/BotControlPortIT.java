@@ -5,7 +5,6 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.build;
-import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -164,8 +163,7 @@ class BotControlPortIT {
 		if (scene == null) {
 			return;
 		}
-		clear(scene.structure());
-		cleanUp(scene.roster(), scene.early(), scene.late(), scene.packets(), scene.interacts());
+		cleanUp(scene.roster(), scene.structure(), scene.early(), scene.late(), scene.packets(), scene.interacts());
 	}
 
 	private static BodyControls port(Bot bot, ControlPriority priority) {
