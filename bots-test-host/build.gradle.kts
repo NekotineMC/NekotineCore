@@ -45,14 +45,14 @@ paperJunitServer {
             .orElse(1000f)
 }
 
-// ParkourReachIT measures jump physics for about 4 minutes, SneakHopIT's table
-// sneaking hops for about 2: they only run with
-// -Pnekotine.measureJumps.
+// The measurements of Minecraft's physics only run with -Pnekotine.measurePhysics:
+// ParkourReachIT (jumps, about 4 minutes), SneakHopIT's table (sneaking hops,
+// about 2) and SwimReachIT's (swimming, a few seconds).
 tasks.named<Test>("integrationTest") {
     systemProperty(
-        "nekotine.measureJumps",
+        "nekotine.measurePhysics",
         providers
-            .gradleProperty("nekotine.measureJumps")
+            .gradleProperty("nekotine.measurePhysics")
             .map { it != "false" }
             .orElse(false)
             .get(),

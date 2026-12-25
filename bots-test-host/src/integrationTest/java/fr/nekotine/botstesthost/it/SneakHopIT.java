@@ -224,7 +224,7 @@ class SneakHopIT {
 	}
 
 	@Test
-	@EnabledIfSystemProperty(named = "nekotine.measureJumps", matches = "true", disabledReason = "run with -Pnekotine.measureJumps")
+	@EnabledIfSystemProperty(named = "nekotine.measurePhysics", matches = "true", disabledReason = "run with -Pnekotine.measurePhysics")
 	void measureSneakingHops() throws Exception {
 		var hops = new int[][]{{2, 0}, {3, 0}, {4, 0}, {1, 1}, {2, 1}, {2, 2}, {3, 1}, {3, 2}};
 		var courses = new ArrayList<Course>();
