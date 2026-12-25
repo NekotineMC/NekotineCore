@@ -30,7 +30,7 @@ public record Hop(double charged, double apex, int takeOff, Band band, Pillar pi
 	}
 
 	/**
-	 * A wall as high as the body, in the hop's way.
+	 * A wall as high as the body, in a column between the hop's two ends.
 	 *
 	 * @param x
 	 *            the wall's column, with {@code z}
