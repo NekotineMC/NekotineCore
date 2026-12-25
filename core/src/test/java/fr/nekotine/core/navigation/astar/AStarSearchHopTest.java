@@ -495,6 +495,12 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		var back = diagonalGap(2, 1).post(1, 1, 1, PANE_NS).post(1, 2, 1, PANE_NS);
 		assertBand(true, 1.8625, 2.25,
 				search(back, PathRule.ANY, Pace.FASTEST, new Point(3, 1, 2), new Point(1, 1, 1)).hops()[1]);
+		var backAlongZ = diagonalGap(1, 2).post(1, 1, 1, PANE_EW).post(1, 2, 1, PANE_EW);
+		assertBand(false, 1.8625, 2.25,
+				search(backAlongZ, PathRule.ANY, Pace.FASTEST, new Point(2, 1, 3), new Point(1, 1, 1)).hops()[1]);
+		var straightBack = gapCorridor(1).post(0, 1, 2, PANE_EW).post(0, 2, 2, PANE_EW);
+		assertBand(false, 2.8625, 3.25,
+				search(straightBack, PathRule.ANY, Pace.FASTEST, new Point(0, 1, 4), TAKE_OFF).hops()[1]);
 	}
 
 	private static void assertBand(boolean acrossX, double from, double to, Hop hop) {
