@@ -6,6 +6,7 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static fr.nekotine.botstesthost.it.InstantFinder.instantFinder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -22,12 +23,10 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
-import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.io.IOException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -40,7 +39,6 @@ import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToIntFunction;
@@ -50,7 +48,6 @@ import org.bukkit.Chunk;
 import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.Server;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -60,8 +57,6 @@ import org.bukkit.block.data.type.Ladder;
 import org.bukkit.block.data.type.Slab;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.event.HandlerList;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -3417,26 +3412,6 @@ class ParkourReachIT {
 		} finally {
 			BotDriver.stop(drives);
 		}
-	}
-
-	/**
-	 * The real finder, its search run at once on the main thread: the plugin it is
-	 * given schedules nothing.
-	 */
-	private static PathFinder instantFinder() {
-		var plugin = PaperServer.plugin();
-		var scheduler = instead(BukkitScheduler.class, plugin.getServer().getScheduler(), "runTask", args -> {
-			((Runnable) args[1]).run();
-			return null;
-		});
-		var server = instead(Server.class, plugin.getServer(), "getScheduler", args -> scheduler);
-		return new AStarPathFinder(instead(Plugin.class, plugin, "getServer", args -> server));
-	}
-
-	/** @return {@code real}, but for the methods whose name begins as given */
-	private static <T> T instead(Class<T> type, T real, String method, Function<Object[], Object> answer) {
-		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (self, called,
-				args) -> called.getName().startsWith(method) ? answer.apply(args) : called.invoke(real, args)));
 	}
 
 	/** Ticks one lane's walk, strikes it once, and holds its searches back. */

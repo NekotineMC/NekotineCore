@@ -6,6 +6,7 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static fr.nekotine.botstesthost.it.InstantFinder.instantFinder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,7 +26,6 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
-import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -173,10 +173,6 @@ class MeleeControllerIT {
 		return Math.sqrt(dx * dx + dy * dy + dz * dz);
 	}
 
-	private static PathFinder finder() {
-		return new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
-	}
-
 	private static Location at(Structure structure, double dx, double dz) {
 		return new Location(structure.world, structure.cx + dx + 0.5, FEET_Y, structure.cz + dz + 0.5, 0, 0);
 	}
@@ -215,7 +211,7 @@ class MeleeControllerIT {
 			register(meleeEvents);
 			register(targetEvents);
 			var retreat = at(structure, 0, RETREAT_DZ);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			fight = start(() -> new Fight(melee, target, finder, retreat), f -> {
 				f.controller.setStandoff(0);
 				f.controller.setPositioning(MeleePositioning.cutRetreat(retreat));
@@ -258,7 +254,7 @@ class MeleeControllerIT {
 			var melee = spawn(roster, MELEE, at(structure, 0, -8));
 			PaperServer.awaitTicks(20);
 			register(events);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			// Per melee tick, before the controller: walker pace, server sprint, distance.
 			var paces = new CopyOnWriteArrayList<Pace>();
 			var sprinting = new CopyOnWriteArrayList<Boolean>();
@@ -310,7 +306,7 @@ class MeleeControllerIT {
 				return null;
 			});
 			PaperServer.awaitTicks(30);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
 				f.controller.setPositioning(STAY);
 				f.controller.engage(f.target.player());
@@ -355,7 +351,7 @@ class MeleeControllerIT {
 			var target = spawn(roster, TARGET, at(structure, 3, 0));
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			PaperServer.awaitTicks(20);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			final int brainFrom = 10;
 			final int brainTo = 29;
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
@@ -403,7 +399,7 @@ class MeleeControllerIT {
 			var target = spawn(roster, TARGET, at(structure, 0, 8));
 			var melee = spawn(roster, MELEE, at(structure, 0, -8));
 			PaperServer.awaitTicks(20);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
 				f.controller.setStandoff(3);
 				f.controller.engage(f.target.player());
@@ -478,7 +474,7 @@ class MeleeControllerIT {
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			PaperServer.awaitTicks(20);
 			var searches = new AtomicInteger();
-			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			var finder = new CountingFinder(instantFinder(), searches);
 			var goal = new AtomicReference<>(at(structure, 0, 3));
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
 				f.controller.setPositioning((self, t, standoff) -> goal.get().clone());
@@ -516,7 +512,7 @@ class MeleeControllerIT {
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			PaperServer.awaitTicks(20);
 			var searches = new AtomicInteger();
-			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			var finder = new CountingFinder(instantFinder(), searches);
 			// In mid-air, never reached: the walker gets stuck, and the goal never moves.
 			var goal = at(structure, 0, 3).add(0, 6, 0);
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
@@ -552,7 +548,7 @@ class MeleeControllerIT {
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			PaperServer.awaitTicks(30);
 			var searches = new AtomicInteger();
-			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			var finder = new CountingFinder(instantFinder(), searches);
 			// Straight above the melee bot, never reached: it gets stuck where it stands.
 			var goal = at(structure, 0, 0).add(0, 6, 0);
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
@@ -598,7 +594,7 @@ class MeleeControllerIT {
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			PaperServer.awaitTicks(20);
 			var searches = new AtomicInteger();
-			var finder = PaperServer.onMain(() -> new CountingFinder(finder(), searches));
+			var finder = new CountingFinder(instantFinder(), searches);
 			// Straight above the melee bot, never reached: it gets stuck where it stands.
 			var goal = at(structure, 0, 0).add(0, 6, 0);
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
@@ -629,7 +625,7 @@ class MeleeControllerIT {
 			PaperServer.awaitTicks(20);
 			var south = at(structure, 0, -8);
 			var north = at(structure, 0, 8);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			final int disengageAt = 30;
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
 				// Walk away from the target, so the look (at the target, east) and the
@@ -689,7 +685,7 @@ class MeleeControllerIT {
 			var target = spawn(roster, TARGET, at(structure, 6, 0));
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			PaperServer.awaitTicks(20);
-			var finder = PaperServer.onMain(MeleeControllerIT::finder);
+			var finder = instantFinder();
 			fight = start(() -> new Fight(melee, target, finder, null), f -> {
 				f.controller.setStandoff(3);
 				f.controller.engage(f.target.player());
@@ -723,7 +719,7 @@ class MeleeControllerIT {
 			var melee = spawn(roster, MELEE, at(structure, 0, 0));
 			var controller = PaperServer.onMain(() -> {
 				var walker = new PathWalker(melee.body());
-				var finder = finder();
+				var finder = instantFinder();
 				assertThrows(IllegalArgumentException.class,
 						() -> new MeleeController(null, walker, finder, PathRule.ANY));
 				assertThrows(IllegalArgumentException.class,

@@ -6,6 +6,7 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static fr.nekotine.botstesthost.it.InstantFinder.instantFinder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -33,7 +34,6 @@ import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -217,10 +217,6 @@ class PathWalkerIT {
 		}
 	}
 
-	private static PathFinder finder() {
-		return new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
-	}
-
 	/**
 	 * @return a location in the middle of the block, relative to the centre column.
 	 */
@@ -240,7 +236,7 @@ class PathWalkerIT {
 	}
 
 	private static PathResult find(Bot bot, Location to, PathRule rule) throws Exception {
-		return PaperServer.onMain(() -> finder().find(bot.body().getLocation(), to, rule)).get(10, TimeUnit.SECONDS);
+		return PaperServer.onMain(() -> instantFinder().find(bot.body().getLocation(), to, rule).join());
 	}
 
 	/**
@@ -254,7 +250,7 @@ class PathWalkerIT {
 
 	/** The same search under the caller's {@code rule}. */
 	private static PathResult find(Location from, Location to, Pace pace, PathRule rule) throws Exception {
-		return PaperServer.onMain(() -> finder().find(from, to, rule, pace)).get(10, TimeUnit.SECONDS);
+		return PaperServer.onMain(() -> instantFinder().find(from, to, rule, pace).join());
 	}
 
 	/**
@@ -264,7 +260,7 @@ class PathWalkerIT {
 	 */
 	private static PathResult find(Location from, Location to, Pace pace, PathRule rule, double stepHeight)
 			throws Exception {
-		return PaperServer.onMain(() -> finder().find(from, to, rule, pace, stepHeight)).get(10, TimeUnit.SECONDS);
+		return PaperServer.onMain(() -> instantFinder().find(from, to, rule, pace, stepHeight).join());
 	}
 
 	/**
@@ -641,7 +637,13 @@ class PathWalkerIT {
 			PaperServer.onMain(() -> structure.platform());
 			var bot = spawn(roster, structure, 0, -8);
 			register(events);
-			var finder = PaperServer.onMain(PathWalkerIT::finder);
+			// Answers a few ticks late: the bot walks on along its old path meanwhile
+			PathFinder finder = (from, to, rule) -> {
+				var answer = new CompletableFuture<PathResult>();
+				var path = instantFinder().find(from, to, rule).join();
+				Bukkit.getScheduler().runTaskLater(PaperServer.plugin(), () -> answer.complete(path), 5);
+				return answer;
+			};
 			var a = at(structure, -6, FEET_Y, 8);
 			var b = at(structure, 8, FEET_Y, 8);
 			walk = start(bot, w -> w.walkTo(a, finder, PathRule.ANY), w -> {
@@ -660,7 +662,7 @@ class PathWalkerIT {
 			var forward = PaperServer.onMain(() -> List.copyOf(w.forwardHeld));
 			var hadPath = PaperServer.onMain(() -> List.copyOf(w.hadPath));
 			int firstPath = hadPath.indexOf(true);
-			assertTrue(firstPath >= 0 && firstPath < 20, "the first path landed late: " + firstPath);
+			assertTrue(firstPath > 0 && firstPath < 20, "the first path landed at " + firstPath);
 			for (int i = firstPath + 1; i < statuses.size(); i++) {
 				assertTrue(forward.get(i), "forward released at tick " + i + " before arrival");
 			}
@@ -989,7 +991,8 @@ class PathWalkerIT {
 				assertTrue(other.isPresent(), "the test server has a single world: " + Bukkit.getWorlds());
 				var elsewhere = new Location(other.get(), 0, 64, 0);
 				assertThrows(IllegalArgumentException.class, () -> walker.follow(new Plain(List.of(elsewhere), true)));
-				assertThrows(IllegalArgumentException.class, () -> walker.walkTo(elsewhere, finder(), PathRule.ANY));
+				assertThrows(IllegalArgumentException.class,
+						() -> walker.walkTo(elsewhere, instantFinder(), PathRule.ANY));
 				assertEquals(WalkStatus.IDLE, walker.tick());
 				walker.follow(new Plain(List.of(here), true));
 				assertEquals(WalkStatus.ARRIVED, walker.tick());
@@ -1004,8 +1007,7 @@ class PathWalkerIT {
 	// Story 7.4: gap jumps.
 
 	private static PathResult find(Bot bot, Location to, Pace pace) throws Exception {
-		return PaperServer.onMain(() -> finder().find(bot.body().getLocation(), to, PathRule.ANY, pace)).get(10,
-				TimeUnit.SECONDS);
+		return PaperServer.onMain(() -> instantFinder().find(bot.body().getLocation(), to, PathRule.ANY, pace).join());
 	}
 
 	/**
@@ -1231,7 +1233,7 @@ class PathWalkerIT {
 			register(events);
 			var start = at(structure, ROOM_FROM_DX, FEET_Y, ROOM_FROM_DZ);
 			var goal = at(structure, ROOM_TO_DX, goalY, ROOM_TO_DZ);
-			var finder = PaperServer.onMain(PathWalkerIT::finder);
+			var finder = instantFinder();
 			walk = start(bot, w -> {
 				w.setPace(pace);
 				w.walkTo(goal, finder, rule);
@@ -1441,7 +1443,7 @@ class PathWalkerIT {
 				try {
 					register(events);
 					var goal = at(structure, 0, goals[i + 1], goals[i]);
-					var finder = PaperServer.onMain(PathWalkerIT::finder);
+					var finder = instantFinder();
 					walk = start(bot, w -> w.walkTo(goal, finder, PathRule.ANY));
 					awaitDone(walk);
 					var w = walk;
@@ -4219,7 +4221,7 @@ class PathWalkerIT {
 			register(events);
 			var goal = at(structure, goalAt.x(), goalAt.y(), goalAt.z());
 			var dropTarget = dropAt == null ? null : at(structure, dropAt.x(), dropAt.y(), dropAt.z());
-			var finder = PaperServer.onMain(PathWalkerIT::finder);
+			var finder = instantFinder();
 			var health = new double[]{PaperServer.onMain(() -> bot.player().getHealth()), Double.POSITIVE_INFINITY};
 			var air = new int[]{Integer.MAX_VALUE};
 			var flags = new boolean[2];
@@ -4845,7 +4847,7 @@ class PathWalkerIT {
 			});
 			PaperServer.awaitTicks(10);
 			var to = at(structure, goal.x(), goal.y(), goal.z());
-			var real = PaperServer.onMain(PathWalkerIT::finder);
+			var real = instantFinder();
 			var counting = new PathFinder() {
 				@Override
 				public CompletableFuture<PathResult> find(Location from, Location target, PathRule rule) {
