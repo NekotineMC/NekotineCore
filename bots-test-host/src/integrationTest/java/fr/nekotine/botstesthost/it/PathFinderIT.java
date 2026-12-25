@@ -21,10 +21,9 @@ import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.nekotine.core.navigation.astar.BlockModel;
-import fr.nekotine.core.navigation.astar.SearchStats;
-import fr.nekotine.core.navigation.astar.SwimReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
@@ -65,8 +64,8 @@ import org.junit.jupiter.api.Test;
  * under a low ceiling, and the pace choosing between a jump and a detour. Story
  * 7.12: gap jumps onto landings 1 to 3 levels down, and onto a gap reached by a
  * 90° turn. Story 7.8: thin blocks walked round, an open trapdoor crossed only
- * along its free faces, and a step walked within the step height. Story 7.9:
- * sneak-height gaps under top slabs and over bottom slabs, hinted
+ * along its free faces, and a rise under a low ceiling walked by a tall step.
+ * Story 7.9: sneak-height gaps under top slabs and over bottom slabs, hinted
  * {@link PathMove#SNEAK}, and none under full blocks. Story 7.10: a start or a
  * goal on a ladder settles to the ladder's foot. Story 7.14: a ladder or vine
  * column against a wall is climbed up, every column point above its floored
@@ -904,35 +903,47 @@ class PathFinderIT {
 	}
 
 	@Test
-	void aStepWithinTheStepHeightCostsAWalk() throws Exception {
+	void aRiseUnderALowCeilingIsPassedOnlyByABodyThatWalksItUp() throws Exception {
 		var structure = structure();
 		try {
-			// A 1-wide corridor along z, one block up from dz 0.
-			Consumer<Structure> step = s -> {
+			// A 1-wide corridor whose floor sinks onto closed trapdoors under a ceiling two
+			// blocks over the feet: the 0.8125 back up leaves no room to jump.
+			Consumer<Structure> sunkenFloor = s -> {
 				s.fill(-1, FEET_Y, -6, -1, FEET_Y + 2, 6);
 				s.fill(1, FEET_Y, -6, 1, FEET_Y + 2, 6);
-				s.fill(0, FEET_Y, 0, 0, FEET_Y, 6);
+				s.fill(0, FEET_Y + 2, -6, 0, FEET_Y + 2, 6);
+				for (int dz = -1; dz <= 1; dz++) {
+					place(s, 0, FLOOR_Y, dz, Material.OAK_TRAPDOOR.createBlockData());
+				}
 			};
-			var costs = new double[2];
-			double[] heights = {AStarPathFinder.VANILLA_STEP_HEIGHT, 1.1};
-			for (int i = 0; i < 2; i++) {
-				double height = heights[i];
+			for (double height : new double[]{AStarPathFinder.VANILLA_STEP_HEIGHT, 1.1}) {
 				var path = PaperServer.onMain(() -> {
 					structure.platform();
-					step.accept(structure);
-					return finder().find(at(structure, 0, FEET_Y, -4), at(structure, 0, FEET_Y + 1, 4), PathRule.ANY,
+					sunkenFloor.accept(structure);
+					return finder().find(at(structure, 0, FEET_Y, -4), at(structure, 0, FEET_Y, 4), PathRule.ANY,
 							Pace.WALK, height);
 				}).get(10, TimeUnit.SECONDS);
-				assertTrue(path.canReachFinalPoint(), "no path at step height " + height);
-				costs[i] = ((SearchStats) path).getCost();
+				var where = "at step height " + height + ": " + points(path);
+				boolean walksUp = height == 1.1;
+				assertEquals(walksUp, path.canReachFinalPoint(), where);
+				int last = walksUp ? 4 : 1;
+				var lane = new ArrayList<Point>();
+				for (int dz = -4; dz <= last; dz++) {
+					lane.add(point(structure, 0, FEET_Y, dz));
+				}
+				assertEquals(lane, points(path), where);
+				assertEquals(walks(lane.size() - 1), moves(path), where);
 			}
-			// Story 7.16's P2 costs the jumped step its measured 8-tick climb (1.7264
-			// walk units) against the walked step's one block.
-			assertEquals(7 + 1.7264, costs[0], 1e-9, "the step is not jumped at the vanilla step height");
-			assertEquals(8, costs[1], 1e-9, "the step is not walked at step height 1.1");
 		} finally {
 			clear(structure);
 		}
+	}
+
+	/** The moves of a path of {@code strides} walks. */
+	private static List<PathMove> walks(int strides) {
+		var moves = new ArrayList<>(Collections.nCopies(strides + 1, PathMove.WALK));
+		moves.set(0, PathMove.START);
+		return moves;
 	}
 
 	// Story 7.9: sneak-height gaps.
@@ -1102,7 +1113,7 @@ class PathFinderIT {
 			assertFalse(points(path).contains(point(structure, 0, FEET_Y + 1, 0)),
 					"stood on the post: " + points(path));
 			assertAdjacent(path);
-			assertEquals(10, ((SearchStats) path).getCost(), 1e-9, "post moves are not walks at the pace");
+			assertEquals(walks(10), moves(path), "post moves are not walks: " + points(path));
 		} finally {
 			clear(structure);
 		}
@@ -2072,18 +2083,14 @@ class PathFinderIT {
 		}
 	}
 
-	// Story 7.17 (package S4): the swim on the real blocks. The lanes below
-	// mirror AStarSearchTest's fixtures (swimPool, wadeLane, sunkPool,
-	// deepPool) with the same geometry: a 1-wide lane cut through a stone
-	// field, walled at dx ±1 so the water is the only road, its floor at
-	// FLOOR_Y and the body's feet at FEET_Y. A surface cell is water at the
-	// feet under a floatable head, over more water (which prices the swum
-	// block: 10 ticks at 0.098 walked = 2.2020408163, at 0.195 sprinted =
-	// 1.1066666667) or over a floor (the waded one: 1.9981481481 and
-	// 0.9944700461). The bank out of a pool is the walker's dip-and-rise,
-	// priced SwimReach's slowest stand - 64 ticks, 13.8112, at every pace -
-	// and the drop into a sunk one the dry fall of the same height (13
-	// ticks, 2.8054).
+	// Story 7.17 (package S4): the swim on the real blocks. Most lanes below mirror
+	// AStarSearchWaterTest's fixtures (swimPool, wadeLane, sunkPool, deepPool) with
+	// the same geometry: a 1-wide lane cut through a stone field, walled at dx ±1
+	// so
+	// the water is the only road, its floor at FLOOR_Y and the body's feet at
+	// FEET_Y. A surface cell is water at the feet under a floatable head, over more
+	// water (swum) or over a floor (waded). What each lane costs is checked there
+	// and in AStarSearchPriceTest.
 
 	/**
 	 * The 1-wide lane along +Z every swim row is cut in: a stone floor at FLOOR_Y
@@ -2097,7 +2104,7 @@ class PathFinderIT {
 	}
 
 	/**
-	 * {@code AStarSearchTest}'s swimPool: the lane's floor dug out and filled,
+	 * {@code AStarSearchWaterTest}'s swimPool: the lane's floor dug out and filled,
 	 * water 2 deep at dz 2..4.
 	 */
 	static void swimLane(Structure s) {
@@ -2143,9 +2150,9 @@ class PathFinderIT {
 	}
 
 	/**
-	 * {@code AStarSearchTest}'s sunkPool: banks a level above their water at both
-	 * ends of the lane, a trench of wade-deep water between them at dz 2..5, wall
-	 * to wall so no other road exists.
+	 * {@code AStarSearchWaterTest}'s sunkPool: banks a level above their water at
+	 * both ends of the lane, a trench of wade-deep water between them at dz 2..5,
+	 * wall to wall so no other road exists.
 	 */
 	static void sunkPool(Structure s) {
 		wetLane(s, -1, 8);
@@ -2156,9 +2163,9 @@ class PathFinderIT {
 	}
 
 	/**
-	 * {@code AStarSearchTest}'s deepPool: water 3 levels deep at dz 2..4 in the
-	 * walled lane, its bank raised to the water's surface level at dz 0..1, so a
-	 * body stood deep in the pool floats up to that level.
+	 * {@code AStarSearchWaterTest}'s deepPool: water 3 levels deep at dz 2..4 in
+	 * the walled lane, its bank raised to the water's surface level at dz 0..1, so
+	 * a body stood deep in the pool floats up to that level.
 	 */
 	static void deepPool(Structure s) {
 		wetLane(s, -1, 5);
@@ -2236,48 +2243,6 @@ class PathFinderIT {
 	}
 
 	/**
-	 * The bank climb out of a pool, the walker's dip-and-rise: the slowest stand
-	 * {@code SwimReachIT}'s slowest measured stand plus two ticks,
-	 * {@link SwimReach#EXIT_STAND_TICKS}, at 0.2158 a tick
-	 * ({@code AStarSearch.TICK}), the same at every pace.
-	 */
-	private static double climbed() {
-		return SwimReach.EXIT_STAND_TICKS * 0.2158;
-	}
-
-	/**
-	 * The pace's walked block: 1 walked at a walk, the sprint's 0.7690662865
-	 * otherwise.
-	 */
-	private static double walked(Pace pace) {
-		return pace == Pace.WALK ? 1 : 0.7690662865288667;
-	}
-
-	/**
-	 * The pace's swum block (see {@code SwimReach}'s {@code SURFACE_SPEED} and
-	 * {@code SWIM_SPEED}).
-	 */
-	private static double swum(Pace pace) {
-		return pace == Pace.WALK ? 2.2020408163265308 : 1.1066666666666667;
-	}
-
-	/**
-	 * The pace's chain-jumped block: 0.2158 over {@code AStarSearch}'s chain speed,
-	 * the stride only a FASTEST run takes (Story 7.16's PF-2).
-	 */
-	private static double chained(Pace pace) {
-		return pace == Pace.FASTEST ? 0.5994444444444444 : walked(pace);
-	}
-
-	/**
-	 * The pace's waded block (see {@code SwimReach}'s {@code WADE_SPEED} and
-	 * {@code WADE_FAST_SPEED}).
-	 */
-	private static double waded(Pace pace) {
-		return pace == Pace.WALK ? 1.9981481481481482 : 0.9944700460829493;
-	}
-
-	/**
 	 * The one move every swim row runs through: the bank-walk, the crossing, the
 	 * step out.
 	 */
@@ -2287,11 +2252,8 @@ class PathFinderIT {
 	@Test
 	void aTwoDeepPoolIsSwumThroughAndWalkedOutOf() throws Exception {
 		// Package S2a's crossing on the real blocks: the whole lane on one
-		// level, hinted SWIM over the water and WALK on the banks, and every
-		// water block the pace's swum one, the body floating with more water
-		// under its feet. The step out is a WALK priced the water it leaves,
-		// so the lane costs 4 swum blocks and 2 walked ones - and the water is
-		// the dearer road, which the rows below depend on.
+		// level, hinted SWIM over the water and WALK on the banks, the body
+		// floating with more water under its feet.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2304,7 +2266,6 @@ class PathFinderIT {
 					assertTrue(points(path).contains(point(structure, 0, FEET_Y, dz)),
 							"off the surface at dz " + dz + ", " + where);
 				}
-				assertEquals(2 * walked(pace) + 4 * swum(pace), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2312,10 +2273,9 @@ class PathFinderIT {
 	}
 
 	@Test
-	void aLaneOneBlockDeepIsWadedAtTheWadingSpeed() throws Exception {
+	void aLaneOneBlockDeepIsWaded() throws Exception {
 		// The same lane with its floor left standing under the water: a standing body,
-		// head dry, crossing at the pace's wade speed, hinted SWIM like the deep pool
-		// and priced dearer than the bank-walk either side of it.
+		// head dry, hinted SWIM like the deep pool.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2325,7 +2285,6 @@ class PathFinderIT {
 				assertAdjacent(path);
 				assertEquals(POOL_MOVES, moves(path), where);
 				assertTrue(points(path).contains(point(structure, 0, FEET_Y, 3)), "not in the lane, " + where);
-				assertEquals(2 * walked(pace) + 4 * waded(pace), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2336,7 +2295,7 @@ class PathFinderIT {
 	void aWaterPlantSurfaceIsSwumLikeWater() throws Exception {
 		// BlockModel reads the water plants as liquid: a pool whose surface block is
 		// seagrass, tall seagrass, kelp or a kelp plant floats a body over its water,
-		// swum and priced the swum block, exactly like the same pool of plain water.
+		// swum exactly like the same pool of plain water.
 		for (var plant : List.of(Material.SEAGRASS, Material.TALL_SEAGRASS, Material.KELP, Material.KELP_PLANT)) {
 			for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 				var structure = structure();
@@ -2346,7 +2305,6 @@ class PathFinderIT {
 					assertTrue(path.canReachFinalPoint(), "not crossed, " + where);
 					assertAdjacent(path);
 					assertEquals(POOL_MOVES, moves(path), where);
-					assertEquals(2 * walked(pace) + 4 * swum(pace), ((SearchStats) path).getCost(), 1e-9, where);
 				} finally {
 					clear(structure);
 				}
@@ -2359,10 +2317,7 @@ class PathFinderIT {
 		// The whole of package S2b in one lane: off the bank's edge a DROP a level down
 		// onto the surface cell under it, the trench swum, and the far bank climbed out
 		// on the dip-and-rise. The trench spans the wall to wall lane and its water
-		// stands on the floor, so this is the only road: it prices the drop of the same
-		// height and the EXIT_STAND_TICKS stand, which no pace changes, and the wades,
-		// which are
-		// the pace's own water speed.
+		// stands on the floor, so this is the only road.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2381,8 +2336,6 @@ class PathFinderIT {
 						PathMove.SWIM, PathMove.STEP_UP, PathMove.WALK), moves(path), where);
 				assertFalse(points(path).stream().anyMatch(p -> Math.abs(p.x() - structure.cx) == 1),
 						"a point in the wall, " + where);
-				assertEquals(2 * walked(pace) + 2.8054 + 3 * waded(pace) + climbed(), ((SearchStats) path).getCost(),
-						1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2409,7 +2362,6 @@ class PathFinderIT {
 								point(structure, 0, FEET_Y + 2, 1), point(structure, 0, FEET_Y + 2, 0)),
 						points(path), where);
 				assertEquals(List.of(PathMove.START, PathMove.SWIM, PathMove.WALK, PathMove.WALK), moves(path), where);
-				assertEquals(2 * swum(pace) + walked(pace), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2417,38 +2369,37 @@ class PathFinderIT {
 	}
 
 	@Test
-	void theLakeIsWalkedRoundAtWalkingPaceAndSwumAtTheFastest() throws Exception {
-		// The water is the short road and the dry ground the cheap one: walked, a block
-		// of the lake costs 2.2020408163 against the bank's one, so the crossing - into
-		// the water, a diagonal over its corner, out and on - prices 8.52 against the
-		// way round past its west end, 7 walked blocks (a dry diagonal cuts no corner
-		// of the lake: it asks open ground on both its sides), and not even the
-		// weighted search's price buys the water back. The same lake at the fastest
-		// pace swims its 4.38 against the same road's 5.38.
+	void theLakeIsWalkedRoundAtWalkingPaceAndSwumAtASprint() throws Exception {
+		// The water is the short road and the dry ground the cheap one at walking pace:
+		// the body goes round the lake's west end, and a dry diagonal cuts no corner of
+		// the lake, since it asks open ground on both its sides. A sprint swims it. The
+		// fastest pace is no use here: chained jumps round the lake cost it about as
+		// much
+		// as the water.
 		var structure = structure();
 		try {
 			var walking = findAt(structure, PathFinderIT::lake, 0, FEET_Y, 2, 2, FEET_Y, 5, PathRule.ANY, Pace.WALK);
 			var where = "the lake at WALK: " + points(walking);
 			assertTrue(walking.canReachFinalPoint(), "not reached, " + where);
-			assertFalse(moves(walking).contains(PathMove.SWIM), "swum, " + where);
-			assertEquals(7 * walked(Pace.WALK), ((SearchStats) walking).getCost(), 1e-9, where);
+			assertEquals(walks(7), moves(walking), where);
 			assertFalse(
 					points(walking).stream()
 							.anyMatch(p -> p.x() >= structure.cx && p.x() <= structure.cx + 4
 									&& p.z() >= structure.cz + 3 && p.z() <= structure.cz + 4),
 					"stood in the lake, " + where);
-			var fastest = findAt(structure, PathFinderIT::lake, 0, FEET_Y, 2, 2, FEET_Y, 5, PathRule.ANY, Pace.FASTEST);
-			where = "the lake at FASTEST: " + points(fastest);
-			assertTrue(fastest.canReachFinalPoint(), "not reached, " + where);
-			// The corner the dry road could not cut, the swim cuts through: two SWIMs, one
-			// of them the diagonal across the water's middle, and the blocks that price the
-			// water's own exit onto the far bank. The stride onto the lake's edge is no
-			// walked block but a chain-jump's - the open field before it runs five clear
-			// cells with headroom (Story 7.16's PF-2), so it costs 0.2158 over the chain's
-			// 0.36 speed - and the crossing prices 4.38 against the way round's 5.38.
-			assertEquals(2, moves(fastest).stream().filter(m -> m == PathMove.SWIM).count(), where);
-			assertEquals(chained(Pace.FASTEST) + 2 * swum(Pace.FASTEST) + Math.sqrt(2) * swum(Pace.FASTEST),
-					((SearchStats) fastest).getCost(), 1e-9, where);
+			var sprinting = findAt(structure, PathFinderIT::lake, 0, FEET_Y, 2, 2, FEET_Y, 5, PathRule.ANY,
+					Pace.SPRINT);
+			where = "the lake at SPRINT: " + points(sprinting);
+			assertTrue(sprinting.canReachFinalPoint(), "not reached, " + where);
+			// The corner the dry road could not cut, the swim cuts through: into the water,
+			// across its middle on the diagonal and out, with one dry stride along a bank.
+			var crossing = points(sprinting);
+			var moves = moves(sprinting);
+			assertEquals(5, crossing.size(), where);
+			assertEquals(2, moves.stream().filter(m -> m == PathMove.SWIM).count(), where);
+			int cut = moves.lastIndexOf(PathMove.SWIM);
+			assertTrue(crossing.get(cut).x() == crossing.get(cut - 1).x() + 1
+					&& crossing.get(cut).z() == crossing.get(cut - 1).z() + 1, "no diagonal swim, " + where);
 		} finally {
 			clear(structure);
 		}
@@ -2459,8 +2410,7 @@ class PathFinderIT {
 		// A bottom slab laid over the lane's floor, in place of the course a bank
 		// stands on: its top is +0.5 over the water's own level, the least rise the
 		// dip-and-rise answers to (a floor at the water's level is swim's exit, not
-		// a climb at all), and the body stands a block up, on the slab's cell. Priced
-		// the stand's 64 ticks, 13.8112, at every pace.
+		// a climb at all), and the body stands a block up, on the slab's cell.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2470,7 +2420,6 @@ class PathFinderIT {
 				assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 0, FEET_Y + 1, 1)), points(path),
 						where);
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP), moves(path), where);
-				assertEquals(climbed(), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2480,9 +2429,7 @@ class PathFinderIT {
 	@Test
 	void aBankOneLevelAboveTheWaterIsClimbedOutOf() throws Exception {
 		// The pool cell beside a bank whose floor stands +1.0 over the water: the body
-		// rises onto it, hinted STEP_UP and priced the 64 ticks of the slowest stand
-		// {@code SwimReachIT} measured, at every pace - the manoeuvre's ticks are not
-		// the pace's own, so WALK and FASTEST pay the same 13.8112 for one block.
+		// rises onto it, hinted STEP_UP.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2492,7 +2439,6 @@ class PathFinderIT {
 				assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 0, FEET_Y + 1, 1)), points(path),
 						where);
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP), moves(path), where);
-				assertEquals(climbed(), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2504,7 +2450,7 @@ class PathFinderIT {
 		// The +1.0 bank with a bottom slab laid over its course: the floor's top stands
 		// at +1.5, exactly SwimReach.BANK_RISE_MAX, and the body's feet 2 on it. A
 		// slab's cell holds no faces to cross, so the rise through its level asks
-		// nothing more than the block's own, and costs the stand's 13.8112 again.
+		// nothing more than the block's own.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2514,7 +2460,6 @@ class PathFinderIT {
 				assertEquals(List.of(point(structure, 0, FEET_Y, 0), point(structure, 0, FEET_Y + 2, 1)), points(path),
 						where);
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP), moves(path), where);
-				assertEquals(climbed(), ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
@@ -2546,9 +2491,7 @@ class PathFinderIT {
 		// The pond between a bank 2 levels above it and one a level above it, both
 		// topping out at the same level, the goal beyond the low one: the body leaves
 		// the water south, where the rise is inside SwimReach.BANK_RISE_MAX, and never
-		// north over the +2.0 face - then walks the step up to the goal's course. The
-		// climb is the stand's 13.8112, the dry step the jumped rise's 1.7264, and
-		// neither is the pace's own.
+		// north over the +2.0 face - then walks the step up to the goal's course.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
 			var structure = structure();
 			try {
@@ -2561,7 +2504,6 @@ class PathFinderIT {
 				assertEquals(List.of(PathMove.START, PathMove.STEP_UP, PathMove.STEP_UP), moves(path), where);
 				assertFalse(points(path).stream().anyMatch(p -> p.z() < structure.cz),
 						"the high bank was climbed, " + where);
-				assertEquals(climbed() + 1.7264, ((SearchStats) path).getCost(), 1e-9, where);
 			} finally {
 				clear(structure);
 			}
