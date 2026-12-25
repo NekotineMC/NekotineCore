@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +39,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.event.HandlerList;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 /**
  * Story 7.17 package M1c: what a body driven by the real {@link PathWalker}
@@ -109,8 +111,8 @@ import org.junit.jupiter.api.Test;
  * write, no velocity and no teleport once the row starts. Each row runs at
  * {@link Pace#WALK} and {@link Pace#FASTEST} {@link #REPEATS} times; the
  * numbers go to {@code build/reports/swim-reach.md} and a per-tick
- * {@code swim-reach.csv} inside the server folder, and every row is
- * bit-deterministic across its rounds.
+ * {@code swim-reach.csv} inside the server folder ({@code swim-climbs} for the
+ * {@link #CLIMBS} rows), and every row is bit-deterministic across its rounds.
  * </p>
  *
  * <p>
@@ -364,11 +366,33 @@ class SwimReachIT {
 		}
 	}
 
+	/**
+	 * The rows that test the shipped walker's way out of the water, on every run.
+	 */
+	private static final Set<Row> CLIMBS = EnumSet.of(Row.RISE, Row.RISE_HALF, Row.RISE_2, Row.BANK_1, Row.BANK_HALF,
+			Row.BANK_2);
+
 	@Test
+	void theWalkerClimbsOutOfTheWater() throws Exception {
+		assertGlobalBounds(measure(CLIMBS, "swim-climbs"));
+	}
+
+	@Test
+	@EnabledIfSystemProperty(named = "nekotine.measurePhysics", matches = "true", disabledReason = "run with -Pnekotine.measurePhysics")
 	void measureSwimReach() throws Exception {
+		for (var round : measure(EnumSet.complementOf(EnumSet.copyOf(CLIMBS)), "swim-reach")) {
+			var m = metrics(round);
+			assertTrue(m.get("max-step") <= 0.3405, round.key() + ": a wet tick outgained the exit's breach");
+			assertTrue(Double.isNaN(m.get("climbed-bank")) || m.get("climbed-bank") <= SwimReach.BANK_RISE_MAX + 0.001,
+					round.key() + ": stood on a bank above the constant");
+		}
+	}
+
+	/** Runs the rows, writes their report and checks each row's own numbers. */
+	private static List<Round> measure(Set<Row> measured, String reportName) throws Exception {
 		var results = new ArrayList<Round>();
 		try {
-			for (var row : Row.values()) {
+			for (var row : measured) {
 				for (var pace : new Pace[]{Pace.WALK, Pace.FASTEST}) {
 					for (int round = 1; round <= REPEATS; round++) {
 						results.add(run(row, pace, round));
@@ -376,7 +400,7 @@ class SwimReachIT {
 				}
 			}
 		} finally {
-			report(results);
+			report(results, reportName);
 		}
 		var rows = group(results);
 		// Every row is tick-deterministic across its rounds: same outcome, same
@@ -393,7 +417,7 @@ class SwimReachIT {
 			}
 			assertPinned(entry.getKey(), runs);
 		}
-		assertGlobalBounds(results);
+		return results;
 	}
 
 	private static void assertEqualsRow(String key, Round a, Round b) {
@@ -755,9 +779,10 @@ class SwimReachIT {
 	}
 
 	/**
-	 * Bounds that read over every round at once: the bank rise is a maximum a round
-	 * must ride, and the wet step is a maximum the exit's own breach outgains the
-	 * search probe by (the per-row pass already asserts the ceiling side).
+	 * Bounds that read over every climbing round at once: the bank rise is a
+	 * maximum a round must ride, and the wet step is a maximum the exit's own
+	 * breach outgains the search probe by (the per-row pass already asserts the
+	 * ceiling side).
 	 */
 	private static void assertGlobalBounds(List<Round> results) {
 		var m = results.stream().map(SwimReachIT::metrics).toList();
@@ -1447,14 +1472,18 @@ class SwimReachIT {
 
 	/**
 	 * Writes the row table, the jump-episode table and the traces to
-	 * {@code build/reports/swim-reach.md}, and every tick of every round to
-	 * {@code build/reports/swim-reach.csv}.
+	 * {@code build/reports/<name>.md}, and every tick of every round to
+	 * {@code build/reports/<name>.csv}.
 	 */
-	private static void report(List<Round> results) throws IOException {
+	private static void report(List<Round> results, String name) throws IOException {
 		var dir = Path.of("build", "reports");
 		Files.createDirectories(dir);
 		var md = new StringBuilder();
 		md.append("# Story 7.17 M1c — what the W0b walker does in water\n\n");
+		md.append("This report holds the rows ")
+				.append(String.join(", ", results.stream().map(r -> r.row().name()).distinct().toList()))
+				.append(" only. The notes below speak of every row: the others are in the other report of "
+						+ "`SwimReachIT` (`swim-climbs.md` or `swim-reach.md`).\n\n");
 		md.append("Pool: source water layers ").append(FEET_Y).append("..").append(WATER_TOP).append(" over the ")
 				.append(FLOOR_Y).append(" floor; the surface line is y ").append(fmt(SURFACE_Y))
 				.append(". Levels below are feet offsets over ").append(WATER_TOP)
@@ -1660,7 +1689,7 @@ class SwimReachIT {
 		md.append(trace(rows, "POND_1", "the Jardin pond: one water layer over its floor, the bank at its end"));
 		md.append(trace(rows, "BANK_1", "the bank that a posed body climbs, and the ones it does not"));
 		md.append(trace(rows, "SURFACE", "the gated start and the surface tap rhythm"));
-		Files.writeString(dir.resolve("swim-reach.md"), md.toString());
+		Files.writeString(dir.resolve(name + ".md"), md.toString());
 		var csv = new StringBuilder("row,pace,round,tick,x,y,eye,z,onGround,inWater,swimming,air,health,forward,jump,"
 				+ "sneak,sprint,status\n");
 		for (var r : results) {
@@ -1674,8 +1703,8 @@ class SwimReachIT {
 						.append(',').append(x.sprint()).append(',').append(x.status()).append('\n');
 			}
 		}
-		Files.writeString(dir.resolve("swim-reach.csv"), csv.toString());
-		System.out.println("SWIM report: " + dir.resolve("swim-reach.md").toAbsolutePath());
+		Files.writeString(dir.resolve(name + ".csv"), csv.toString());
+		System.out.println("SWIM report: " + dir.resolve(name + ".md").toAbsolutePath());
 	}
 
 	/** A window of one round's ticks per pace, for the report's traces. */

@@ -30,7 +30,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -48,8 +47,8 @@ import java.util.stream.Collectors;
  * {@code fr/nekotine/}, or a method or field reference through an internal
  * class (an internal subclass of a server class, e.g. a call on {@code this})
  * that resolves to a member inherited from outside those packages, or to
- * nothing. Reflective accessors (none today) are not covered and would need
- * their own check here.
+ * nothing. Reflective accessors are not in the constant pools: each needs its
+ * own check in {@link #run(Path, ClassLoader)}.
  *
  * <p>
  * Internal: hosts see the result through {@code BotRoster.isAvailable()}.
@@ -61,8 +60,6 @@ public final class BotSelfTest {
 	static final String PACKAGE = "fr/nekotine/core/bot/internal/";
 
 	private static final List<String> IGNORED = List.of("java/", "javax/", "jdk/", "sun/", "fr/nekotine/");
-
-	private static final AtomicReference<String> injectedFault = new AtomicReference<>();
 
 	private BotSelfTest() {
 	}
@@ -78,24 +75,19 @@ public final class BotSelfTest {
 	 *            every failure: broken accessors ({@code owner#name(descriptor)},
 	 *            {@code owner#name:descriptor} or a class name) and unreadable or
 	 *            uninitializable classes; empty when the run passed
+	 * @param warnings
+	 *            what is missing but leaves the bots working, each with its effect
 	 */
-	public record Result(int accessors, int classes, List<String> broken) {
+	public record Result(int accessors, int classes, List<String> broken, List<String> warnings) {
 
 		public Result {
 			broken = List.copyOf(broken);
+			warnings = List.copyOf(warnings);
 		}
 
 		public boolean passed() {
 			return broken.isEmpty();
 		}
-	}
-
-	/**
-	 * Test seam, internal: makes the next {@link #run} report {@code accessor} as
-	 * broken. Consumed by that run only; {@code null} clears a pending fault.
-	 */
-	public static void injectFault(String accessor) {
-		injectedFault.set(accessor);
 	}
 
 	/**
@@ -108,11 +100,11 @@ public final class BotSelfTest {
 		try {
 			var source = BotSelfTest.class.getProtectionDomain().getCodeSource();
 			if (source == null || source.getLocation() == null) {
-				return withInjected(new Result(0, 0, List.of("no code source to read the internal classes from")));
+				return new Result(0, 0, List.of("no code source to read the internal classes from"), List.of());
 			}
 			location = Path.of(source.getLocation().toURI());
 		} catch (URISyntaxException | RuntimeException e) {
-			return withInjected(new Result(0, 0, List.of("unreadable code source: " + e)));
+			return new Result(0, 0, List.of("unreadable code source: " + e), List.of());
 		}
 		return run(location, loader);
 	}
@@ -120,8 +112,7 @@ public final class BotSelfTest {
 	/**
 	 * Runs the self-test on the internal classes found in {@code location}, a jar
 	 * or a class directory, resolving with {@code loader}. Never throws: every
-	 * failure, including finding no internal class, is in the result. Consumes an
-	 * injected fault.
+	 * failure, including finding no internal class, is in the result.
 	 */
 	public static Result run(Path location, ClassLoader loader) {
 		var broken = new LinkedHashSet<String>();
@@ -150,7 +141,13 @@ public final class BotSelfTest {
 				broken.add(name + " (initialization failed: " + e + ")");
 			}
 		}
-		return withInjected(new Result(accessors.size(), classes.size(), new ArrayList<>(broken)));
+		var warnings = new ArrayList<String>();
+		// Only once nothing is broken: BotConnection may not load otherwise.
+		if (broken.isEmpty() && BotConnection.packetCounterField() == null) {
+			warnings.add("net.minecraft.network.Connection#allPacketCounts is missing or changed: bots now count "
+					+ "against Paper's packet limit, which kicks them when the server ticks fast");
+		}
+		return new Result(accessors.size(), classes.size(), new ArrayList<>(broken), warnings);
 	}
 
 	/**
@@ -392,16 +389,6 @@ public final class BotSelfTest {
 			}
 			return superclass;
 		}
-	}
-
-	private static Result withInjected(Result result) {
-		var fault = injectedFault.getAndSet(null);
-		if (fault == null) {
-			return result;
-		}
-		var broken = new ArrayList<>(result.broken());
-		broken.add(fault);
-		return new Result(result.accessors(), result.classes(), broken);
 	}
 
 	/** Internal classes by binary name, read as bytes, in name order. */

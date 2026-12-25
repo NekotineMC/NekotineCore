@@ -155,7 +155,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  * {@code build/reports/walked-drops.md} and {@code disturbed-drops.md}.
  * </p>
  */
-@EnabledIfSystemProperty(named = "nekotine.measureJumps", matches = "true", disabledReason = "run with -Pnekotine.measureJumps")
+@EnabledIfSystemProperty(named = "nekotine.measurePhysics", matches = "true", disabledReason = "run with -Pnekotine.measurePhysics")
 class ParkourReachIT {
 
 	private static final String NAME = "Bot_Reach";
@@ -888,7 +888,7 @@ class ParkourReachIT {
 		// The plate cell is a void with only the trapdoor top; a run-up stands a deck
 		// of full blocks behind it along the approach.
 		PaperServer.onMain(() -> {
-			structure.clear();
+			wipe(structure);
 			box(structure, -12, PIT_Y, -12, 12, PIT_Y, 12, PIT);
 			if (runup) {
 				leafRunup(structure, diag);
@@ -1055,7 +1055,7 @@ class ParkourReachIT {
 	private static void dumpLeafStrips(Structure structure) throws Exception {
 		for (var face : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
 			PaperServer.onMain(() -> {
-				structure.clear();
+				wipe(structure);
 				leafPlate(structure, face);
 				var b = structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz);
 				var sb = new StringBuilder("LEAFSTRIP " + face + ":");
@@ -1463,7 +1463,7 @@ class ParkourReachIT {
 		NearDrive drive = null;
 		try {
 			var from = PaperServer.onMain(() -> {
-				structure.clear();
+				wipe(structure);
 				nearPlateCourse(structure, aCase);
 				return new Location(structure.world, structure.cx + takeOff + 4.5 + aCase.offset(),
 						aCase.carpet() ? NEAR_PLATE_Y + 0.0625 : NEAR_PLATE_Y, structure.cz + z + 0.5);
@@ -3865,7 +3865,7 @@ class ParkourReachIT {
 		Drive watched = null;
 		try {
 			PaperServer.onMain(() -> {
-				structure.clear();
+				wipe(structure);
 				build(structure, aCase);
 				return null;
 			});

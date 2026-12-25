@@ -110,8 +110,6 @@ public final class BotBody implements Bot {
 
 	private boolean removed;
 
-	private RuntimeException fault;
-
 	// Controls, applied by the next apply step.
 	private boolean forward;
 
@@ -552,24 +550,11 @@ public final class BotBody implements Bot {
 	}
 
 	/**
-	 * Test seam, internal: makes the next {@link #tickBeforeEvent()} throw
-	 * {@code fault} before doing anything, as a library failure would.
-	 */
-	public void failNextTick(RuntimeException fault) {
-		this.fault = fault;
-	}
-
-	/**
 	 * First half of a server tick, before the bot's tick event: the connection tick
 	 * (listener tick: position reset, player tick, keep-alive, throttlers), then
 	 * the client acks if the connection is still open.
 	 */
 	public void tickBeforeEvent() {
-		var injected = fault;
-		if (injected != null) {
-			fault = null;
-			throw injected;
-		}
 		connection.tick();
 		if (!connection.isConnected()) {
 			return;
