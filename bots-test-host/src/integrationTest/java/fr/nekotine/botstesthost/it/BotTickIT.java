@@ -1,6 +1,8 @@
 package fr.nekotine.botstesthost.it;
 
+import static fr.nekotine.botstesthost.it.BotLifecycleIT.assertAnswersKeepAlive;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
+import static fr.nekotine.botstesthost.it.BotLifecycleIT.keepAlivesOf;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.spawnLocation;
@@ -22,6 +24,7 @@ import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.bot.BotWipe;
 import fr.nekotine.core.bot.internal.BotBody;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import io.papermc.paper.util.KeepAlive.PendingKeepAlive;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -29,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
@@ -440,7 +444,11 @@ class BotTickIT {
 			int bEvents = events.of(B).size();
 			assertEquals(BotState.FAILED, PaperServer.onMain(a::state));
 			assertEquals(BotState.ACTIVE, PaperServer.onMain(b::state));
-			PaperServer.awaitTicks(700);
+			assertAnswersKeepAlive(b);
+			// The server no longer asks a failed bot, nor looks at what it left unanswered
+			PaperServer.onMain(() -> keepAlivesOf(a).pendingKeepAlives
+					.add(new PendingKeepAlive(System.nanoTime() - TimeUnit.MINUTES.toNanos(1), 1)));
+			PaperServer.awaitTicks(20);
 			PaperServer.onMain(() -> {
 				assertTrue(a.player().isOnline(), "failed bot was disconnected");
 				assertEquals(List.of(a, b), roster.list(), "failed bot is no longer listed");
@@ -448,7 +456,7 @@ class BotTickIT {
 				return null;
 			});
 			assertEquals(aEvents, events.of(A).size(), "failed bot kept getting tick events");
-			assertTrue(events.of(B).size() >= bEvents + 600, "B stopped ticking");
+			assertTrue(events.of(B).size() >= bEvents + 20, "B stopped ticking");
 			assertTrue(players.quit.isEmpty() && players.kicked.isEmpty(), "a bot quit or was kicked");
 			var faultLines = logs.lines.stream().filter(l -> l.contains(fault)).toList();
 			assertEquals(1, faultLines.size(), "fault not logged exactly once: " + faultLines);
