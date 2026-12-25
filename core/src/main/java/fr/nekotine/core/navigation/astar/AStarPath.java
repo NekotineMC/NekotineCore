@@ -21,7 +21,7 @@ final class AStarPath implements HintedPathResult, SearchStats {
 	/**
 	 * What each node's parkour hop charged and how high its arc rose, {@code 0}
 	 * where the move is no parkour hop: {@code PathWalker} replays the law at its
-	 * own pace with these (Story 7.16's review, W1).
+	 * own pace with these.
 	 */
 	private final double[] hopCharged;
 
@@ -30,7 +30,7 @@ final class AStarPath implements HintedPathResult, SearchStats {
 	/**
 	 * Which side of its cell a hop's take-off leaf plate stood against, {@code 0}
 	 * where the body left a full block: the walk seams the hop inside the plate's
-	 * band with it (Story 7.16's review, W5).
+	 * band with it.
 	 */
 	private final int[] hopPlate;
 

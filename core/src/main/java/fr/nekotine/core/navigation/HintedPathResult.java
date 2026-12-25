@@ -22,7 +22,7 @@ public interface HintedPathResult extends PathResult {
 	 * What a parkour hop's flight was charged under {@code ParkourReach}, the
 	 * distance its body must carry: {@code 0} where the point is not reached by a
 	 * hinted parkour hop, or the path's maker records none. A walker without the
-	 * number measures the hop itself, less precisely (Story 7.16's review, W1).
+	 * number measures the hop itself, less precisely.
 	 *
 	 * @param index
 	 *            index of a point in {@link #getPoints()}
@@ -52,7 +52,7 @@ public interface HintedPathResult extends PathResult {
 	 * full block - and so also everything the walker may assume of an unhinted
 	 * path: it seams such a hop at its usual {@code GAP_TAKEOFF} past the block's
 	 * centre, while the plate of a leaf on the near edge pulls that seam into the
-	 * plate's band (Story 7.16's review, W5).
+	 * plate's band.
 	 *
 	 * @param index
 	 *            index of a point in {@link #getPoints()}

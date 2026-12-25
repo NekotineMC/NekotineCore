@@ -14,15 +14,14 @@ public enum PathMove {
 
 	/**
 	 * A walk one block up, straight or diagonal: the body jumps. Out of water it is
-	 * the walker's dip-and-rise onto the bank, straight only and up to two blocks
-	 * (Story 7.17's package S2b).
+	 * the walker's dip-and-rise onto the bank, straight only and up to two blocks.
 	 */
 	STEP_UP,
 
 	/**
 	 * A walk off an edge, straight or diagonal, landing up to 3 blocks lower, 16
-	 * where the world does no fall damage (Story 7.19). A straight one lands on
-	 * water too, the surface of a pool under its bank (Story 7.17's package S2b).
+	 * where the world does no fall damage. A straight one lands on water too, the
+	 * surface of a pool under its bank.
 	 */
 	DROP,
 
@@ -57,31 +56,31 @@ public enum PathMove {
 
 	/**
 	 * A parkour jump: a leap a {@link #GAP_JUMP} does not model, which the search
-	 * offers only at the paces and geometries its measured reach clears (Story
-	 * 7.16). Four shapes: a landing off both axes, over a diagonal gap the body
-	 * sweeps clear; a neo, whose straight line a wall blocks while one of its side
-	 * columns is clear, so the body turns past the wall; a take-off out of a
-	 * climbable cell, the run-up it keeps in the column carrying the jump; and a
-	 * head-hitter, a ceiling over the take-off or a swept column capping the jump's
-	 * apex, so only a landing that capped apex clears is offered. Like a gap jump
-	 * the point before is the take-off, every column the body sweeps is clear up to
-	 * the apex, and the landing is a standable floor at the take-off's level, one
-	 * above it, or up to 3 blocks lower. Unlike one, the take-off may be a
-	 * climbable cell and the arc may pass under a low ceiling. A hop needs sprint
-	 * only when the pace's measured reach does not carry the body to its landing.
+	 * offers only at the paces and geometries its measured reach clears. Four
+	 * shapes: a landing off both axes, over a diagonal gap the body sweeps clear; a
+	 * neo, whose straight line a wall blocks while one of its side columns is
+	 * clear, so the body turns past the wall; a take-off out of a climbable cell,
+	 * the run-up it keeps in the column carrying the jump; and a head-hitter, a
+	 * ceiling over the take-off or a swept column capping the jump's apex, so only
+	 * a landing that capped apex clears is offered. Like a gap jump the point
+	 * before is the take-off, every column the body sweeps is clear up to the apex,
+	 * and the landing is a standable floor at the take-off's level, one above it,
+	 * or up to 3 blocks lower. Unlike one, the take-off may be a climbable cell and
+	 * the arc may pass under a low ceiling. A hop needs sprint only when the pace's
+	 * measured reach does not carry the body to its landing.
 	 */
 	PARKOUR,
 
 	/**
-	 * A swim or a wade along the water's surface (Story 7.17's package S2a): a move
-	 * on one level whose feet cell is water and whose head cell is the air above
-	 * it, so the body floats with its feet in the top water block. Straight or
-	 * diagonal between two such cells, or into one from a floor standing at the
-	 * water's own level; a move back out of the water onto such a floor is a
-	 * {@link #WALK}, onto a bank standing higher a dip-and-rise {@link #STEP_UP},
-	 * and a body walks down into a pool off the bank over it (package S2b, the
-	 * {@link #DROP} of its own fall). Water deep under its feet is swum, water one
-	 * block deep over its own floor is waded, and the two run at the speeds {@code
+	 * A swim or a wade along the water's surface: a move on one level whose feet
+	 * cell is water and whose head cell is the air above it, so the body floats
+	 * with its feet in the top water block. Straight or diagonal between two such
+	 * cells, or into one from a floor standing at the water's own level; a move
+	 * back out of the water onto such a floor is a {@link #WALK}, onto a bank
+	 * standing higher a dip-and-rise {@link #STEP_UP}, and a body walks down into a
+	 * pool off the bank over it (the {@link #DROP} of its own fall). Water deep
+	 * under its feet is swum, water one block deep over its own floor is waded, and
+	 * the two run at the speeds {@code
 	 * SwimReach} measured. Nothing drives keys differently on this hint yet: the
 	 * walker walks an unrecognised one, so it is the search's knowledge of the
 	 * move's cost, not a manoeuvre.
