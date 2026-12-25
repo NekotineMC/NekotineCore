@@ -2458,7 +2458,7 @@ class PathFinderIT {
 	void aBankHalfABlockAboveTheWaterIsClimbedOutOf() throws Exception {
 		// A bottom slab laid over the lane's floor, in place of the course a bank
 		// stands on: its top is +0.5 over the water's own level, the least rise the
-		// dip-and-rise answers to (a floor at the water's level is swimMove's exit, not
+		// dip-and-rise answers to (a floor at the water's level is swim's exit, not
 		// a climb at all), and the body stands a block up, on the slab's cell. Priced
 		// the stand's 64 ticks, 13.8112, at every pace.
 		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {

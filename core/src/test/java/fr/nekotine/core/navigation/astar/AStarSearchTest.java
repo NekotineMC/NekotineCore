@@ -3904,7 +3904,7 @@ class AStarSearchTest {
 		// Review T9, with the sweep actually run: the (2,2) hop over the void
 		// flies the columns between the islands, and the rule is asked about
 		// each of them at the feet level and the head level, like a straight
-		// gap's columns (AStarSearch#gapsAllowed). The block over the head is
+		// gap's columns (AStarSearch#gapAllowed). The block over the head is
 		// the arc's ceiling, read by ceilingRise and never a feet level a rule
 		// stands on: (2, 3, 2) is not asked.
 		var asked = new ArrayList<Point>();
@@ -4670,8 +4670,7 @@ class AStarSearchTest {
 	private static final BlockModel.Footprint WEST_WALL = new BlockModel.Footprint(0, 9 / 16.0, 0, 1);
 
 	/**
-	 * What a post move costs at that pace: a walk, scaled as every walked move is
-	 * (Story 7.18's {@code AStarSearch.postCost}).
+	 * What a post move costs at that pace: a walk, scaled as every walked move is.
 	 */
 	private static double postCost(Pace pace) {
 		return walk(pace);
@@ -5036,8 +5035,8 @@ class AStarSearchTest {
 		// gap onto a step one level over its own feet. Every cell that is no floor
 		// packs low = high = 1, so a climb take-off's floor is its feet level and the
 		// landing limit reads y + 1.05: before P1b the search offered that rise at
-		// every pace, against the class Javadoc and the matrix's Climb jump row
-		// alike. A body with nothing to stand on has no spring in it, it climbs the
+		// every pace, against the matrix's Climb jump row.
+		// A body with nothing to stand on has no spring in it, it climbs the
 		// next rung rather than leap up. And the rung was its only hold, so the
 		// corridor stays cut.
 		var from = new Point(0, 1, 2);

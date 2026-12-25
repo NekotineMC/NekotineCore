@@ -1825,7 +1825,8 @@ class ParkourReachIT {
 
 	// Story 7.22's M1: hops onto a landing held by one open trapdoor panel alone,
 	// over an open shaft, with the floor just beyond the panel at its top that
-	// AStarSearch.caught asks for. Driven, like the near-plate suite, by the real
+	// AStarSearch.leafLanding asks for. Driven, like the near-plate suite, by the
+	// real
 	// PathWalker over a hand-built hinted path. Courses are written in the frame
 	// of the hop: `a` runs along its dominant axis, `l` across it, the take-off
 	// cell is (0, 0). Report: build/reports/parkour-reach-far-plate.md.
