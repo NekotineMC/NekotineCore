@@ -109,7 +109,7 @@ class BotLifecycleIT {
 		});
 	}
 
-	private static ServerGamePacketListenerImpl listenerOf(Bot bot) {
+	static ServerGamePacketListenerImpl listenerOf(Bot bot) {
 		return ((CraftPlayer) bot.player()).getHandle().connection;
 	}
 

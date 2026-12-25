@@ -3,6 +3,7 @@ package fr.nekotine.botstesthost.it;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.assertAnswersKeepAlive;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.keepAlivesOf;
+import static fr.nekotine.botstesthost.it.BotLifecycleIT.listenerOf;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.spawnLocation;
@@ -24,6 +25,7 @@ import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.bot.BotWipe;
 import fr.nekotine.core.bot.internal.BotBody;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import io.papermc.paper.configuration.GlobalConfiguration;
 import io.papermc.paper.util.KeepAlive.PendingKeepAlive;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +38,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.debugchart.LocalSampleLogger;
 import net.minecraft.world.level.storage.LevelResource;
 import org.bukkit.Bukkit;
 import org.bukkit.event.EventHandler;
@@ -355,6 +359,40 @@ class BotTickIT {
 		}
 	}
 
+	/**
+	 * From now on, each of the bot's connection ticks ends by throwing: before its
+	 * tick event, as a failure of the library would.
+	 */
+	private static void failTicks(Bot bot, String fault) {
+		listenerOf(bot).connection.setBandwidthLogger(new LocalSampleLogger(1) {
+			@Override
+			public void logSample(long sample) {
+				throw new IllegalStateException(fault);
+			}
+		});
+	}
+
+	@Test
+	void manyPacketsInOneTickDoNotKick() throws Exception {
+		var roster = roster();
+		try {
+			var location = spawnLocation();
+			var a = PaperServer.onMain(() -> roster.spawn(A, location));
+			PaperServer.onMain(() -> {
+				var limit = GlobalConfiguration.get().packetLimiter.allPackets;
+				assertTrue(limit.isEnabled(), "the server has no packet limit");
+				var body = assertInstanceOf(BotBody.class, a);
+				for (int sent = 0; sent <= 2 * limit.maxPacketRate() * limit.interval(); sent++) {
+					body.writeInbound(ServerboundClientTickEndPacket.INSTANCE);
+				}
+				assertTrue(body.isConnected(), "the bot was thrown out for its packets");
+				return null;
+			});
+		} finally {
+			cleanUp(roster);
+		}
+	}
+
 	@Test
 	void kickedFailedBotLeaves() throws Exception {
 		var roster = roster();
@@ -366,7 +404,7 @@ class BotTickIT {
 			var files = savedFiles(a);
 			PaperServer.awaitTicks(3);
 			PaperServer.onMain(() -> {
-				assertInstanceOf(BotBody.class, a).failNextTick(new IllegalStateException("BotTickIT kick fault"));
+				failTicks(a, "BotTickIT kick fault");
 				return null;
 			});
 			PaperServer.awaitTicks(3);
@@ -435,12 +473,11 @@ class BotTickIT {
 			register(events);
 			PaperServer.awaitTicks(3);
 			var fault = "BotTickIT injected fault";
-			PaperServer.onMain(() -> {
-				assertInstanceOf(BotBody.class, a).failNextTick(new IllegalStateException(fault));
-				return null;
+			int aEvents = PaperServer.onMain(() -> {
+				failTicks(a, fault);
+				return events.of(A).size();
 			});
 			PaperServer.awaitTicks(3);
-			int aEvents = events.of(A).size();
 			int bEvents = events.of(B).size();
 			assertEquals(BotState.FAILED, PaperServer.onMain(a::state));
 			assertEquals(BotState.ACTIVE, PaperServer.onMain(b::state));
@@ -455,7 +492,7 @@ class BotTickIT {
 				assertEquals(BotState.FAILED, a.state());
 				return null;
 			});
-			assertEquals(aEvents, events.of(A).size(), "failed bot kept getting tick events");
+			assertEquals(aEvents, events.of(A).size(), "failed bot got a tick event");
 			assertTrue(events.of(B).size() >= bEvents + 20, "B stopped ticking");
 			assertTrue(players.quit.isEmpty() && players.kicked.isEmpty(), "a bot quit or was kicked");
 			var faultLines = logs.lines.stream().filter(l -> l.contains(fault)).toList();
@@ -512,7 +549,7 @@ class BotTickIT {
 			PaperServer.awaitTicks(3);
 			// unload() also covers a failed bot.
 			PaperServer.onMain(() -> {
-				assertInstanceOf(BotBody.class, a).failNextTick(new IllegalStateException("BotTickIT unload fault"));
+				failTicks(a, "BotTickIT unload fault");
 				return null;
 			});
 			PaperServer.awaitTicks(3);
