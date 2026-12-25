@@ -36,18 +36,19 @@ import org.bukkit.inventory.EquipmentSlot;
  * <p>
  * Hand actions ({@link #useItem}, {@link #useItemOn}, {@link #leftClick},
  * {@link #startBreaking}, {@link #attack}, {@link #interact},
- * {@link #swapHands}), {@link #sendCommand} and {@link #respawn} are one-shots:
- * each is queued, then sent exactly once, in call order, as the packet a client
- * sends, in the apply step after the move packet (so the server ray-traces with
- * the look sent that tick) and after the slot. Like the other controls, a
- * one-shot queued inside a {@link BotTickEvent} listener for this bot is sent
- * that same tick; queued anywhere else, at the bot's next tick (one queued by a
- * listener of an event a one-shot fires waits for the next tick too). The
- * library checks no reach: the server's own checks decide, as for a client. The
- * server ignores hand packets while the bot is dead and until it has loaded
- * after a respawn. Writes stop as soon as the connection closes; queued
- * one-shots are then dropped, as they are on {@link BotState#FAILED}, and a
- * one-shot called on a failed or removed bot is dropped at once.
+ * {@link #swapHands}), {@link #sendCommand}, {@link #sendChat} and
+ * {@link #respawn} are one-shots: each is queued, then sent exactly once, in
+ * call order, as the packet a client sends, in the apply step after the move
+ * packet (so the server ray-traces with the look sent that tick) and after the
+ * slot. Like the other controls, a one-shot queued inside a
+ * {@link BotTickEvent} listener for this bot is sent that same tick; queued
+ * anywhere else, at the bot's next tick (one queued by a listener of an event a
+ * one-shot fires waits for the next tick too). The library checks no reach: the
+ * server's own checks decide, as for a client. The server ignores hand packets
+ * while the bot is dead and until it has loaded after a respawn. Writes stop as
+ * soon as the connection closes; queued one-shots are then dropped, as they are
+ * on {@link BotState#FAILED}, and a one-shot called on a failed or removed bot
+ * is dropped at once.
  *
  * <p>
  * A dead bot sends its keys as released, as a client's death screen does (also
@@ -314,6 +315,25 @@ public interface Bot {
 	 *             if {@code command} is null or blank, leading {@code /} aside
 	 */
 	void sendCommand(String command);
+
+	/** The longest message {@link #sendChat} takes, a client's own limit. */
+	int MAX_CHAT_LENGTH = 256;
+
+	/**
+	 * Says {@code message} in chat, as a client typing it: the server fires
+	 * {@code AsyncChatEvent} off the main thread, then shows the message to the
+	 * players. One-shot. Unsigned: a server that enforces secure profiles
+	 * ({@code enforce-secure-profile} with {@code online-mode}) refuses it with a
+	 * warning in its log, and no player sees it. As for a player, a bot that chats
+	 * too fast is kicked for spam.
+	 *
+	 * @throws IllegalArgumentException
+	 *             if {@code message} is null or blank, longer than
+	 *             {@link #MAX_CHAT_LENGTH}, starts with {@code /} (use
+	 *             {@link #sendCommand}) or holds a character the server kicks for
+	 *             ({@code §} or a control character)
+	 */
+	void sendChat(String message);
 
 	/**
 	 * Asks to respawn, as the death screen's button does (fires

@@ -68,24 +68,27 @@ import org.bukkit.plugin.Plugin;
  * {@link SwimReach#BANK_RISE_MAX} above the water, the walker's dip-and-rise of
  * {@link SwimReach#EXIT_STAND_TICKS} ticks hinted
  * {@link fr.nekotine.core.navigation.PathMove#STEP_UP} (Story 7.17's packages
- * S2a and S2b); no floating body jumps. No ladder climbing (a body never paths
- * up a ladder), no diagonal gap jumps, no jumps off ladders or under a
- * head-hitter; lava, bubble columns and the other blocked liquids, fences,
- * walls and hazards block — water alone is crossed, swum at its surface. A
- * start or goal inside a non-passable block (a slab, a dirt path) counts from
- * the block above; one in the air, from the first floor below, a start no
- * deeper than a drop (or from the water it falls into, where falls do no
- * damage), a goal within 3 blocks in any world; one standing in the gap beside
- * a post, from the column its box reaches beside it; one whose feet block is
- * climbable (a ladder or vine) settles down its column to the first block with
- * a floor below, then drops as in the air. The snapshot reaches only
- * {@link Math#max(int, int) max}(margin, 4) blocks below the lower end, or
- * max(margin, 17) where falls do no damage, so a ladder taller than that leaves
- * the path partial. The rule's {@link PathRule#passage} overrides are honoured
- * inside the snapshot (outside it, blocks stay impassable and the rule is not
- * asked). Results are {@link HintedPathResult}s and {@link SearchStats} (the
- * nodes the search expanded and the cost of the returned path). Each search is
- * for a {@link Pace} ({@link Pace#WALK} for
+ * S2a and S2b); no floating body jumps. Ladders, vines and scaffolding are
+ * climbed up and down ({@link fr.nekotine.core.navigation.PathMove#CLIMB}).
+ * Leaps no straight gap describes are taken as far as {@link ParkourReach}
+ * measured ({@link fr.nekotine.core.navigation.PathMove#PARKOUR}): over a gap
+ * off both axes, past a wall in the way (a neo), off a ladder or a vine, and
+ * under a low ceiling. Lava, bubble columns, the other blocked liquids and
+ * hazards block — water alone is crossed, swum at its surface. A start or goal
+ * inside a non-passable block (a slab, a dirt path) counts from the block
+ * above; one in the air, from the first floor below, a start no deeper than a
+ * drop (or from the water it falls into, where falls do no damage), a goal
+ * within 3 blocks in any world; one standing in the gap beside a post, from the
+ * column its box reaches beside it; one whose feet block is climbable (a ladder
+ * or vine) settles down its column to the first block with a floor below, then
+ * drops as in the air. The snapshot reaches only {@link Math#max(int, int)
+ * max}(margin, 4) blocks below the lower end, or max(margin, 17) where falls do
+ * no damage, so a ladder taller than that leaves the path partial. The rule's
+ * {@link PathRule#passage} overrides are honoured inside the snapshot (outside
+ * it, blocks stay impassable and the rule is not asked). Results are
+ * {@link HintedPathResult}s and {@link SearchStats} (the nodes the search
+ * expanded and the cost of the returned path). Each search is for a
+ * {@link Pace} ({@link Pace#WALK} for
  * {@link #find(Location, Location, PathRule)}): at {@link Pace#WALK} it only
  * jumps 1-block gaps, which need no sprint, and at the other paces every gap;
  * move costs are travel times at that pace (walking one block costs 1), so the

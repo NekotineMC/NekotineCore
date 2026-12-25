@@ -27,12 +27,15 @@ import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.internal.BotBody;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -86,9 +89,9 @@ class BotHandsIT {
 					PacketType.Play.Client.USE_ITEM_ON, PacketType.Play.Client.BLOCK_PLACE,
 					PacketType.Play.Client.ARM_ANIMATION, PacketType.Play.Client.BLOCK_DIG,
 					PacketType.Play.Client.ATTACK, PacketType.Play.Client.USE_ENTITY,
-					PacketType.Play.Client.CHAT_COMMAND, PacketType.Play.Client.CLIENT_COMMAND,
-					PacketType.Play.Client.PLAYER_LOADED, PacketType.Play.Client.STEER_VEHICLE,
-					PacketType.Play.Client.POSITION_LOOK);
+					PacketType.Play.Client.CHAT_COMMAND, PacketType.Play.Client.CHAT,
+					PacketType.Play.Client.CLIENT_COMMAND, PacketType.Play.Client.PLAYER_LOADED,
+					PacketType.Play.Client.STEER_VEHICLE, PacketType.Play.Client.POSITION_LOOK);
 		}
 
 		@Override
@@ -112,6 +115,7 @@ class BotHandsIT {
 		final Queue<PlayerInteractEntityEvent> entityInteracts = new ConcurrentLinkedQueue<>();
 		final Queue<PlayerSwapHandItemsEvent> swaps = new ConcurrentLinkedQueue<>();
 		final Queue<String> commands = new ConcurrentLinkedQueue<>();
+		final Queue<AsyncChatEvent> chats = new ConcurrentLinkedQueue<>();
 		final Queue<PlayerRespawnEvent> respawns = new ConcurrentLinkedQueue<>();
 		final Queue<Boolean> loadedTimeouts = new ConcurrentLinkedQueue<>();
 		volatile boolean cancelHeld;
@@ -160,6 +164,13 @@ class BotHandsIT {
 		public void onCommand(PlayerCommandPreprocessEvent event) {
 			if (bot(event.getPlayer())) {
 				commands.add(event.getMessage());
+			}
+		}
+
+		@EventHandler
+		public void onChat(AsyncChatEvent event) {
+			if (bot(event.getPlayer())) {
+				chats.add(event);
 			}
 		}
 
@@ -580,6 +591,44 @@ class BotHandsIT {
 	}
 
 	@Test
+	void sendChatIsReadByTheOtherPlayers() throws Exception {
+		Scene scene = null;
+		try (var logs = new LogCapture()) {
+			scene = scene();
+			var bot = scene.bot();
+			var structure = scene.structure();
+			var roster = scene.roster();
+			var reader = PaperServer
+					.onMain(() -> roster.spawn("Bot_Reader", structure.at(FLOOR_Y + 1).add(1, 0, 0)).player());
+			PaperServer.awaitTicks(5);
+			var longest = "é".repeat(Bot.MAX_CHAT_LENGTH);
+			control(() -> {
+				bot.sendChat("Je suis bloqué.");
+				bot.sendChat(longest);
+			});
+			var chats = scene.events().chats;
+			// The server handles chat on a thread of its own
+			PaperServer.awaitUntil(() -> chats.size() == 2, 2000);
+			var texts = chats.stream().map(e -> PlainTextComponentSerializer.plainText().serialize(e.message()))
+					.toList();
+			assertEquals(List.of("Je suis bloqué.", longest), texts, "chat messages");
+			for (var chat : chats) {
+				assertSame(bot.player(), chat.getPlayer(), "the message is not the bot's");
+				assertTrue(chat.viewers().contains(reader), "the other player does not read it: " + chat.viewers());
+			}
+			assertEquals(List.of("ServerboundChatPacket", "ServerboundChatPacket"), scene.packets().sent(),
+					"not two chat packets");
+			PaperServer.onMain(() -> {
+				assertTrue(bot.player().isOnline(), "the bot was kicked");
+				return null;
+			});
+			assertClean(scene, logs);
+		} finally {
+			tearDown(scene);
+		}
+	}
+
+	@Test
 	void respawnRevivesTheBot() throws Exception {
 		Scene scene = null;
 		try (var logs = new LogCapture()) {
@@ -669,6 +718,7 @@ class BotHandsIT {
 			assertThrows(IllegalStateException.class, () -> bot.useItem(EquipmentSlot.HAND));
 			assertThrows(IllegalStateException.class, bot::leftClick);
 			assertThrows(IllegalStateException.class, () -> bot.sendCommand("bottest hi"));
+			assertThrows(IllegalStateException.class, () -> bot.sendChat("hi"));
 			assertThrows(IllegalStateException.class, bot::respawn);
 			PaperServer.onMain(() -> {
 				var ownBlock = structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz + 1);
@@ -688,10 +738,15 @@ class BotHandsIT {
 				assertThrows(IllegalArgumentException.class, () -> bot.sendCommand("   "));
 				assertThrows(IllegalArgumentException.class, () -> bot.sendCommand("/"));
 				assertThrows(IllegalArgumentException.class, () -> bot.sendCommand("/  "));
+				for (var refused : Arrays.asList(null, "", "   ", "/bottest hi", "§cred", "two\nlines",
+						"a".repeat(Bot.MAX_CHAT_LENGTH + 1))) {
+					assertThrows(IllegalArgumentException.class, () -> bot.sendChat(refused), refused);
+				}
 				assertEquals(0, bot.getSlot(), "a refused slot was kept");
 				// A failed bot sends nothing, these included.
 				bot.leftClick();
 				bot.swapHands();
+				bot.sendChat("hi");
 				assertInstanceOf(BotBody.class, bot).fail();
 				return null;
 			});
