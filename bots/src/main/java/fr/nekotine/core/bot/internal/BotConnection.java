@@ -1,6 +1,8 @@
 package fr.nekotine.core.bot.internal;
 
 import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.ChannelHandlerContext;
+import io.papermc.paper.util.IntervalledCounter;
 import java.lang.reflect.Field;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -53,23 +55,33 @@ final class BotConnection extends Connection {
 
 	/**
 	 * Paper's packet limiter counter, or {@code null} if this Paper build has none
-	 * by that name. The limiter counts packets per wall-clock second and kicks past
-	 * its limit (500/s by default); a bot sends its packets each tick, so a server
-	 * ticking well above 20 TPS (a test run, catching up after lag) would kick its
-	 * bots. Paper skips the global limit when the counter is null; per-packet
-	 * overrides still apply.
+	 * by that name and type. The limiter counts packets per wall-clock second and
+	 * kicks past its limit (500/s by default); a bot sends its packets each tick,
+	 * so a server ticking well above 20 TPS (a test run, catching up after lag)
+	 * would kick its bots.
 	 */
-	private static final Field PACKET_COUNTER = packetCounter();
+	private static final Field PACKET_COUNTER_FIELD = packetCounterField();
+
+	/** Null too when Paper's configuration turns the limiter off. */
+	private final IntervalledCounter packetCounter;
 
 	BotConnection() {
 		super(PacketFlow.SERVERBOUND);
-		if (PACKET_COUNTER != null) {
-			try {
-				PACKET_COUNTER.set(this, null);
-			} catch (IllegalAccessException e) {
-				throw new IllegalStateException("could not exempt a bot from Paper's packet limiter", e);
-			}
+		try {
+			packetCounter = PACKET_COUNTER_FIELD == null ? null : (IntervalledCounter) PACKET_COUNTER_FIELD.get(this);
+		} catch (IllegalAccessException e) {
+			throw new IllegalStateException("could not exempt a bot from Paper's packet limiter", e);
 		}
+	}
+
+	@Override
+	protected void channelRead0(ChannelHandlerContext context, Packet<?> packet) {
+		if (packetCounter != null) {
+			// Takes back the one Paper is about to count: the field is final, so the
+			// counter cannot be removed. Per-packet limits still apply.
+			packetCounter.updateAndAdd(-1);
+		}
+		super.channelRead0(context, packet);
 	}
 
 	@Override
@@ -113,9 +125,13 @@ final class BotConnection extends Connection {
 		}
 	}
 
-	private static Field packetCounter() {
+	/** Also the self-test's check: the bytecode does not show this access. */
+	static Field packetCounterField() {
 		try {
 			var field = Connection.class.getDeclaredField("allPacketCounts");
+			if (field.getType() != IntervalledCounter.class) {
+				return null;
+			}
 			field.setAccessible(true);
 			return field;
 		} catch (NoSuchFieldException e) {

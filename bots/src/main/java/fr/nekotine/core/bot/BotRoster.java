@@ -104,6 +104,9 @@ public class BotRoster implements IPluginModule, Listener {
 			logger.error("Bots self-test failed to run, bots are disabled", e);
 			return false;
 		}
+		for (var warning : result.warnings()) {
+			logger.warn("Bots self-test: " + warning);
+		}
 		if (result.passed()) {
 			logger.info(
 					"Bots self-test passed: " + result.accessors() + " accessors in " + result.classes() + " classes");

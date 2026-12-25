@@ -5,14 +5,18 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.spawnLocation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.nekotine.botstesthost.it.BotLifecycleIT.LogCapture;
+import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.bot.BotsUnavailableException;
 import fr.nekotine.core.bot.internal.BotSelfTest;
+import fr.nekotine.core.module.IPluginModule;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import java.io.IOException;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.TypeKind;
@@ -23,12 +27,20 @@ import java.lang.constant.MethodHandleDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import net.minecraft.network.Connection;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,6 +49,7 @@ import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.Entity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.function.ThrowingConsumer;
 
 /**
  * Story 1.5: the roster's startup self-test resolves every NMS accessor of the
@@ -47,8 +60,6 @@ class BotSelfTestIT {
 
 	private static final Pattern PASS_LINE = Pattern
 			.compile("Bots self-test passed: (\\d+) accessors in (\\d+) classes");
-
-	private static final String FAULT = "net.minecraft.server.MinecraftServer#injectedByBotSelfTestIT()V";
 
 	private static final ClassDesc MINECRAFT_SERVER = ClassDesc.of("net.minecraft.server.MinecraftServer");
 
@@ -68,6 +79,8 @@ class BotSelfTestIT {
 				assertTrue(roster.isAvailable(), "a healthy roster is unavailable: " + logs.lines);
 				var matcher = logs.lines.stream().map(PASS_LINE::matcher).filter(m -> m.find()).findFirst()
 						.orElseThrow(() -> new AssertionError("no pass line logged: " + logs.lines));
+				assertTrue(logs.lines.stream().noneMatch(l -> l.contains("allPacketCounts")),
+						"warned about a field this server has: " + logs.lines);
 				assertTrue(Integer.parseInt(matcher.group(1)) > 0, "no accessor checked: " + matcher.group());
 				assertTrue(Integer.parseInt(matcher.group(2)) >= 2, "fewer than 2 classes read: " + matcher.group());
 				assertEquals(List.of(), PaperServer.onMain(roster::list));
@@ -81,61 +94,174 @@ class BotSelfTestIT {
 		assertTrue(PaperServer.onMain(() -> roster().isAvailable()), "the host's roster is unavailable");
 	}
 
-	@Test
-	void injectedFaultDisablesOnlyThatRoster() throws Exception {
-		var hostRoster = roster();
-		try {
-			try (var logs = new LogCapture()) {
-				BotSelfTest.injectFault(FAULT);
-				var broken = PaperServer.onMain(BotRoster::new);
-				try {
-					assertFalse(broken.isAvailable(), "a roster with an injected fault is available");
-					var errors = logs.lines.stream().filter(l -> l.contains(FAULT)).toList();
-					assertEquals(1, errors.size(), "expected one error naming the fault: " + logs.lines);
-					assertTrue(errors.getFirst().contains("disabled"),
-							"error does not say bots are disabled: " + errors);
-					assertTrue(logs.lines.stream().noneMatch(l -> PASS_LINE.matcher(l).find()), "pass line logged");
-					var location = spawnLocation();
-					var hostBot = PaperServer.onMain(() -> hostRoster.spawn("Bot_SelfTest", location));
-					PaperServer.onMain(() -> {
-						assertUnavailable(() -> broken.spawn("Bot_Broken", location));
-						assertUnavailable(() -> broken.remove(hostBot));
-						assertUnavailable(broken::list);
-						assertTrue(PaperServer.plugin().isEnabled(), "the host was disabled");
-						assertEquals(List.of(hostBot), hostRoster.list(), "the host's roster stopped working");
-						assertTrue(hostBot.player().isOnline());
-						return null;
-					});
-				} finally {
-					PaperServer.onMain(() -> {
-						broken.unload();
-						return null;
-					});
-					cleanUp(hostRoster);
+	/**
+	 * A roster the test loads itself, from a copy of the library's bots classes
+	 * that it may change first: what the server lacks for them, it lacks for this
+	 * roster only. The public types around the roster are the host's own.
+	 */
+	private static final class CopiedRoster implements AutoCloseable {
+
+		private static final String BOT_PACKAGE = "fr/nekotine/core/bot/";
+
+		private final Path directory;
+
+		private final URLClassLoader loader;
+
+		private final IPluginModule roster;
+
+		/**
+		 * @param change
+		 *            receives the directory of the copied internal classes
+		 */
+		CopiedRoster(ThrowingConsumer<Path> change) throws Throwable {
+			// Inside the server folder.
+			directory = Files.createTempDirectory(Files.createDirectories(Path.of("build").toAbsolutePath()),
+					"bots-self-test-copy");
+			loader = new URLClassLoader(new URL[]{directory.toUri().toURL()}, BotRoster.class.getClassLoader()) {
+				@Override
+				protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+					synchronized (getClassLoadingLock(name)) {
+						boolean copied = name.startsWith("fr.nekotine.core.bot.internal.")
+								|| name.startsWith(BotRoster.class.getName());
+						if (!copied) {
+							return super.loadClass(name, resolve);
+						}
+						var loaded = findLoadedClass(name);
+						return loaded != null ? loaded : findClass(name);
+					}
+				}
+			};
+			try {
+				var internal = Files.createDirectories(directory.resolve(BOT_PACKAGE + "internal"));
+				var jar = Path.of(BotRoster.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+				try (var files = FileSystems.newFileSystem(jar)) {
+					for (var folder : List.of(BOT_PACKAGE, BOT_PACKAGE + "internal/")) {
+						try (var classes = Files.newDirectoryStream(files.getPath(folder), "*.class")) {
+							for (var file : classes) {
+								Files.copy(file, directory.resolve(folder + file.getFileName()));
+							}
+						}
+					}
+				}
+				change.accept(internal);
+				roster = PaperServer.onMain(() -> (IPluginModule) loader.loadClass(BotRoster.class.getName())
+						.getConstructor().newInstance());
+			} catch (Throwable e) {
+				deleteCopy();
+				throw e;
+			}
+		}
+
+		/** Calls a method of the roster by name: its class is not the host's. */
+		Object call(String method, Object... arguments) throws Throwable {
+			var target = Stream.of(roster.getClass().getMethods())
+					.filter(m -> m.getName().equals(method) && m.getParameterCount() == arguments.length).findFirst()
+					.orElseThrow();
+			try {
+				return target.invoke(roster, arguments);
+			} catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+		}
+
+		@Override
+		public void close() throws Exception {
+			try {
+				PaperServer.onMain(() -> {
+					roster.unload();
+					return null;
+				});
+			} finally {
+				deleteCopy();
+			}
+		}
+
+		private void deleteCopy() throws IOException {
+			loader.close();
+			try (var files = Files.walk(directory)) {
+				for (var file : files.sorted(Comparator.reverseOrder()).toList()) {
+					Files.delete(file);
 				}
 			}
-		} finally {
-			// Never leak the fault to a later roster if the intended run did not happen.
-			BotSelfTest.injectFault(null);
 		}
-		// The seam is consumed by one run.
-		var next = PaperServer.onMain(BotRoster::new);
-		try {
-			assertTrue(next.isAvailable(), "the injected fault outlived its run");
-		} finally {
+	}
+
+	@Test
+	void missingServerMemberDisablesOnlyThatRoster() throws Throwable {
+		var hostRoster = roster();
+		var caller = synthesize("fr.nekotine.core.bot.internal", "SynthesizedMissingCaller",
+				code -> code.invokestatic(MINECRAFT_SERVER, "noSuchMethod", MethodTypeDesc.of(ConstantDescs.CD_void)));
+		try (var logs = new LogCapture();
+				var broken = new CopiedRoster(
+						internal -> Files.write(internal.resolve("SynthesizedMissingCaller.class"), caller))) {
+			var errors = logs.lines.stream().filter(l -> l.contains("Bots self-test failed")).toList();
+			assertEquals(1, errors.size(), "expected one error: " + logs.lines);
+			assertTrue(errors.getFirst().endsWith(": net.minecraft.server.MinecraftServer#noSuchMethod()V"),
+					"error does not name the missing method, or names more: " + errors);
+			assertTrue(errors.getFirst().contains("disabled"), "error does not say bots are disabled: " + errors);
+			assertTrue(logs.lines.stream().noneMatch(l -> PASS_LINE.matcher(l).find()), "pass line logged");
+			var location = spawnLocation();
 			PaperServer.onMain(() -> {
-				next.unload();
+				var hostBot = hostRoster.spawn("Bot_SelfTest", location);
+				assertUnavailable(() -> broken.call("spawn", "Bot_Broken", location));
+				assertUnavailable(() -> broken.call("remove", hostBot));
+				assertUnavailable(() -> broken.call("list"));
+				assertTrue(PaperServer.plugin().isEnabled(), "the host was disabled");
+				assertEquals(List.of(hostBot), hostRoster.list(), "the host's roster stopped working");
+				assertTrue(hostBot.player().isOnline());
 				return null;
+			});
+		} finally {
+			cleanUp(hostRoster);
+		}
+	}
+
+	@Test
+	void missingPacketCounterWarnsAndKeepsTheBots() throws Throwable {
+		assertWarnsAndKeepsTheBots("allPacketCountz");
+	}
+
+	@Test
+	void packetCounterOfAnotherTypeWarnsAndKeepsTheBots() throws Throwable {
+		// A number, where the bots expect Paper's counter.
+		assertEquals(int.class, Connection.class.getDeclaredField("receivedPackets").getType());
+		assertWarnsAndKeepsTheBots("receivedPackets");
+	}
+
+	/**
+	 * Loads a roster whose bots look for Paper's packet counter in {@code field}, a
+	 * name as long as the true one: the class file keeps its layout.
+	 */
+	private static void assertWarnsAndKeepsTheBots(String field) throws Throwable {
+		try (var logs = new LogCapture(); var copy = new CopiedRoster(internal -> {
+			var connection = internal.resolve("BotConnection.class");
+			var bytes = Files.readString(connection, StandardCharsets.ISO_8859_1);
+			assertTrue(bytes.contains("allPacketCounts"), "the field's name is not in BotConnection");
+			Files.writeString(connection, bytes.replace("allPacketCounts", field), StandardCharsets.ISO_8859_1);
+		})) {
+			var warnings = logs.lines.stream()
+					.filter(l -> l.contains("net.minecraft.network.Connection#allPacketCounts")).toList();
+			assertEquals(1, warnings.size(), "expected one warning naming the field: " + logs.lines);
+			assertTrue(logs.lines.stream().anyMatch(l -> PASS_LINE.matcher(l).find()), "no pass line logged");
+			var location = spawnLocation();
+			PaperServer.onMain(() -> {
+				try {
+					var bot = assertInstanceOf(Bot.class, copy.call("spawn", "Bot_SelfTest", location));
+					assertTrue(bot.player().isOnline(), "the bot did not join");
+					return null;
+				} catch (Throwable e) {
+					throw new AssertionError("no bot without the packet counter", e);
+				}
 			});
 		}
 	}
 
 	/** Builds a class whose static {@code call()} runs {@code body}. */
-	private static byte[] synthesize(String simpleName, Consumer<CodeBuilder> body) {
-		// Never loaded, only parsed: no stack maps needed.
-		return ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS)
-				.build(ClassDesc.of("fr.nekotine.botstesthost.it." + simpleName), clazz -> clazz.withMethodBody("call",
-						MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, code -> {
+	private static byte[] synthesize(String packageName, String simpleName, Consumer<CodeBuilder> body) {
+		// No branch, so no stack maps needed.
+		return ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS).build(ClassDesc.of(packageName, simpleName),
+				clazz -> clazz.withMethodBody("call", MethodTypeDesc.of(ConstantDescs.CD_void),
+						ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, code -> {
 							body.accept(code);
 							code.return_();
 						}));
@@ -143,7 +269,7 @@ class BotSelfTestIT {
 
 	@Test
 	void validCallsAreNotReported() throws Exception {
-		var bytes = synthesize("SynthesizedValidCaller", code -> {
+		var bytes = synthesize("fr.nekotine.botstesthost.it", "SynthesizedValidCaller", code -> {
 			code.invokestatic(MINECRAFT_SERVER, "getServer", MethodTypeDesc.of(MINECRAFT_SERVER));
 			code.pop();
 			code.getstatic(VEC3, "ZERO", VEC3);
@@ -156,7 +282,7 @@ class BotSelfTestIT {
 	@Test
 	void membersInheritedThroughAnInternalClassAreChecked() throws Exception {
 		var botPlayer = ClassDesc.of("fr.nekotine.core.bot.internal.BotPlayer");
-		var bytes = synthesize("SynthesizedInheritedCaller", code -> {
+		var bytes = synthesize("fr.nekotine.botstesthost.it", "SynthesizedInheritedCaller", code -> {
 			// Missing: inherited from nowhere.
 			code.aconst_null();
 			code.getfield(botPlayer, "noSuchInheritedField", ConstantDescs.CD_int);
@@ -176,7 +302,7 @@ class BotSelfTestIT {
 
 	@Test
 	void missingMembersAndClassesAreReported() throws Exception {
-		var bytes = synthesize("SynthesizedMissingCaller", code -> {
+		var bytes = synthesize("fr.nekotine.botstesthost.it", "SynthesizedMissingCaller", code -> {
 			code.invokestatic(MINECRAFT_SERVER, "noSuchMethod", MethodTypeDesc.of(ConstantDescs.CD_void));
 			code.getstatic(MINECRAFT_SERVER, "noSuchField", ConstantDescs.CD_int);
 			code.pop();
@@ -209,7 +335,7 @@ class BotSelfTestIT {
 		var descriptor = MethodTypeDesc
 				.ofDescriptor(MethodType.methodType(packagePrivate.getReturnType(), packagePrivate.getParameterTypes())
 						.toMethodDescriptorString());
-		var bytes = synthesize("SynthesizedKindCaller", code -> {
+		var bytes = synthesize("fr.nekotine.botstesthost.it", "SynthesizedKindCaller", code -> {
 			code.aconst_null();
 			code.invokestatic(VEC3, "length", MethodTypeDesc.of(ConstantDescs.CD_double));
 			code.pop2();
@@ -272,7 +398,7 @@ class BotSelfTestIT {
 		var fieldOwner = ClassDesc.of(protectedField.getDeclaringClass().getName());
 		var fieldType = ClassDesc.ofDescriptor(protectedField.getType().descriptorString());
 		var hidden = nonPublicNestedClass();
-		var bytes = synthesize("SynthesizedOwnerAccessCaller", code -> {
+		var bytes = synthesize("fr.nekotine.botstesthost.it", "SynthesizedOwnerAccessCaller", code -> {
 			code.aconst_null();
 			// Methodref on an interface.
 			code.invokevirtual(PACKET, "isSkippable", MethodTypeDesc.of(ConstantDescs.CD_boolean));
@@ -304,7 +430,7 @@ class BotSelfTestIT {
 
 	@Test
 	void methodHandleKindMismatchIsReported() throws Exception {
-		var bytes = synthesize("SynthesizedHandleCaller", code -> {
+		var bytes = synthesize("fr.nekotine.botstesthost.it", "SynthesizedHandleCaller", code -> {
 			code.loadConstant(MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.VIRTUAL, MINECRAFT_SERVER,
 					"getServer", MethodTypeDesc.of(MINECRAFT_SERVER)));
 			code.pop();

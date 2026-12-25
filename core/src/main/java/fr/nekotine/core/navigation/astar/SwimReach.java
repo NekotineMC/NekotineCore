@@ -71,11 +71,12 @@ package fr.nekotine.core.navigation.astar;
  * </p>
  *
  * <p>
- * See {@code SwimReachIT}'s report (written to
- * {@code bots-test-host/build/it-server/build/reports/swim-reach.md}, kept as
- * {@code build/swim-reach-m1c.md}) for the per-row tables, per-tick traces and
- * the removed-and-added constants note behind every number; M1b's run is kept
- * as {@code build/swim-reach-m1b.md}.
+ * See {@code SwimReachIT}'s reports ({@code swim-climbs.md} and, with
+ * {@code -Pnekotine.measurePhysics}, {@code swim-reach.md}, written to
+ * {@code bots-test-host/build/it-server/build/reports/}; the run behind these
+ * numbers is kept as {@code build/swim-reach-m1c.md}) for the per-row tables,
+ * per-tick traces and the removed-and-added constants note behind every number;
+ * M1b's run is kept as {@code build/swim-reach-m1b.md}.
  * </p>
  */
 public final class SwimReach {
