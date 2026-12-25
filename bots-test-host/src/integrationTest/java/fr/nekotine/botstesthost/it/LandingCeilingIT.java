@@ -1,35 +1,22 @@
 package fr.nekotine.botstesthost.it;
 
-import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
-import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static fr.nekotine.botstesthost.it.HopRunner.RUN_UP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
-import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
-import fr.nekotine.botstesthost.it.HopInATurnIT.Drive;
-import fr.nekotine.core.bot.Bot;
+import fr.nekotine.botstesthost.it.HopRunner.Route;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
-import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
-import fr.nekotine.core.navigation.astar.AStarPathFinder;
-import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.block.data.type.Slab;
-import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -40,17 +27,8 @@ import org.junit.jupiter.api.Test;
  */
 class LandingCeilingIT {
 
-	private static final int FEET_Y = FLOOR_Y + 1;
-	private static final int RUN_UP = 5;
-	private static final int STRIDES = 9;
-	private static final double SPRINT_STRIDE = 0.2806;
-
-	/** Vi6's bodies': the search and the walk use it. */
-	private static final double STEP_HEIGHT = 1.1;
-
 	private static final int TAKE_OFF_X = -5;
 	private static final int[] LANES = {-10, -3, 4};
-	private static final int WATCH_TICKS = 200;
 
 	/** No ceiling. */
 	private static final double OPEN = 9;
@@ -118,127 +96,53 @@ class LandingCeilingIT {
 	 * @return the courses it has a path over
 	 */
 	private static List<Course> offered(List<Course> courses) throws Exception {
-		var roster = roster();
-		var structure = structure();
 		var offered = new ArrayList<Course>();
 		var failures = new ArrayList<String>();
-		try {
-			var bots = new ArrayList<Bot>();
-			PaperServer.onMain(() -> {
-				for (int lane : LANES) {
-					put(structure, lane, 0, 1, 0);
-					var bot = roster.spawn("Bot_Stone" + bots.size(), at(structure, lane, 0, 1, 0));
-					bot.player().setInvulnerable(true);
-					bot.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(STEP_HEIGHT);
-					bots.add(bot);
-				}
-				return null;
-			});
+		try (var runner = new HopRunner(TAKE_OFF_X, FLOOR_Y, -90, LANES)) {
+			runner.spawnBodies();
 			for (var course : courses) {
-				run(structure, bots, course, offered, failures);
+				run(runner, course, offered, failures);
 			}
-		} finally {
-			cleanUp(roster, structure);
 		}
 		assertEquals(List.of(), failures);
 		return offered;
 	}
 
-	private static void run(Structure structure, List<Bot> bots, Course course, List<Course> offered,
-			List<String> failures) throws Exception {
+	private static void run(HopRunner runner, Course course, List<Course> offered, List<String> failures)
+			throws Exception {
 		int a = course.a;
 		int l = course.l;
-		var finder = new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
-		var searches = new ArrayList<CompletableFuture<PathResult>>();
-		PaperServer.onMain(() -> {
-			structure.placed.forEach(b -> b.setType(Material.AIR, false));
-			structure.placed.clear();
-			for (int lane : LANES) {
-				for (int x = -RUN_UP; x <= a + 3; x++) {
-					if (x <= 0 || x >= a) {
-						put(structure, lane, x, x <= 0 ? course.from : course.to, x <= 0 ? 0 : l);
-					}
-					for (int z = 0; z <= l; z++) {
-						if (course.room != OPEN && (course.tunnel || x >= a && z == l)) {
-							ceiling(structure, lane, x, course.to + course.room, z);
-						}
+		var paths = runner.search(course.pace, lane -> {
+			for (int x = -RUN_UP; x <= a + 3; x++) {
+				if (x <= 0 || x >= a) {
+					runner.put(lane, x, x <= 0 ? course.from : course.to, x <= 0 ? 0 : l);
+				}
+				for (int z = 0; z <= l; z++) {
+					if (course.room != OPEN && (course.tunnel || x >= a && z == l)) {
+						ceiling(runner, lane, x, course.to + course.room, z);
 					}
 				}
-				searches.add(finder.find(at(structure, lane, -RUN_UP, Math.ceil(course.from), 0),
-						at(structure, lane, a + 3, Math.ceil(course.to), l), PathRule.ANY, course.pace, STEP_HEIGHT));
 			}
-			return null;
+			return new Route(runner.at(lane, -RUN_UP, Math.ceil(course.from), 0),
+					runner.at(lane, a + 3, Math.ceil(course.to), l), PathRule.ANY);
 		});
-		var paths = new ArrayList<PathResult>();
-		for (var search : searches) {
-			paths.add(search.get(10, TimeUnit.SECONDS));
-		}
 		if (paths.stream().noneMatch(PathResult::canReachFinalPoint)) {
 			return;
 		}
 		offered.add(course);
-		for (int first = 0; first < STRIDES; first += LANES.length) {
-			var drives = new ArrayList<Drive>();
-			int from = first;
-			PaperServer.onMain(() -> {
-				for (int i = 0; i < LANES.length; i++) {
-					var player = bots.get(i).player();
-					player.teleport(
-							at(structure, LANES[i], -RUN_UP + (from + i) * SPRINT_STRIDE / STRIDES, course.from, 0));
-					player.setVelocity(new Vector());
-					player.setFoodLevel(20);
-				}
-				return null;
-			});
-			PaperServer.awaitTicks(10);
-			PaperServer.onMain(() -> {
-				for (int i = 0; i < LANES.length; i++) {
-					var walker = new PathWalker(bots.get(i).body());
-					walker.setPace(course.pace);
-					walker.follow(paths.get(i));
-					var drive = new Drive(bots.get(i), walker);
-					drives.add(drive);
-					Bukkit.getPluginManager().registerEvents(drive, PaperServer.plugin());
-				}
-				return null;
-			});
-			try {
-				PaperServer.awaitUntil(() -> drives.stream().allMatch(Drive::finished), WATCH_TICKS + 100);
-			} finally {
-				BotDriver.stop(drives);
-			}
-			for (int i = 0; i < LANES.length; i++) {
-				var drive = drives.get(i);
-				var origin = at(structure, LANES[i], 0, 0, 0);
-				double lowest = drive.locations.stream().mapToDouble(Location::getY).min().orElse(0) - origin.getY();
-				if (drive.walker.getStatus() != WalkStatus.ARRIVED
-						|| lowest < Math.min(course.from, course.to) - 0.01) {
-					failures.add(course + ", start " + (from + i) + ": " + drive.walker.getStatus()
-							+ drive.locations.stream().map(at -> at.subtract(origin))
-									.map(at -> String.format("%.2f %.2f %.2f", at.getX(), at.getY(), at.getZ()))
-									.toList());
-				}
+		for (var drive : runner.walk(paths, course.pace, 0, (lane, back) -> runner.at(lane, back, course.from, 0))) {
+			if (drive.walker.getStatus() != WalkStatus.ARRIVED
+					|| drive.lowest() < Math.min(course.from, course.to) - 0.01) {
+				failures.add(course + ", start " + drive.start + ": " + drive.walker.getStatus() + drive.track());
 			}
 		}
 	}
 
-	private static Location at(Structure structure, int lane, double a, double y, double l) {
-		return new Location(structure.world, structure.cx + TAKE_OFF_X + a + 0.5, FEET_Y - 1 + y,
-				structure.cz + lane + l + 0.5, -90, 0);
-	}
-
-	/** Puts a floor whose top is {@code y} above the lowest block's bottom. */
-	private static void put(Structure structure, int lane, int a, double y, int l) {
-		var block = at(structure, lane, a, Math.ceil(y) - 1, l).getBlock();
-		block.setType(y == Math.rint(y) ? Material.STONE : Material.STONE_SLAB, false);
-		structure.placed.add(block);
-	}
-
-	private static void ceiling(Structure structure, int lane, int a, double bottom, int l) {
-		var block = at(structure, lane, a, Math.floor(bottom), l).getBlock();
+	private static void ceiling(HopRunner runner, int lane, int a, double bottom, int l) {
+		var block = runner.at(lane, a, Math.floor(bottom), l).getBlock();
 		var slab = (Slab) Material.STONE_SLAB.createBlockData();
 		slab.setType(bottom == Math.rint(bottom) ? Slab.Type.DOUBLE : Slab.Type.TOP);
 		block.setBlockData(slab, false);
-		structure.placed.add(block);
+		runner.structure.placed.add(block);
 	}
 }
