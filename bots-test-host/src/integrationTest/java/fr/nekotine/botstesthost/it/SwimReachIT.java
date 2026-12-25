@@ -1480,6 +1480,10 @@ class SwimReachIT {
 		Files.createDirectories(dir);
 		var md = new StringBuilder();
 		md.append("# Story 7.17 M1c — what the W0b walker does in water\n\n");
+		md.append("This report holds the rows ")
+				.append(String.join(", ", results.stream().map(r -> r.row().name()).distinct().toList()))
+				.append(" only. The notes below speak of every row: the others are in the other report of "
+						+ "`SwimReachIT` (`swim-climbs.md` or `swim-reach.md`).\n\n");
 		md.append("Pool: source water layers ").append(FEET_Y).append("..").append(WATER_TOP).append(" over the ")
 				.append(FLOOR_Y).append(" floor; the surface line is y ").append(fmt(SURFACE_Y))
 				.append(". Levels below are feet offsets over ").append(WATER_TOP)

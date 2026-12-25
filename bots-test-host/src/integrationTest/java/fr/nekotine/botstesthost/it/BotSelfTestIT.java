@@ -16,6 +16,7 @@ import fr.nekotine.core.bot.BotsUnavailableException;
 import fr.nekotine.core.bot.internal.BotSelfTest;
 import fr.nekotine.core.module.IPluginModule;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import java.io.IOException;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.TypeKind;
@@ -112,25 +113,10 @@ class BotSelfTestIT {
 		 * @param change
 		 *            receives the directory of the copied internal classes
 		 */
-		CopiedRoster(ThrowingConsumer<Path> change) throws Exception {
-			directory = Files.createTempDirectory("bots-self-test-copy");
-			var internal = directory.resolve(BOT_PACKAGE + "internal");
-			Files.createDirectories(internal);
-			var jar = Path.of(BotRoster.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-			try (var files = FileSystems.newFileSystem(jar)) {
-				for (var folder : List.of(BOT_PACKAGE, BOT_PACKAGE + "internal/")) {
-					try (var classes = Files.newDirectoryStream(files.getPath(folder), "*.class")) {
-						for (var file : classes) {
-							Files.copy(file, directory.resolve(folder + file.getFileName()));
-						}
-					}
-				}
-			}
-			try {
-				change.accept(internal);
-			} catch (Throwable e) {
-				throw new AssertionError("could not change the copy", e);
-			}
+		CopiedRoster(ThrowingConsumer<Path> change) throws Throwable {
+			// Inside the server folder.
+			directory = Files.createTempDirectory(Files.createDirectories(Path.of("build").toAbsolutePath()),
+					"bots-self-test-copy");
 			loader = new URLClassLoader(new URL[]{directory.toUri().toURL()}, BotRoster.class.getClassLoader()) {
 				@Override
 				protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
@@ -145,8 +131,25 @@ class BotSelfTestIT {
 					}
 				}
 			};
-			roster = PaperServer.onMain(
-					() -> (IPluginModule) loader.loadClass(BotRoster.class.getName()).getConstructor().newInstance());
+			try {
+				var internal = Files.createDirectories(directory.resolve(BOT_PACKAGE + "internal"));
+				var jar = Path.of(BotRoster.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+				try (var files = FileSystems.newFileSystem(jar)) {
+					for (var folder : List.of(BOT_PACKAGE, BOT_PACKAGE + "internal/")) {
+						try (var classes = Files.newDirectoryStream(files.getPath(folder), "*.class")) {
+							for (var file : classes) {
+								Files.copy(file, directory.resolve(folder + file.getFileName()));
+							}
+						}
+					}
+				}
+				change.accept(internal);
+				roster = PaperServer.onMain(() -> (IPluginModule) loader.loadClass(BotRoster.class.getName())
+						.getConstructor().newInstance());
+			} catch (Throwable e) {
+				deleteCopy();
+				throw e;
+			}
 		}
 
 		/** Calls a method of the roster by name: its class is not the host's. */
@@ -163,10 +166,17 @@ class BotSelfTestIT {
 
 		@Override
 		public void close() throws Exception {
-			PaperServer.onMain(() -> {
-				roster.unload();
-				return null;
-			});
+			try {
+				PaperServer.onMain(() -> {
+					roster.unload();
+					return null;
+				});
+			} finally {
+				deleteCopy();
+			}
+		}
+
+		private void deleteCopy() throws IOException {
 			loader.close();
 			try (var files = Files.walk(directory)) {
 				for (var file : files.sorted(Comparator.reverseOrder()).toList()) {
@@ -177,7 +187,7 @@ class BotSelfTestIT {
 	}
 
 	@Test
-	void missingServerMemberDisablesOnlyThatRoster() throws Exception {
+	void missingServerMemberDisablesOnlyThatRoster() throws Throwable {
 		var hostRoster = roster();
 		var caller = synthesize("fr.nekotine.core.bot.internal", "SynthesizedMissingCaller",
 				code -> code.invokestatic(MINECRAFT_SERVER, "noSuchMethod", MethodTypeDesc.of(ConstantDescs.CD_void)));
@@ -208,13 +218,26 @@ class BotSelfTestIT {
 
 	@Test
 	void missingPacketCounterWarnsAndKeepsTheBots() throws Throwable {
+		assertWarnsAndKeepsTheBots("allPacketCountz");
+	}
+
+	@Test
+	void packetCounterOfAnotherTypeWarnsAndKeepsTheBots() throws Throwable {
+		// A number, where the bots expect Paper's counter.
+		assertEquals(int.class, Connection.class.getDeclaredField("receivedPackets").getType());
+		assertWarnsAndKeepsTheBots("receivedPackets");
+	}
+
+	/**
+	 * Loads a roster whose bots look for Paper's packet counter in {@code field}, a
+	 * name as long as the true one: the class file keeps its layout.
+	 */
+	private static void assertWarnsAndKeepsTheBots(String field) throws Throwable {
 		try (var logs = new LogCapture(); var copy = new CopiedRoster(internal -> {
-			// Asks for a field this server does not have.
 			var connection = internal.resolve("BotConnection.class");
 			var bytes = Files.readString(connection, StandardCharsets.ISO_8859_1);
 			assertTrue(bytes.contains("allPacketCounts"), "the field's name is not in BotConnection");
-			Files.writeString(connection, bytes.replace("allPacketCounts", "allPacketCountz"),
-					StandardCharsets.ISO_8859_1);
+			Files.writeString(connection, bytes.replace("allPacketCounts", field), StandardCharsets.ISO_8859_1);
 		})) {
 			var warnings = logs.lines.stream()
 					.filter(l -> l.contains("net.minecraft.network.Connection#allPacketCounts")).toList();
