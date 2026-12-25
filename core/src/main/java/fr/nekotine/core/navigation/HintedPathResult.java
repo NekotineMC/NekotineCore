@@ -19,6 +19,16 @@ public interface HintedPathResult extends PathResult {
 	PathMove getMove(int index);
 
 	/**
+	 * @param index
+	 *            index of a point in {@link #getPoints()}
+	 * @return the hop that reaches that point, or {@code null} where the point is
+	 *         not reached by a parkour hop or the path's maker does not say
+	 */
+	default Hop getHop(int index) {
+		return null;
+	}
+
+	/**
 	 * What a parkour hop's flight was charged under {@code ParkourReach}, the
 	 * distance its body must carry: {@code 0} where the point is not reached by a
 	 * hinted parkour hop, or the path's maker records none. A walker without the

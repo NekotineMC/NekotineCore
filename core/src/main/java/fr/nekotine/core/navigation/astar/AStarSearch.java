@@ -1,6 +1,7 @@
 package fr.nekotine.core.navigation.astar;
 
 import fr.nekotine.core.navigation.BlockView;
+import fr.nekotine.core.navigation.Hop;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
@@ -226,12 +227,11 @@ final class AStarSearch {
 	/**
 	 * The outcome of a search: feet block positions, the start first, with the move
 	 * that reaches each one; how many nodes the search expanded and the cost of the
-	 * returned path (see {@link SearchStats}). For a node reached by a
-	 * {@link PathMove#PARKOUR} hop, {@code hopCharged}, {@code hopApex} and
-	 * {@code hopPlate} are what {@link #recordHop} kept; {@code 0} for any other.
+	 * returned path (see {@link SearchStats}). {@code hops} holds {@code null}
+	 * where the move is no {@link PathMove#PARKOUR} hop.
 	 */
-	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, double[] hopCharged, double[] hopApex, int[] hopPlate,
-			boolean reached, int expanded, double cost) {
+	record Result(int[] xs, int[] ys, int[] zs, PathMove[] moves, Hop[] hops, boolean reached, int expanded,
+			double cost) {
 
 		int size() {
 			return xs.length;
@@ -319,6 +319,12 @@ final class AStarSearch {
 	private double[] hopApex = new double[256];
 
 	private byte[] hopPlate = new byte[256];
+
+	/** How many columns from its take-off a hop's pillar stands, 0 without one. */
+	private byte[] hopPillar = new byte[256];
+
+	/** Whether a hop comes down in the {@link #postBand} of its landing. */
+	private boolean[] hopBesidePost = new boolean[256];
 
 	private int[] heapIndex = new int[256];
 
@@ -626,9 +632,7 @@ final class AStarSearch {
 		var py = new int[length];
 		var pz = new int[length];
 		var moves = new PathMove[length];
-		var charged = new double[length];
-		var apex = new double[length];
-		var plate = new int[length];
+		var hops = new Hop[length];
 		int i = length;
 		for (int id = best; id >= 0; id = parent[id]) {
 			i--;
@@ -637,12 +641,24 @@ final class AStarSearch {
 			pz[i] = zs[id];
 			moves[i] = MOVES[move[id]];
 			if (moves[i] == PathMove.PARKOUR) {
-				charged[i] = hopCharged[id];
-				apex[i] = hopApex[id];
-				plate[i] = hopPlate[id];
+				int from = parent[id];
+				int dx = Integer.signum(xs[id] - xs[from]);
+				int dz = Integer.signum(zs[id] - zs[from]);
+				Hop.Band band = null;
+				if (hopBesidePost[id]) {
+					// Across the longer axis of the hop, x on a tie, as it was judged
+					int apartX = Math.abs(xs[id] - xs[from]);
+					int apartZ = Math.abs(zs[id] - zs[from]);
+					var room = postBand(xs[id], ys[id], zs[id], apartX >= apartZ ? dx : 0, apartZ >= apartX ? dz : 0);
+					int corner = apartX >= apartZ ? xs[id] : zs[id];
+					band = new Hop.Band(apartX >= apartZ, corner + room[0], corner + room[1]);
+				}
+				int pillarX = xs[from] + hopPillar[id] * dx;
+				var pillar = hopPillar[id] == 0 ? null : new Hop.Pillar(pillarX, zs[from], pillarX, zs[from] + dz);
+				hops[i] = new Hop(hopCharged[id], hopApex[id], hopPlate[id], band, pillar);
 			}
 		}
-		return new Result(px, py, pz, moves, charged, apex, plate, reached, before + expanded, g[best]);
+		return new Result(px, py, pz, moves, hops, reached, before + expanded, g[best]);
 	}
 
 	/**
@@ -1207,7 +1223,8 @@ final class AStarSearch {
 				continue;
 			}
 			double added = farLand(dx, dz, y, lx, ly, lz, climbing);
-			if (!hopStand(lx, ly, lz)) {
+			boolean besidePost = !hopStand(lx, ly, lz);
+			if (besidePost) {
 				var band = postBand(lx, ly, lz, dx, dz);
 				if (band == null) {
 					continue;
@@ -1260,7 +1277,7 @@ final class AStarSearch {
 					&& fallAllowed(lx, y, lz, y - ly)) {
 				relax(current, lx, ly, lz, PathMove.PARKOUR,
 						hopCost(ly - y, apex) + (climbing ? CLIMB_RUN_UP_TICKS * TICK : 0));
-				recordHop(current, lx, ly, lz, charged, apex, plate);
+				recordHop(current, lx, ly, lz, charged, apex, plate, 0, besidePost);
 			}
 		}
 	}
@@ -1349,7 +1366,7 @@ final class AStarSearch {
 
 		// THE COLUMNS BETWEEN
 		double rise = takeOffRise;
-		boolean pillar = false;
+		int pillar = 0;
 		boolean ground = false;
 		int voids = 0;
 		int flown = 0;
@@ -1367,11 +1384,11 @@ final class AStarSearch {
 			} else if (besidePost && (hx != 0 ? cx == lx : cz == lz) && postBand(cx, y, cz, hx, hz) != null) {
 				// The strip of posts the body lands in: it flies along the gap it walks on
 				ground = true;
-			} else if (!pillar && (bit & 3) == 0 && fullCube(cx, y, cz) && fullCube(cx, y + 1, cz)
+			} else if (pillar == 0 && (bit & 3) == 0 && fullCube(cx, y, cz) && fullCube(cx, y + 1, cz)
 					&& allowed(cx, y, cz)) {
 				// On the take-off's row alone: ParkourReachIT's bodies jumped onto a pillar
 				// in the file they ran down, and swung round none
-				pillar = true;
+				pillar = bit >> 2;
 				continue;
 			} else {
 				return;
@@ -1397,7 +1414,7 @@ final class AStarSearch {
 		// hangs over it, the box rubs on a face and the hop costs its whole offset:
 		// only a sprinting body reaches that far. Such lines onto a far panel are
 		// not measured; charging the way to it on top errs on refusing
-		boolean rubs = pillar || ground
+		boolean rubs = pillar != 0 || ground
 				&& (voids > 2 || airOrWater(lx + dx, lz, y - 1, y + 1) || airOrWater(lx, lz + dz, y - 1, y + 1));
 		if (rubs && !ParkourReach.reaches(parkourReach, apex, 0, offset + far)) {
 			return;
@@ -1412,7 +1429,8 @@ final class AStarSearch {
 			}
 		}
 		relax(current, lx, y, lz, PathMove.PARKOUR, hopCost(0, apex));
-		recordHop(current, lx, y, lz, rubs ? offset + far : ParkourReach.charged(offset + added, false), apex, plate);
+		recordHop(current, lx, y, lz, rubs ? offset + far : ParkourReach.charged(offset + added, false), apex, plate,
+				pillar, besidePost);
 	}
 
 	// Where a body can be
@@ -1899,13 +1917,18 @@ final class AStarSearch {
 	 *            how high above the floor the arc rises
 	 * @param plate
 	 *            see {@link #takeOffPlate}
+	 * @param pillar
+	 *            see {@link #hopPillar}
 	 */
-	private void recordHop(int current, int x, int y, int z, double charged, double apex, int plate) {
+	private void recordHop(int current, int x, int y, int z, double charged, double apex, int plate, int pillar,
+			boolean besidePost) {
 		int id = idOf(x, y, z);
 		if (parent[id] == current && move[id] == PathMove.PARKOUR.ordinal()) {
 			hopCharged[id] = charged;
 			hopApex[id] = apex;
 			hopPlate[id] = (byte) plate;
+			hopPillar[id] = (byte) pillar;
+			hopBesidePost[id] = besidePost;
 		}
 	}
 
@@ -2029,6 +2052,8 @@ final class AStarSearch {
 		hopCharged[id] = 0;
 		hopApex[id] = 0;
 		hopPlate[id] = 0;
+		hopPillar[id] = 0;
+		hopBesidePost[id] = false;
 		heapIndex[id] = -1;
 		return id;
 	}
@@ -2048,6 +2073,8 @@ final class AStarSearch {
 		hopCharged = Arrays.copyOf(hopCharged, size);
 		hopApex = Arrays.copyOf(hopApex, size);
 		hopPlate = Arrays.copyOf(hopPlate, size);
+		hopPillar = Arrays.copyOf(hopPillar, size);
+		hopBesidePost = Arrays.copyOf(hopBesidePost, size);
 		heapIndex = Arrays.copyOf(heapIndex, size);
 	}
 
