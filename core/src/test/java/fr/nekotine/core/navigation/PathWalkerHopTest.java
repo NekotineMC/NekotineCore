@@ -652,6 +652,74 @@ class PathWalkerHopTest extends PathWalkerFixture {
 	}
 
 	@Test
+	void aSearchedNeoIsFlownRoundItsPillar() {
+		floor(0, 0, 0, 2);
+		floor(2, 3, 2, 3);
+		solid.addAll(List.of("1 0 2", "1 1 2"));
+		var path = searched(Pace.FASTEST, 0, 0, 0, 2, 0, 3);
+		assertEquals(PathMove.PARKOUR, path.getMove(3));
+		// Charged 2.236, past the 1.85 of a walking body
+		var walking = hopWalker(Pace.WALK, path);
+		body.at(0.5, 0, 1.5);
+		step(walking);
+		body.at(0.5, 0, 2.5);
+		assertEquals(WalkStatus.STUCK, step(walking));
+
+		var sprinting = hopWalker(Pace.SPRINT, path);
+		body.at(0.5, 0, 1.5);
+		step(sprinting);
+		body.at(0.5, 0, 2.5);
+		step(sprinting);
+		var on = seam(0, 2, 2, 3, 0.35);
+		body.at(on[0], 0, on[1]);
+		assertEquals(WalkStatus.WALKING, step(sprinting));
+		assertHopKeys(headingFrom(on[0], on[1], 2.5, 3.5), true, true, movement(body.applied()));
+		body.onGround = false;
+		body.at(1.2, 0.5, 2.9);
+		assertEquals(WalkStatus.WALKING, step(sprinting));
+		assertHopKeys(headingFrom(1.2, 2.9, 1.5, 3.5), false, true, movement(body.applied()));
+	}
+
+	@Test
+	void aSearchedHopBesideAPostIsFlownIntoItsBand() {
+		floor(0, 0, 1, 0);
+		floor(3, 0, 4, 0);
+		posts.put("3 0 0", PANE_NS);
+		posts.put("3 1 0", PANE_NS);
+		var path = searched(Pace.FASTEST, 0, 0, 0, 3, 0, 0);
+		assertEquals(PathMove.PARKOUR, path.getMove(2));
+		var walker = hopWalker(Pace.FASTEST, path);
+		body.at(1.5, 0, 0.5);
+		step(walker);
+		body.at(1.5 + PathWalker.GAP_TAKEOFF, 0, 0.5);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(-90f, true, true, movement(body.applied()));
+		body.onGround = false;
+		body.at(2.2, 0.3, 0.2);
+		step(walker);
+		assertEquals(yawToAim(PANE_BAND, 0.5), yaw(movement(body.applied())), 1e-3);
+		body.onGround = true;
+		body.at(PANE_BAND, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, step(walker));
+	}
+
+	@Test
+	void aSearchedHopUnderACeilingIsStuckAtWalkAndFlownAtSprint() {
+		floor(0, 0, 0, 1);
+		floor(0, 3, 0, 3);
+		solid.addAll(List.of("0 2 1", "0 2 2"));
+		// Charged 1.2, within a walk's reach: only the ceiling stops it
+		var path = searched(Pace.FASTEST, 0, 0, 0, 0, 0, 3);
+		assertEquals(PathMove.PARKOUR, path.getMove(2));
+		var walking = hopWalker(Pace.WALK, path);
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.STUCK, step(walking));
+		var sprinting = hopWalker(Pace.SPRINT, path);
+		body.at(0.5, 0, 1.5);
+		assertEquals(WalkStatus.WALKING, step(sprinting));
+	}
+
+	@Test
 	void aWalkingNeoIsJumpedOffItsPillarsFaceAndNotFromClearOfIt() {
 		// Review W1: bounding the run-up by the pillar the hop swings round is the
 		// leap's

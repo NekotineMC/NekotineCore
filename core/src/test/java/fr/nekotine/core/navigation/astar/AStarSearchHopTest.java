@@ -411,8 +411,12 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// one, which is how a walk refuses a leap no walking body cleared.
 		var capped = search(headHitter(1, 2, null), PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 4));
 		assertTrue(capped.reached(), "not hopped: " + points(capped));
-		assertTrue(capped.hopApex()[1] < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + capped.hopApex()[1]);
-		assertTrue(capped.hopCharged()[1] > 0, "no charge was recorded: " + points(capped));
+		assertEquals(0.2, capped.hopApex()[1], 1e-9, "the room under a block: " + points(capped));
+		assertEquals(1.2, capped.hopCharged()[1], 1e-9, "the charge under a block: " + points(capped));
+		var slab = search(headHitter(2, 2, BlockModelTest.TOP_SLAB), PathRule.ANY, Pace.FASTEST, TAKE_OFF,
+				new Point(0, 1, 5));
+		assertEquals(0.7, slab.hopApex()[1], 1e-9, "the room under a top slab: " + points(slab));
+		assertEquals(2.2, slab.hopCharged()[1], 1e-9, "the charge under a top slab: " + points(slab));
 		// The hop survives the moves built on it, and they record nothing of their own:
 		// a walk out of a landing keeps the take-off's cell free of a stale record.
 		var along = search(windowJamb(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1));
@@ -422,6 +426,36 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		assertTrue(along.hopApex()[1] > 0, "the hop's apex was lost on the walk: " + points(along));
 		assertEquals(0, along.hopCharged()[2], 1e-9, "a walk recorded a hop");
 		assertEquals(0, along.hopCharged()[0], 1e-9, "the start recorded a hop");
+	}
+
+	@Test
+	void aHopRoundAPillarRecordsItsWholeOffset() {
+		var beside = search(neoRow(), PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(2.2360679775, beside.hopCharged()[1], 1e-9, points(beside).toString());
+		assertEquals(1.25, beside.hopApex()[1], 1e-9, points(beside).toString());
+		var far = new Point(4, 1, 2);
+		var wide = search(diagonalGap(3, 1).solid(2, 1, 1, 2, 2, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM, far);
+		assertEquals(3.1622776602, wide.hopCharged()[1], 1e-9, points(wide).toString());
+	}
+
+	@Test
+	void aHopBesideAPostRecordsTheWayToItsBand() {
+		// The body's centre comes 0.25 short of the pane's cell; a sill holds it 0.25
+		// inside the cell at the nearest.
+		var edge = new Point(3, 2, 2);
+		var straight = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		assertEquals(1.25, straight.hopCharged()[1], 1e-9, points(straight).toString());
+		assertEquals(0.7, straight.hopApex()[1], 1e-9, points(straight).toString());
+		var sill = search(sillWindow(1), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		assertEquals(1.75, sill.hopCharged()[1], 1e-9, points(sill).toString());
+		var landing = new Point(3, 1, 2);
+		var pane = diagonalGap(2, 1).post(3, 1, 2, PANE_NS).post(3, 2, 2, PANE_NS);
+		var diagonal = search(pane, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+		assertEquals(1.4860679775, diagonal.hopCharged()[1], 1e-9, points(diagonal).toString());
+		// Along a strip of panes it rubs, and is charged its whole offset
+		var open = windowPane(PANE_NS).set(Cell.OPEN, 1, 4, 2, 2, 4, 2);
+		var along = search(open, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 0));
+		assertEquals(2.8284271247, along.hopCharged()[1], 1e-9, points(along).toString());
 	}
 
 	// Story 7.16's review W5: the plate of the leaf a hop leaves from. A panel

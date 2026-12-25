@@ -7,6 +7,7 @@ import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.astar.SearchedPath;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -500,6 +501,31 @@ abstract class PathWalkerFixture {
 
 	Path path(int... xyz) {
 		return path(true, xyz);
+	}
+
+	/** The search's own path over the fake world, which it reads without water. */
+	HintedPathResult searched(Pace pace, int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return SearchedPath.find(new SearchedPath.Blocks() {
+			@Override
+			public Reading read(int x, int y, int z) {
+				return clearance.read(world, x, y, z);
+			}
+
+			@Override
+			public BlockModel.Footprint footprint(int x, int y, int z) {
+				return clearance.footprint(world, x, y, z);
+			}
+
+			@Override
+			public boolean climbable(int x, int y, int z) {
+				return clearance.climbable(world, x, y, z);
+			}
+
+			@Override
+			public int climbFaces(int x, int y, int z) {
+				return clearance.climbFaces(world, x, y, z);
+			}
+		}, pace, new Location(world, fromX, fromY, fromZ), new Location(world, toX, toY, toZ));
 	}
 
 	/** The movement writes of a walking tick heading at {@code yaw}. */
