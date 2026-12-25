@@ -28,7 +28,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.data.type.Slab;
-import org.bukkit.event.HandlerList;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -195,10 +194,7 @@ class LandingCeilingIT {
 			try {
 				PaperServer.awaitUntil(() -> drives.stream().allMatch(Drive::finished), WATCH_TICKS + 100);
 			} finally {
-				PaperServer.onMain(() -> {
-					drives.forEach(HandlerList::unregisterAll);
-					return null;
-				});
+				BotDriver.stop(drives);
 			}
 			for (int i = 0; i < LANES.length; i++) {
 				var drive = drives.get(i);

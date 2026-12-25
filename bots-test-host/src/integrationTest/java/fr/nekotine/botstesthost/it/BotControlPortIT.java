@@ -61,7 +61,7 @@ class BotControlPortIT {
 	 * Runs, at each tick event of one bot, the next queued step, then the repeating
 	 * one if any. Subclasses fix the listener priority.
 	 */
-	abstract static class Hook implements Listener {
+	abstract static class Hook extends BotDriver {
 		final Bot bot;
 		final Queue<Consumer<Bot>> steps = new ConcurrentLinkedQueue<>();
 		volatile Consumer<Bot> every;
@@ -70,8 +70,9 @@ class BotControlPortIT {
 			this.bot = bot;
 		}
 
-		void run(BotTickEvent event) {
-			if (event.getBot() != bot) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot) {
 				return;
 			}
 			var step = steps.poll();
@@ -91,9 +92,10 @@ class BotControlPortIT {
 			super(bot);
 		}
 
+		@Override
 		@EventHandler(priority = EventPriority.LOW)
 		public void onTick(BotTickEvent event) {
-			run(event);
+			super.onTick(event);
 		}
 	}
 
@@ -103,9 +105,10 @@ class BotControlPortIT {
 			super(bot);
 		}
 
+		@Override
 		@EventHandler(priority = EventPriority.HIGH)
 		public void onTick(BotTickEvent event) {
-			run(event);
+			super.onTick(event);
 		}
 	}
 
@@ -161,8 +164,8 @@ class BotControlPortIT {
 		if (scene == null) {
 			return;
 		}
-		cleanUp(scene.roster(), scene.early(), scene.late(), scene.packets(), scene.interacts());
 		clear(scene.structure());
+		cleanUp(scene.roster(), scene.early(), scene.late(), scene.packets(), scene.interacts());
 	}
 
 	private static BodyControls port(Bot bot, ControlPriority priority) {

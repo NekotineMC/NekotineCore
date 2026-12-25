@@ -20,7 +20,6 @@ import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
@@ -50,9 +49,7 @@ import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
 import org.bukkit.entity.Zombie;
-import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
@@ -147,7 +144,7 @@ class PathWalkerIT {
 	 * had before the walker ran and the walker's status after, until the first
 	 * {@link WalkStatus#ARRIVED} or {@link WalkStatus#STUCK}. Main thread only.
 	 */
-	public static final class Walk implements Listener {
+	public static final class Walk extends BotDriver {
 		final Bot bot;
 		final PathWalker walker;
 		final List<WalkStatus> statuses = new ArrayList<>();
@@ -182,9 +179,9 @@ class PathWalkerIT {
 			this.walker = walker;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() != bot || done()) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || done()) {
 				return;
 			}
 			before.accept(this);
@@ -204,7 +201,7 @@ class PathWalkerIT {
 		}
 
 		boolean done() {
-			return !statuses.isEmpty()
+			return failed() || !statuses.isEmpty()
 					&& (statuses.getLast() == WalkStatus.ARRIVED || statuses.getLast() == WalkStatus.STUCK);
 		}
 
@@ -290,11 +287,11 @@ class PathWalkerIT {
 	}
 
 	private static void awaitDone(Walk walk) throws Exception {
-		PaperServer.awaitUntil(walk::done, TIMEOUT_TICKS);
-		PaperServer.onMain(() -> {
-			HandlerList.unregisterAll(walk);
-			return null;
-		});
+		try {
+			PaperServer.awaitUntil(walk::done, TIMEOUT_TICKS);
+		} finally {
+			BotDriver.stop(List.of(walk));
+		}
 	}
 
 	private static double horizontalDistance(Location location, Location target) {
@@ -341,8 +338,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -438,8 +435,8 @@ class PathWalkerIT {
 					"took fall damage sliding down the column");
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -485,8 +482,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -557,8 +554,8 @@ class PathWalkerIT {
 					return null;
 				});
 			}
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -604,8 +601,8 @@ class PathWalkerIT {
 			assertTrue(stopped.distance(later) < 0.01, "the bot moved after stuck: " + stopped + " -> " + later);
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -629,8 +626,8 @@ class PathWalkerIT {
 			assertTrue(horizontalDistance(end, at(structure, 0, FEET_Y, 3)) <= 0.5,
 					"stuck before the path's end: " + end);
 		} finally {
-			cleanUp(roster, walk);
 			clear(structure);
+			cleanUp(roster, walk);
 		}
 	}
 
@@ -669,8 +666,8 @@ class PathWalkerIT {
 			}
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -805,8 +802,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -961,8 +958,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -1081,8 +1078,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -1259,8 +1256,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -1456,14 +1453,13 @@ class PathWalkerIT {
 					assertTrue(horizontalDistance(run.end(), goal) <= 0.5, "arrived away from the goal: " + run.end());
 					runs.add(run);
 				} finally {
-					var w = walk;
 					PaperServer.onMain(() -> {
 						HandlerList.unregisterAll(events);
-						if (w != null) {
-							HandlerList.unregisterAll(w);
-						}
 						return null;
 					});
+					if (walk != null) {
+						BotDriver.stop(List.of(walk));
+					}
 				}
 			}
 			return runs;
@@ -1663,8 +1659,8 @@ class PathWalkerIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired: " + run.feet());
 			return run;
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -1803,8 +1799,8 @@ class PathWalkerIT {
 			});
 			assertEquals(List.of(), touched, pace + ": body box intersected a post block");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -1920,8 +1916,8 @@ class PathWalkerIT {
 			}).toList();
 			assertEquals(List.of(), touched, pace + ": body box intersected a pane");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2057,8 +2053,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2163,8 +2159,8 @@ class PathWalkerIT {
 					where + ": fell off the wall on the way");
 			assertEquals(List.of(), List.copyOf(events.fails), where + ": PlayerFailMoveEvent fired");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2245,8 +2241,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2341,8 +2337,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2430,8 +2426,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2511,8 +2507,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2706,8 +2702,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2779,8 +2775,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2837,8 +2833,8 @@ class PathWalkerIT {
 			assertEquals(health, PaperServer.onMain(() -> spawned.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -2932,8 +2928,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -3057,8 +3053,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -3155,8 +3151,8 @@ class PathWalkerIT {
 			assertEquals(health[0], PaperServer.onMain(() -> bot.player().getHealth()).doubleValue(), 1e-3,
 					where + ": health changed");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -3288,8 +3284,8 @@ class PathWalkerIT {
 						List.copyOf(w.jumpHeld), List.copyOf(w.grounded), List.copyOf(w.statuses), trace.toString());
 			});
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -3737,8 +3733,8 @@ class PathWalkerIT {
 			}
 			assertEquals(List.of(), missed, "drops past the plate");
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -4290,8 +4286,8 @@ class PathWalkerIT {
 						List.copyOf(movesAtDrop), dropTick[0] >= 0 ? dropTarget : null, adoptedStart, trace.toString());
 			});
 		} finally {
-			cleanUp(roster, events, walk);
 			clear(structure);
+			cleanUp(roster, events, walk);
 		}
 	}
 
@@ -4799,8 +4795,8 @@ class PathWalkerIT {
 				assertTrue(feet.stream().allMatch(l -> l.getY() >= FEET_Y - 0.01), what + ": fell: " + feet);
 				assertEquals(List.of(), List.copyOf(events.fails), what + ": PlayerFailMoveEvent fired");
 			} finally {
-				cleanUp(roster, events, walk);
 				clear(structure);
+				cleanUp(roster, events, walk);
 			}
 		}
 	}
@@ -4895,8 +4891,8 @@ class PathWalkerIT {
 						trace.toString());
 			});
 		} finally {
-			cleanUp(roster, null, walk);
 			clear(structure);
+			cleanUp(roster, null, walk);
 		}
 	}
 

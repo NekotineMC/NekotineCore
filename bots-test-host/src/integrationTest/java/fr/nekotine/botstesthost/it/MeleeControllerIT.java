@@ -17,7 +17,6 @@ import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.combat.MeleeController;
 import fr.nekotine.core.combat.MeleePositioning;
 import fr.nekotine.core.navigation.ControlPriority;
@@ -42,7 +41,6 @@ import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.BoundingBox;
@@ -79,7 +77,7 @@ class MeleeControllerIT {
 	 * their own tick events; records the melee bot's hits on the target. Main
 	 * thread only.
 	 */
-	public static final class Fight implements Listener {
+	public static final class Fight extends BotDriver {
 		final Bot melee;
 		final Bot target;
 		final MeleeController controller;
@@ -97,8 +95,6 @@ class MeleeControllerIT {
 		volatile boolean cut;
 		/** The walker's status right after {@link MeleeController#disengage()}. */
 		volatile WalkStatus afterDisengage;
-		/** The first exception the controller or walker threw while ticking. */
-		volatile RuntimeException error;
 		volatile Consumer<Fight> before = f -> {
 		};
 
@@ -112,9 +108,9 @@ class MeleeControllerIT {
 			this.targetWalker = new PathWalker(target.body());
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() == melee && ticks < CHASE_TICKS) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked == melee && ticks < CHASE_TICKS) {
 				ticks++;
 				looks.add(new float[]{melee.getLookYaw(), melee.getLookPitch()});
 				headings.add(melee.getHeading());
@@ -122,15 +118,9 @@ class MeleeControllerIT {
 				if (retreat != null && !cut) {
 					cut = cuts(melee.player().getLocation(), target.player().getLocation(), retreat);
 				}
-				try {
-					controller.tick();
-					statuses.add(walker.tick());
-				} catch (RuntimeException e) {
-					if (error == null) {
-						error = e;
-					}
-				}
-			} else if (event.getBot() == target && ticks < CHASE_TICKS) {
+				controller.tick();
+				statuses.add(walker.tick());
+			} else if (ticked == target && ticks < CHASE_TICKS) {
 				var player = target.player();
 				if (player.isDead()) {
 					return;
@@ -157,7 +147,7 @@ class MeleeControllerIT {
 		}
 
 		boolean done() {
-			return ticks >= CHASE_TICKS;
+			return failed() || ticks >= CHASE_TICKS;
 		}
 	}
 
@@ -251,8 +241,8 @@ class MeleeControllerIT {
 			assertEquals(List.of(), List.copyOf(meleeEvents.fails), "PlayerFailMoveEvent fired for the melee bot");
 			assertEquals(List.of(), List.copyOf(targetEvents.fails), "PlayerFailMoveEvent fired for the target");
 		} finally {
-			cleanUp(roster, meleeEvents, targetEvents, fight);
 			clear(structure);
+			cleanUp(roster, meleeEvents, targetEvents, fight);
 		}
 	}
 
@@ -296,10 +286,9 @@ class MeleeControllerIT {
 			}
 			assertTrue(closingSprints >= 5, "the bot did not sprint while closing in: " + sprinting);
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
-			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
-			cleanUp(roster, events, fight);
 			clear(structure);
+			cleanUp(roster, events, fight);
 		}
 	}
 
@@ -350,8 +339,8 @@ class MeleeControllerIT {
 			assertFalse(PaperServer.onMain(() -> running.hits.isEmpty()),
 					"no hit within 40 ticks of removing the wall");
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -395,8 +384,8 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -432,12 +421,11 @@ class MeleeControllerIT {
 				assertFalse(running.controller.isEngaged(), "still engaged after the target " + why);
 				assertNull(running.controller.getTarget());
 				assertEquals(WalkStatus.IDLE, running.walker.getStatus(), "the walker still walks");
-				assertNull(running.error, "the tick threw after the target " + why);
 				return null;
 			});
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -511,10 +499,9 @@ class MeleeControllerIT {
 			goal.set(at(structure, 1.5, 3));
 			PaperServer.awaitTicks(20);
 			assertEquals(arrived + 1, searches.get(), "not one new search once the goal moved 1 block or more");
-			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -547,10 +534,9 @@ class MeleeControllerIT {
 			int elapsed = running.ticks - stuckAt;
 			assertTrue(restarts <= elapsed / MeleeController.RETRY_TICKS + 1,
 					restarts + " restarts in " + elapsed + " ticks: more than one per " + MeleeController.RETRY_TICKS);
-			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -594,10 +580,9 @@ class MeleeControllerIT {
 			assertTrue(restarts <= elapsed / MeleeController.RETRY_TICKS + 1,
 					restarts + " restarts in " + elapsed + " ticks: more than one per " + MeleeController.RETRY_TICKS);
 			assertEquals(List.of(), running.hits, "hit through the wall");
-			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -626,10 +611,9 @@ class MeleeControllerIT {
 			PaperServer.awaitTicks(MeleeController.RETRY_TICKS * 3);
 			assertFalse(running.hits.isEmpty(), "the target was never in reach");
 			assertEquals(stuck, searches.get(), "a stuck walker restarted while it could hit the target");
-			assertNull(PaperServer.onMain(() -> running.error), "the tick threw");
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -690,8 +674,8 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 
@@ -724,8 +708,8 @@ class MeleeControllerIT {
 				return null;
 			});
 		} finally {
-			cleanUp(roster, fight);
 			clear(structure);
+			cleanUp(roster, fight);
 		}
 	}
 

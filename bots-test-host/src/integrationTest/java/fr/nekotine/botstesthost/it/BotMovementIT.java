@@ -20,7 +20,6 @@ import fr.nekotine.botstesthost.it.BotLifecycleIT.LogCapture;
 import fr.nekotine.botstesthost.it.BotLifecycleIT.PlayerEvents;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
-import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.bot.internal.BotBody;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import io.papermc.paper.event.player.PlayerFailMoveEvent;
@@ -239,21 +238,21 @@ class BotMovementIT {
 	}
 
 	/** Counts the tick events of one bot, running an optional hook. */
-	public static final class Ticks implements Listener {
+	public static final class Ticks extends BotDriver {
 		final Bot bot;
 		final AtomicInteger count = new AtomicInteger();
-		volatile Consumer<BotTickEvent> hook = e -> {
+		volatile Runnable hook = () -> {
 		};
 
 		Ticks(Bot bot) {
 			this.bot = bot;
 		}
 
-		@EventHandler
-		public void onTick(BotTickEvent event) {
-			if (event.getBot() == bot) {
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked == bot) {
 				count.incrementAndGet();
-				hook.accept(event);
+				hook.run();
 			}
 		}
 	}
@@ -607,7 +606,7 @@ class BotMovementIT {
 			var start = location(bot);
 			var ticks = new Ticks(bot);
 			var pushed = new AtomicInteger();
-			ticks.hook = e -> {
+			ticks.hook = () -> {
 				if (pushed.getAndIncrement() == 0) {
 					// As knockback does: the server sends the bot's own entity motion. Set
 					// inside the bot's tick event, after its server tick, which would
@@ -620,10 +619,7 @@ class BotMovementIT {
 			PaperServer.awaitTicks(20);
 			var end = location(bot);
 			assertTrue(pushed.get() > 0, "the tick hook never ran");
-			PaperServer.onMain(() -> {
-				HandlerList.unregisterAll(ticks);
-				return null;
-			});
+			BotDriver.stop(List.of(ticks));
 			assertTrue(end.getX() - start.getX() >= 1,
 					"the velocity did not push the bot along +X: " + start + " -> " + end);
 			assertTrue(Math.abs(end.getZ() - start.getZ()) < EPSILON, "bot drifted on Z: " + start + " -> " + end);
@@ -654,7 +650,7 @@ class BotMovementIT {
 			var pushes = new Ticks(other);
 			ticks = pushes;
 			var pushed = new AtomicInteger();
-			pushes.hook = e -> {
+			pushes.hook = () -> {
 				if (pushed.getAndIncrement() == 0) {
 					other.player().setVelocity(new Vector(-0.8, 0, 0));
 				}
@@ -669,8 +665,8 @@ class BotMovementIT {
 			assertEquals(List.of(), List.copyOf(events.fails), "PlayerFailMoveEvent fired");
 			assertNoServerMoveWarnings(logs);
 		} finally {
-			cleanUp(roster, events, ticks);
 			clear(structure);
+			cleanUp(roster, events, ticks);
 		}
 	}
 
@@ -788,10 +784,10 @@ class BotMovementIT {
 			PaperServer.awaitTicks(10);
 			var setAt = new AtomicInteger(-1);
 			ticks = new Ticks(bot);
-			ticks.hook = e -> {
+			ticks.hook = () -> {
 				if (setAt.get() < 0) {
 					setAt.set(Bukkit.getCurrentTick());
-					e.getBot().setForward(true);
+					bot.setForward(true);
 				}
 			};
 			register(packets);
@@ -803,8 +799,8 @@ class BotMovementIT {
 			assertFalse(inputs.isEmpty(), "no input packet");
 			assertEquals(setAt.get(), inputs.getFirst().tick(), "the input was not sent in the tick it was set");
 		} finally {
-			cleanUp(roster, packets, ticks);
 			clear(structure);
+			cleanUp(roster, packets, ticks);
 		}
 	}
 
@@ -839,8 +835,8 @@ class BotMovementIT {
 			assertEquals(tickCount, packets.of(PacketType.Play.Client.POSITION_LOOK).size(),
 					"not one move packet per tick");
 		} finally {
-			cleanUp(roster, packets, ticks);
 			clear(structure);
+			cleanUp(roster, packets, ticks);
 		}
 	}
 

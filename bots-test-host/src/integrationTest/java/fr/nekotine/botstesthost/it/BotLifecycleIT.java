@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 import net.kyori.adventure.text.Component;
 import net.minecraft.core.UUIDUtil;
@@ -70,6 +71,9 @@ class BotLifecycleIT {
 		return PaperServer.onMain(() -> Bukkit.getWorlds().getFirst().getSpawnLocation().add(0.5, 0, 0.5));
 	}
 
+	/**
+	 * Clear the blocks before it: it throws if a tick of a {@link BotDriver} did.
+	 */
 	static void cleanUp(BotRoster roster, Object... listeners) throws Exception {
 		PaperServer.onMain(() -> {
 			for (var bot : roster.list()) {
@@ -85,6 +89,7 @@ class BotLifecycleIT {
 			}
 			return null;
 		});
+		BotDriver.stop(Stream.of(listeners).filter(BotDriver.class::isInstance).map(BotDriver.class::cast).toList());
 	}
 
 	static void register(Listener listener) throws Exception {
