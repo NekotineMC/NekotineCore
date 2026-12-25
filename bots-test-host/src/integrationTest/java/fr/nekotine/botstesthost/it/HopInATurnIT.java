@@ -1,29 +1,17 @@
 package fr.nekotine.botstesthost.it;
 
-import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
-import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
-import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static fr.nekotine.botstesthost.it.HopRunner.RUN_UP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.destroystokyo.paper.entity.Pathfinder.PathResult;
-import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
-import fr.nekotine.core.bot.Bot;
+import fr.nekotine.botstesthost.it.HopRunner.Route;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
-import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
-import fr.nekotine.core.navigation.astar.AStarPathFinder;
-import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,17 +22,9 @@ import org.junit.jupiter.api.Test;
  */
 class HopInATurnIT {
 
-	private static final String NAME = "Bot_Stone";
 	private static final int FEET_Y = FLOOR_Y + 1;
-	private static final int RUN_UP = 5;
-	private static final int STRIDES = 9;
-	private static final double SPRINT_STRIDE = 0.2806;
-
-	/** Vi6's bodies': the search and the walk use it. */
-	private static final double STEP_HEIGHT = 1.1;
 
 	private static final int[] LANES = {-10, 0, 10};
-	private static final int WATCH_TICKS = 200;
 
 	/**
 	 * The first only under a low ceiling, the others at a sprint's limit or near.
@@ -67,30 +47,6 @@ class HopInATurnIT {
 	}
 
 	private record Course(Pace pace, int a, int l, int rise, int dx, int dz, Place place) {
-	}
-
-	public static final class Drive extends BotDriver {
-		final Bot bot;
-		final PathWalker walker;
-		final List<Location> locations = new ArrayList<>();
-
-		Drive(Bot bot, PathWalker walker) {
-			this.bot = bot;
-			this.walker = walker;
-		}
-
-		@Override
-		protected void tick(Bot ticked) {
-			if (ticked != bot || finished()) {
-				return;
-			}
-			locations.add(bot.player().getLocation());
-			walker.tick();
-		}
-
-		boolean finished() {
-			return failed() || walker.getStatus() != WalkStatus.WALKING || locations.size() >= WATCH_TICKS;
-		}
 	}
 
 	@Test
@@ -127,80 +83,55 @@ class HopInATurnIT {
 	}
 
 	private static void assertLands(List<Course> courses) throws Exception {
-		var roster = roster();
-		var structure = structure();
 		var failures = new ArrayList<String>();
-		try {
-			var bots = new ArrayList<Bot>();
-			PaperServer.onMain(() -> {
-				for (int lane : LANES) {
-					structure.fill(0, FLOOR_Y, lane, 0, FLOOR_Y, lane);
-					var bot = roster.spawn(NAME + bots.size(), at(structure, lane, 0, 0, 0));
-					bot.player().setInvulnerable(true);
-					bot.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(STEP_HEIGHT);
-					bots.add(bot);
-				}
-				return null;
-			});
+		try (var runner = new HopRunner(0, FEET_Y, 0, LANES)) {
+			runner.spawnBodies();
 			for (var course : courses) {
-				run(structure, bots, course, failures);
+				run(runner, course, failures);
 			}
-		} finally {
-			cleanUp(roster, structure);
 		}
 		assertEquals(List.of(), failures);
 	}
 
-	private static void run(Structure structure, List<Bot> bots, Course course, List<String> failures)
-			throws Exception {
+	private static void run(HopRunner runner, Course course, List<String> failures) throws Exception {
 		int a = course.a;
 		int l = course.l;
 		int startY = course.place == Place.STAIRS ? -1 : 0;
-		var finder = new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
-		var searches = new ArrayList<CompletableFuture<PathResult>>();
-		PaperServer.onMain(() -> {
-			structure.placed.forEach(b -> b.setType(Material.AIR, false));
-			structure.placed.clear();
-			for (int lane : LANES) {
-				// No shorter hop from the run-up, nor over the block beside the gap
-				PathRule ownRow = (view, x, y, z) -> l != 0 || x <= structure.cx || z == structure.cz + lane;
-				for (int back = 0; back <= RUN_UP; back++) {
-					double y = course.place == Place.STAIRS ? Math.max(-1, -back / 2.0) : 0;
-					put(structure, lane, -back * course.dx, y, -back * course.dz);
-					if (back > 0 && course.dx != 0 && course.dz != 0) {
-						put(structure, lane, -back * course.dx, y, (-back - 1) * course.dz);
-					}
+		var paths = runner.search(course.pace, lane -> {
+			// No shorter hop from the run-up, nor over the block beside the gap
+			PathRule ownRow = (view, x, y, z) -> l != 0 || x <= runner.structure.cx || z == runner.structure.cz + lane;
+			for (int back = 0; back <= RUN_UP; back++) {
+				double y = course.place == Place.STAIRS ? Math.max(-1, -back / 2.0) : 0;
+				runner.put(lane, -back * course.dx, y, -back * course.dz);
+				if (back > 0 && course.dx != 0 && course.dz != 0) {
+					runner.put(lane, -back * course.dx, y, (-back - 1) * course.dz);
 				}
-				if (course.place == Place.LOW_CEILING) {
-					put(structure, lane, 1, 3, 0);
-				}
-				if (course.place == Place.CEILING) {
-					for (int x = -1; x <= a + 3; x++) {
-						for (int z = -1; z <= l + 1; z++) {
-							put(structure, lane, x, 4, z);
-						}
-					}
-				}
-				if (course.place == Place.BESIDE) {
-					put(structure, lane, 1, 1, -course.dz);
-					at(structure, lane, 1, 1, -course.dz).getBlock().setType(Material.MOSS_CARPET, false);
-					structure.placed.add(at(structure, lane, 1, 1, -course.dz).getBlock());
-				}
-				for (int on = 0; on < 4; on++) {
-					put(structure, lane, a + on, course.rise, l);
-				}
-				searches.add(finder.find(at(structure, lane, -RUN_UP * course.dx, startY, -RUN_UP * course.dz),
-						at(structure, lane, a + 3, course.rise, l), ownRow, course.pace, STEP_HEIGHT));
 			}
-			return null;
+			if (course.place == Place.LOW_CEILING) {
+				runner.put(lane, 1, 3, 0);
+			}
+			if (course.place == Place.CEILING) {
+				for (int x = -1; x <= a + 3; x++) {
+					for (int z = -1; z <= l + 1; z++) {
+						runner.put(lane, x, 4, z);
+					}
+				}
+			}
+			if (course.place == Place.BESIDE) {
+				runner.put(lane, 1, 1, -course.dz);
+				var carpet = runner.at(lane, 1, 1, -course.dz).getBlock();
+				carpet.setType(Material.MOSS_CARPET, false);
+				runner.structure.placed.add(carpet);
+			}
+			for (int on = 0; on < 4; on++) {
+				runner.put(lane, a + on, course.rise, l);
+			}
+			return new Route(runner.at(lane, -RUN_UP * course.dx, startY, -RUN_UP * course.dz),
+					runner.at(lane, a + 3, course.rise, l), ownRow);
 		});
-		var paths = new ArrayList<PathResult>();
-		for (var search : searches) {
-			paths.add(search.get(10, TimeUnit.SECONDS));
-		}
 		for (int i = 0; i < LANES.length; i++) {
-			var takeOff = at(structure, LANES[i], 0, 0, 0).getBlock();
-			var landing = at(structure, LANES[i], a, course.rise, l).getBlock();
+			var takeOff = runner.at(LANES[i], 0, 0, 0).getBlock();
+			var landing = runner.at(LANES[i], a, course.rise, l).getBlock();
 			var points = paths.get(i).getPoints().stream().map(Location::getBlock).toList();
 			if (!paths.get(i).canReachFinalPoint() || !points.contains(takeOff)
 					|| points.indexOf(landing) != points.indexOf(takeOff) + 1) {
@@ -208,58 +139,12 @@ class HopInATurnIT {
 				return;
 			}
 		}
-		for (int first = 0; first < STRIDES; first += LANES.length) {
-			var drives = new ArrayList<Drive>();
-			int from = first;
-			PaperServer.onMain(() -> {
-				for (int i = 0; i < LANES.length; i++) {
-					var player = bots.get(i).player();
-					double back = -RUN_UP + (from + i) * SPRINT_STRIDE / STRIDES;
-					player.teleport(at(structure, LANES[i], back * course.dx, startY, back * course.dz));
-					player.setVelocity(new Vector());
-					player.setFoodLevel(20);
-				}
-				return null;
-			});
-			PaperServer.awaitTicks(10);
-			PaperServer.onMain(() -> {
-				for (int i = 0; i < LANES.length; i++) {
-					var walker = new PathWalker(bots.get(i).body());
-					walker.setPace(course.pace);
-					walker.follow(paths.get(i));
-					var drive = new Drive(bots.get(i), walker);
-					drives.add(drive);
-					Bukkit.getPluginManager().registerEvents(drive, PaperServer.plugin());
-				}
-				return null;
-			});
-			try {
-				PaperServer.awaitUntil(() -> drives.stream().allMatch(Drive::finished), WATCH_TICKS + 100);
-			} finally {
-				BotDriver.stop(drives);
-			}
-			for (int i = 0; i < LANES.length; i++) {
-				var drive = drives.get(i);
-				var origin = at(structure, LANES[i], 0, 0, 0);
-				double lowest = drive.locations.stream().mapToDouble(Location::getY).min().orElse(0) - FEET_Y;
-				if (drive.walker.getStatus() != WalkStatus.ARRIVED || lowest < Math.min(startY, course.rise) - 0.01) {
-					failures.add(course + ", start " + (from + i) + ": " + drive.walker.getStatus()
-							+ drive.locations.stream().map(at -> at.subtract(origin))
-									.map(at -> String.format("%.2f %.2f %.2f", at.getX(), at.getY(), at.getZ()))
-									.toList());
-				}
+		for (var drive : runner.walk(paths, course.pace, 0,
+				(lane, back) -> runner.at(lane, back * course.dx, startY, back * course.dz))) {
+			if (drive.walker.getStatus() != WalkStatus.ARRIVED
+					|| drive.lowest() < Math.min(startY, course.rise) - 0.01) {
+				failures.add(course + ", start " + drive.start + ": " + drive.walker.getStatus() + drive.track());
 			}
 		}
-	}
-
-	private static Location at(Structure structure, int lane, double a, double y, double l) {
-		return new Location(structure.world, structure.cx + a + 0.5, FEET_Y + y, structure.cz + lane + l + 0.5, 0, 0);
-	}
-
-	/** Puts a floor under a body {@code y} above the take-off's feet level. */
-	private static void put(Structure structure, int lane, int a, double y, int l) {
-		var block = at(structure, lane, a, Math.ceil(y) - 1, l).getBlock();
-		block.setType(y == Math.rint(y) ? Material.STONE : Material.STONE_SLAB, false);
-		structure.placed.add(block);
 	}
 }
