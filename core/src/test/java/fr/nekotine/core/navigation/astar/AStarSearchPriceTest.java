@@ -1,5 +1,6 @@
 package fr.nekotine.core.navigation.astar;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,8 +12,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The prices of the lanes {@code PathFinderIT} builds out of real blocks, where
- * no other test of the search prices them. The server test checks the points
- * and the moves only.
+ * no other test of the search prices them, and the measures every price is
+ * built from. The server test checks the points and the moves only.
  */
 class AStarSearchPriceTest extends AStarSearchFixture {
 
@@ -22,6 +23,37 @@ class AStarSearchPriceTest extends AStarSearchFixture {
 	}
 
 	private static final double BANK_CLIMB = SwimReach.EXIT_STAND_TICKS * AStarSearch.TICK;
+
+	/**
+	 * The other price tests follow these constants, so a wrong one would go unseen
+	 * there. A value that changes here is a new measurement of the game, never a
+	 * refactor: measure it again before editing this table.
+	 */
+	@Test
+	void thePricesAreBuiltFromTheMeasuredValues() {
+		// SPEEDS, in blocks per tick; sneaking is a share of walking
+		assertEquals(0.2158, AStarSearch.WALK_SPEED, "WALK_SPEED");
+		assertEquals(0.2806, AStarSearch.SPRINT_SPEED, "SPRINT_SPEED");
+		assertEquals(0.36, AStarSearch.CHAIN_SPEED, "CHAIN_SPEED");
+		assertEquals(0.3, AStarSearch.SNEAK_SPEED, "SNEAK_SPEED");
+		assertEquals(0.1176, AStarSearch.CLIMB_UP_SPEED, "CLIMB_UP_SPEED");
+		assertEquals(0.15, AStarSearch.CLIMB_DOWN_SPEED, "CLIMB_DOWN_SPEED");
+		assertEquals(0.098, SwimReach.SURFACE_SPEED, "SURFACE_SPEED");
+		assertEquals(0.195, SwimReach.SWIM_SPEED, "SWIM_SPEED");
+		assertEquals(0.108, SwimReach.WADE_SPEED, "WADE_SPEED");
+		assertEquals(0.217, SwimReach.WADE_FAST_SPEED, "WADE_FAST_SPEED");
+		// TICKS
+		assertEquals(11, AStarSearch.HOP_TICKS, "HOP_TICKS");
+		assertEquals(8, AStarSearch.RISE_TICKS, "RISE_TICKS");
+		assertEquals(3, AStarSearch.CAPPED_TICKS, "CAPPED_TICKS");
+		assertEquals(2, AStarSearch.CLIMB_RUN_UP_TICKS, "CLIMB_RUN_UP_TICKS");
+		assertEquals(64, SwimReach.EXIT_STAND_TICKS, "EXIT_STAND_TICKS");
+		assertArrayEquals(new double[]{13, 14, 16}, AStarSearch.FALL_TICKS, "FALL_TICKS");
+		assertArrayEquals(new double[]{13, 15, 17, 18, 20, 21, 22, 23, 24, 25, 26, 26, 27, 28, 29, 30},
+				AStarSearch.DROP_TICKS, "DROP_TICKS");
+		// The price of one tick
+		assertEquals(0.2158, AStarSearch.TICK, "TICK");
+	}
 
 	@Test
 	void theRiseFromThePoolsFloorToItsSurfaceIsFree() {
