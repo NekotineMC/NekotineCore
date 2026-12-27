@@ -137,8 +137,8 @@ public final class ParkourReach {
 	/**
 	 * How thick the plate of an open trapdoor or iron door stands against its
 	 * cell's face, in blocks: 3/16 of the cell ({@code BlockModel}'s
-	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by {@code ParkourReachIT}'s
-	 * W5M collision reads).
+	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by the shapes
+	 * {@code ParkourReachIT.measureLeafTakeoffs} reads).
 	 */
 	public static final double PLATE = 0.1875;
 
@@ -147,10 +147,10 @@ public final class ParkourReach {
 	 * leaving point back from where a full block leaves it, in blocks: a full block
 	 * carries the box to {@link #EDGE} past its far face, a near-edge plate only to
 	 * its panel's far side plus that margin, {@code 1 - PLATE} earlier
-	 * ({@code ParkourReachIT}'s W5M runs: near take-off centres 0.38 to 0.49 in the
-	 * cell, full blocks and far plates 1.23 to 1.3, the far plate's tenth inside
-	 * the law's margin and so kept whole). A far or side plate therefore charge
-	 * nothing more and shift the walker's seam no earlier.
+	 * ({@code ParkourReachIT.measureLeafTakeoffs}: near take-off centres 0.38 to
+	 * 0.49 in the cell, full blocks and far plates 1.23 to 1.3, the far plate's
+	 * tenth inside the law's margin and so kept whole). A far or side plate
+	 * therefore charge nothing more and shift the walker's seam no earlier.
 	 */
 	public static final double NEAR_TAKE_OFF_BACK = 1 - PLATE;
 
@@ -299,14 +299,17 @@ public final class ParkourReach {
 	}
 
 	/**
+	 * How much of the arc's fall a raised landing takes off: the body meets it
+	 * before the arc is done falling.
+	 *
+	 * @param apex
+	 *            how far above the floor it leaves the arc rises, in blocks
 	 * @param lip
 	 *            the world y of the top of the landing's floor
 	 * @param floor
 	 *            the world y of the top of the floor the jump leaves
-	 * @return how far of its fall to the apex the landing takes back off the
-	 *         flight: a landing raised over the floor is reached before the arc is
-	 *         done falling, and one below it, or an apex a ceiling cut shorter than
-	 *         the rise, has nothing to take off
+	 * @return how far the landing stands above the floor left, in blocks, at most
+	 *         {@code apex}; 0 for a landing level with it or lower
 	 */
 	public static double shelf(double apex, double lip, double floor) {
 		return Math.min(apex, Math.max(0, lip - floor));
@@ -474,9 +477,9 @@ public final class ParkourReach {
 	/**
 	 * Whether a capped arc, judged from the walker's press seam, still reaches the
 	 * landing. A full apex is no head-hitter and needs no second word:
-	 * {@link #reaches} already carries it. Below the free apex, the arc spends its
-	 * ticks, and only {@link #seamCarry} of them are left to the flight once the
-	 * body has run the seam out past its cell's centre.
+	 * {@link #reaches} already carries it. Below the free apex, the body is in the
+	 * air for fewer ticks, so it flies less far, and it has already run
+	 * {@link #GAP_TAKEOFF} of the way on the take-off's ground.
 	 *
 	 * @param paceReach
 	 *            the pace's carry at its full apex, {@link #REACH} or
@@ -508,13 +511,12 @@ public final class ParkourReach {
 	 * <p>
 	 * The box leaves the ground at the press seam, {@link #GAP_TAKEOFF} past its
 	 * cell's centre, and runs the rest of {@code charged} along the line at the
-	 * pace's airborne rate (the free arc's {@code paceReach} over its
-	 * {@link #SEAM_MAX} ticks). The arc returns to the landing's top
-	 * {@link #riseTicks} ticks up and {@link #fallTicks} down from its capped apex.
-	 * If the lip arrives after the arc has dropped below it, the body grazes the
-	 * column's face and falls - the Secretariat's (2,-1) window corner, which the
-	 * {@code win-25} rows measured missing its ledge by three hundredths of a
-	 * block.
+	 * pace's airborne rate (the free arc's {@code paceReach} over the ticks of that
+	 * arc). The arc is back at the landing's top once it has risen to its capped
+	 * apex and fallen from there. If the lip arrives after the arc has dropped
+	 * below it, the body grazes the column's face and falls - the Secretariat's
+	 * (2,-1) window corner, which the {@code win-25} rows measured missing its
+	 * ledge by three hundredths of a block.
 	 * </p>
 	 *
 	 * @param paceReach

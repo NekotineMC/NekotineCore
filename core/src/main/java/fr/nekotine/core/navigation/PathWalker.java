@@ -2118,7 +2118,8 @@ public final class PathWalker {
 				var point = track.at(i);
 				if (point.sneak() || point.climb() || hasDoor(point)) {
 					end = i - 1;
-					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
+					jump = i > cursor
+							&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
 				}
 			}
 			var world = track.world();
@@ -2825,8 +2826,8 @@ public final class PathWalker {
 				double length = Math.hypot(dx, dz);
 
 				// The seam: a plate nailed to the edge the body comes from ends a stride
-				// before a full block does (ParkourReachIT's W5M runs: take-off centres 0.38
-				// to 0.49 in the cell, where a full block leaves at 1.3)
+				// before a full block does (ParkourReachIT.measureLeafTakeoffs: take-off
+				// centres 0.38 to 0.49 in the cell, where a full block leaves at 1.3)
 				double seam = GAP_TAKEOFF;
 				var takeOffPlate = behind.plate();
 				double acrossPlate = takeOffPlate == null ? 0 : takeOffPlate.acrossX() ? dx : dz;

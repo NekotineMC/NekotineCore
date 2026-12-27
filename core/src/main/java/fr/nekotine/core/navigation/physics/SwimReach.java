@@ -152,9 +152,10 @@ public final class SwimReach {
 	 * feet at or above bank top minus 0.6, not minus this kick. Every working first
 	 * kick measured was under that gate: 0.99 below it at the {@code +1.0} banks,
 	 * 0.64 below at the {@code +1.5} slabs, and 0.365 below in the pond, where the
-	 * floor stops the sink short ({@link #EXIT_DIP}). A sprinted float that only
-	 * rides the wall parks just under the probe gate and never kicks: it arms the
-	 * exit and kicks like the walked rounds, from a dip at +1.0
+	 * floor stops the sink short ({@link #EXIT_DIP}). A sprinted float that rides
+	 * the wall and does nothing else parks just under the probe gate, and no kick
+	 * comes. So the walker arms the exit there too: the body dips first, at the
+	 * {@code +1.0} bank, and then kicks like the walked rounds
 	 * ({@link #BANK_RISE_MAX}). Against a +2.0 bank even the kick chain fails: the
 	 * walked tries peak 0.11–0.19 under the bank top and the exit ends STUCK
 	 * ({@link #EXIT_TRIES}).
@@ -174,18 +175,16 @@ public final class SwimReach {
 
 	/**
 	 * The top edge of the same band: {@code SURFACE/FASTEST} rode to exactly 0.375
-	 * and never above, and so did each {@code BANK_*} round measured riding the
-	 * wall unclimbed — those wall-rides read lower, depending on their sink phase,
-	 * never higher. The band is the whole story of a dry-head float — feet between
-	 * 0.221 and 0.375 of the top water block, head dry, air at {@link #AIR_MAX}
-	 * forever, the swim pose never engaging — and from inside the band both paces
-	 * climb every bank up to the rise maximum, from every bob phase: the walked
-	 * body with the exit's dip-and-rise, the sprinted body with the same manoeuvre
-	 * or, at the earliest phase, on momentum ({@link #BANK_RISE_MAX}). Each pace
-	 * rides one edge: walked at the bottom, sprinted at the top. The edges are
-	 * bit-reproducible across rounds when the start phase is pinned (the gates
-	 * below); un-pinned starts settle anywhere between them, so a search may count
-	 * on the band, never on where in it.
+	 * and never above. The band is the whole story of a dry-head float — feet
+	 * between 0.221 and 0.375 of the top water block, head dry, air at
+	 * {@link #AIR_MAX} forever, the swim pose never engaging — and from inside the
+	 * band both paces climb every bank up to the rise maximum, from every bob
+	 * phase: the walked body with the exit's dip-and-rise, the sprinted body with
+	 * the same manoeuvre or, at the earliest phase, on momentum
+	 * ({@link #BANK_RISE_MAX}). Each pace rides one edge: walked at the bottom,
+	 * sprinted at the top. The edges are bit-reproducible across rounds when the
+	 * start phase is pinned (the gates below); un-pinned starts settle anywhere
+	 * between them, so a search may count on the band, never on where in it.
 	 */
 	public static final double FLOAT_HIGH = 0.375;
 
@@ -260,8 +259,8 @@ public final class SwimReach {
 	 * other half to breathe on.
 	 *
 	 * <p>
-	 * And the reach of the world the search reads: a default finder
-	 * ({@code AStarPathFinder.DEFAULT_MARGIN}) sees only 16 blocks above the higher
+	 * And the reach of the world the search reads: a default finder sees only its
+	 * margin, 16 blocks ({@code AStarPathFinder.DEFAULT_MARGIN}), above the higher
 	 * of the start and goal, and a surface cell's head stands one block above its
 	 * feet, so a rise of more than 15 levels could never see its surface: the cap
 	 * below is that, the tighter of the two. It assumes the default finder; one
@@ -269,6 +268,13 @@ public final class SwimReach {
 	 * it can reach shrinks to match — a rise that would land above that finder's
 	 * shorter snapshot sees its cells as blocked (never a surface) and is left
 	 * unreachable, never routed to a half-read pool.
+	 *
+	 * <p>
+	 * If that default margin changes, the 15 below has to be looked at again: it is
+	 * the margin less one. A smaller margin needs a smaller cap, and a test fails
+	 * until it has one. A larger one allows a higher cap, up to the 19 of the
+	 * breath, and nothing fails: raising it changes which deep water a search
+	 * enters, and when the walker swims up for air.
 	 */
 	public static final int MAX_RISE = Math.min((int) (RISE_WALK_SPEED * AIR_MAX / AIR_LOSS_PER_TICK / 2), 15);
 

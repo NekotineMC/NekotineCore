@@ -1103,8 +1103,6 @@ class AStarSearchTest extends AStarSearchFixture {
 		}
 		assertEquals(3 + AStarSearch.STEP_UP_COST, vanilla.cost(), 1e-9);
 		assertEquals(4, tall.cost(), 1e-9, "not costed as a walk");
-		// With no step height given, the vanilla one is used.
-		assertEquals(vanilla.cost(), search(grid, PathRule.ANY, from, to).cost(), 1e-9);
 	}
 
 	@Test

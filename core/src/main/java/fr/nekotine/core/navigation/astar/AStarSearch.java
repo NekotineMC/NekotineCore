@@ -1921,9 +1921,9 @@ final class AStarSearch {
 
 	/**
 	 * Whether {@link PathWalker} would chain sprint-jumps along (dx, dz) from
-	 * there: open, level ground for {@link ParkourReach#SPRINT_JUMP_STRETCH} blocks,
-	 * the sides of a diagonal included. Read from the ground, not from the route
-	 * that led there.
+	 * there: open, level ground for {@link ParkourReach#SPRINT_JUMP_STRETCH}
+	 * blocks, the sides of a diagonal included. Read from the ground, not from the
+	 * route that led there.
 	 */
 	private boolean chained(int x, int y, int z, int dx, int dz) {
 		if (!chains) {
