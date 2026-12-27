@@ -4,6 +4,7 @@ import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotState;
 import fr.nekotine.core.bot.BotWipe;
 import fr.nekotine.core.navigation.Body;
+import fr.nekotine.core.navigation.MovementKeys;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -111,21 +112,7 @@ public final class BotBody implements Bot {
 	private boolean removed;
 
 	// Controls, applied by the next apply step.
-	private boolean forward;
-
-	private boolean backward;
-
-	private boolean left;
-
-	private boolean right;
-
-	private boolean jump;
-
-	private boolean sneak;
-
-	private boolean sprint;
-
-	private Float heading;
+	private MovementKeys movement = MovementKeys.NONE;
 
 	private float lookYaw;
 
@@ -245,94 +232,97 @@ public final class BotBody implements Bot {
 	}
 
 	@Override
+	public void setMovement(MovementKeys keys) {
+		requireMainThread();
+		movement = Objects.requireNonNull(keys, "keys");
+	}
+
+	@Override
 	public void setForward(boolean forward) {
 		requireMainThread();
-		this.forward = forward;
+		movement = movement.withForward(forward);
 	}
 
 	@Override
 	public boolean isForward() {
-		return forward;
+		return movement.forward();
 	}
 
 	@Override
 	public void setBackward(boolean backward) {
 		requireMainThread();
-		this.backward = backward;
+		movement = movement.withBackward(backward);
 	}
 
 	@Override
 	public boolean isBackward() {
-		return backward;
+		return movement.backward();
 	}
 
 	@Override
 	public void setLeft(boolean left) {
 		requireMainThread();
-		this.left = left;
+		movement = movement.withLeft(left);
 	}
 
 	@Override
 	public boolean isLeft() {
-		return left;
+		return movement.left();
 	}
 
 	@Override
 	public void setRight(boolean right) {
 		requireMainThread();
-		this.right = right;
+		movement = movement.withRight(right);
 	}
 
 	@Override
 	public boolean isRight() {
-		return right;
+		return movement.right();
 	}
 
 	@Override
 	public void setJump(boolean jump) {
 		requireMainThread();
-		this.jump = jump;
+		movement = movement.withJump(jump);
 	}
 
 	@Override
 	public boolean isJump() {
-		return jump;
+		return movement.jump();
 	}
 
 	@Override
 	public void setSneak(boolean sneak) {
 		requireMainThread();
-		this.sneak = sneak;
+		movement = movement.withSneak(sneak);
 	}
 
 	@Override
 	public boolean isSneak() {
-		return sneak;
+		return movement.sneak();
 	}
 
 	@Override
 	public void setSprint(boolean sprint) {
 		requireMainThread();
-		this.sprint = sprint;
+		movement = movement.withSprint(sprint);
 	}
 
 	@Override
 	public boolean isSprint() {
-		return sprint;
+		return movement.sprint();
 	}
 
 	@Override
 	public void setHeading(Float yaw) {
 		requireMainThread();
-		if (yaw != null && !Float.isFinite(yaw)) {
-			throw new IllegalArgumentException(name + " heading must be finite: " + yaw);
-		}
-		this.heading = yaw;
+		movement = movement.withHeading(yaw);
 	}
 
 	@Override
 	public Float getHeading() {
-		return heading;
+		return movement.heading();
 	}
 
 	@Override
@@ -532,14 +522,7 @@ public final class BotBody implements Bot {
 	 */
 	public void fail() {
 		state = BotState.FAILED;
-		forward = false;
-		backward = false;
-		left = false;
-		right = false;
-		jump = false;
-		sneak = false;
-		sprint = false;
-		heading = null;
+		movement = MovementKeys.NONE;
 		oneShots.clear();
 		port.clear();
 	}
@@ -595,7 +578,10 @@ public final class BotBody implements Bot {
 		// The death screen releases a client's keys, and closing it presses those still
 		// held. Paper keeps the last input across a respawn: without the release, a
 		// held sneak would be no change to it, and the respawned bot would stand.
-		var input = handle.isAlive() ? new Input(forward, backward, left, right, jump, sneak, sprint) : Input.EMPTY;
+		var input = handle.isAlive()
+				? new Input(movement.forward(), movement.backward(), movement.left(), movement.right(), movement.jump(),
+						movement.sneak(), movement.sprint())
+				: Input.EMPTY;
 		boolean sprintChanged = input.sprint() != sentInput.sprint();
 		if (!input.equals(sentInput)) {
 			sentInput = input;
@@ -630,6 +616,7 @@ public final class BotBody implements Bot {
 		}
 		// Knockback and setVelocity, as the client takes them before its tick.
 		handle.setClientVelocity(connection.takeVelocity(handle.clientVelocity()));
+		var heading = movement.heading();
 		var target = handle.simulate(input, heading != null ? heading : lookYaw, lookPitch);
 		var move = new ServerboundMovePlayerPacket.PosRot(target, lookYaw, lookPitch, handle.clientOnGround(),
 				handle.clientHorizontalCollision());

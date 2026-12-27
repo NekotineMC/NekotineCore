@@ -13,7 +13,6 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,60 +33,14 @@ abstract class PathWalkerFixture {
 
 	/** Holds the movement keys as a bot does, and records every other call. */
 	static final class Recorder implements BodyControls {
-		final Map<String, Object> keys = new LinkedHashMap<>();
+		MovementKeys keys = MovementKeys.NONE;
 		final List<String> calls = new ArrayList<>();
 		boolean keysWritten;
 
-		Recorder() {
-			keys.put("heading", null);
-			for (var key : List.of("forward", "backward", "left", "right", "jump", "sneak", "sprint")) {
-				keys.put(key, false);
-			}
-		}
-
-		private void hold(String key, Object value) {
-			keys.put(key, value);
+		@Override
+		public void setMovement(MovementKeys held) {
+			keys = held;
 			keysWritten = true;
-		}
-
-		@Override
-		public void setForward(boolean forward) {
-			hold("forward", forward);
-		}
-
-		@Override
-		public void setBackward(boolean backward) {
-			hold("backward", backward);
-		}
-
-		@Override
-		public void setLeft(boolean left) {
-			hold("left", left);
-		}
-
-		@Override
-		public void setRight(boolean right) {
-			hold("right", right);
-		}
-
-		@Override
-		public void setJump(boolean jump) {
-			hold("jump", jump);
-		}
-
-		@Override
-		public void setSneak(boolean sneak) {
-			hold("sneak", sneak);
-		}
-
-		@Override
-		public void setSprint(boolean sprint) {
-			hold("sprint", sprint);
-		}
-
-		@Override
-		public void setHeading(Float yaw) {
-			hold("heading", yaw);
 		}
 
 		@Override
@@ -182,7 +135,10 @@ abstract class PathWalkerFixture {
 			arbiter.applyTo(recorder);
 			var applied = new ArrayList<String>();
 			if (recorder.keysWritten) {
-				recorder.keys.forEach((key, value) -> applied.add(key + " " + value));
+				var keys = recorder.keys;
+				applied.addAll(List.of("heading " + keys.heading(), "forward " + keys.forward(),
+						"backward " + keys.backward(), "left " + keys.left(), "right " + keys.right(),
+						"jump " + keys.jump(), "sneak " + keys.sneak(), "sprint " + keys.sprint()));
 			}
 			applied.addAll(recorder.calls);
 			return applied;

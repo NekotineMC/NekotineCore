@@ -142,54 +142,10 @@ public final class ControlArbiter {
 		}
 
 		@Override
-		public void setForward(boolean forward) {
+		public void setMovement(MovementKeys keys) {
 			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setForward(forward));
-		}
-
-		@Override
-		public void setBackward(boolean backward) {
-			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setBackward(backward));
-		}
-
-		@Override
-		public void setLeft(boolean left) {
-			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setLeft(left));
-		}
-
-		@Override
-		public void setRight(boolean right) {
-			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setRight(right));
-		}
-
-		@Override
-		public void setJump(boolean jump) {
-			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setJump(jump));
-		}
-
-		@Override
-		public void setSneak(boolean sneak) {
-			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setSneak(sneak));
-		}
-
-		@Override
-		public void setSprint(boolean sprint) {
-			threadCheck.run();
-			record(Group.MOVEMENT, s -> s.setSprint(sprint));
-		}
-
-		@Override
-		public void setHeading(Float yaw) {
-			threadCheck.run();
-			if (yaw != null && !Float.isFinite(yaw)) {
-				throw new IllegalArgumentException(name + " heading must be finite: " + yaw);
-			}
-			record(Group.MOVEMENT, s -> s.setHeading(yaw));
+			Objects.requireNonNull(keys, "keys");
+			record(Group.MOVEMENT, s -> s.setMovement(keys));
 		}
 
 		@Override
