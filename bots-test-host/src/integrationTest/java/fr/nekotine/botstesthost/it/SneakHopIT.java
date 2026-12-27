@@ -327,8 +327,7 @@ class SneakHopIT {
 			for (int first = 0; first < courses.size(); first += bots.size()) {
 				var batch = courses.subList(first, Math.min(courses.size(), first + bots.size()));
 				PaperServer.onMain(() -> {
-					structure.placed.forEach(b -> b.setType(Material.AIR, false));
-					structure.placed.clear();
+					structure.wipe();
 					for (int i = 0; i < batch.size(); i++) {
 						build(structure, origin(structure, i), batch.get(i));
 					}

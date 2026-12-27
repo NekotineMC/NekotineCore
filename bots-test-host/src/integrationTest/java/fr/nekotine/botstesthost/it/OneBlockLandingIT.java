@@ -166,14 +166,11 @@ class OneBlockLandingIT {
 			};
 			return new Route(runner.at(lane, -RUN_UP, startY, 0), goal, PathRule.ANY);
 		});
-		for (var drive : runner.walk(paths, course.pace, REST_TICKS,
-				(lane, back) -> runner.at(lane, back, startY, 0))) {
-			if (!drive.path.canReachFinalPoint() || drive.walker.getStatus() != WalkStatus.ARRIVED
-					|| drive.lowest() < Math.min(0, course.rise) - 0.01 - (course.after == After.LOWER_FLOOR ? 1 : 0)
-					|| course.after.compareTo(After.FLOOR) >= 0 && drive.braked) {
-				failures.add(course + ", start " + drive.start + ": " + drive.walker.getStatus()
-						+ (drive.braked ? ", braked, " : ", ") + drive.track());
-			}
+		double lowest = Math.min(0, course.rise) - 0.01 - (course.after == After.LOWER_FLOOR ? 1 : 0);
+		for (var failure : runner.walk(paths, course.pace, REST_TICKS, (lane, back) -> runner.at(lane, back, startY, 0),
+				drive -> drive.path.canReachFinalPoint() && drive.walker.getStatus() == WalkStatus.ARRIVED
+						&& drive.lowest() >= lowest && (course.after.compareTo(After.FLOOR) < 0 || !drive.braked))) {
+			failures.add(course + ", " + failure);
 		}
 	}
 }
