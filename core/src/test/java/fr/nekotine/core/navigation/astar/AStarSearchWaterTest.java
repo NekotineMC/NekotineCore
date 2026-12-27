@@ -683,6 +683,12 @@ class AStarSearchWaterTest extends AStarSearchFixture {
 	}
 
 	@Test
+	void aDefaultSearchSeesTheSurfaceOfTheDeepestRise() {
+		// The head of a body at the surface is one block above its feet
+		assertTrue(SwimReach.MAX_RISE + 1 <= AStarPathFinder.DEFAULT_MARGIN);
+	}
+
+	@Test
 	void aStartAtTheSurfaceWithinMaxRiseRisesOutButADeeperOneIsStranded() {
 		// The rise is capped at MAX_RISE (Story 7.17's package S3). A shaft whose
 		// surface

@@ -17,7 +17,7 @@ import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.util.BoundingBox;
 
 /**
- * What one block is to a player-sized body, as {@link AStarPathFinder} reads
+ * What one block is to a player-sized body, as {@code AStarPathFinder} reads
  * it: the same model for other navigation code (the
  * {@link fr.nekotine.core.navigation.PathWalker} checks its straight lines with
  * it), so both agree on what a floor is. Thread-safe.
@@ -125,7 +125,7 @@ public final class BlockModel {
 		/**
 		 * The body passes through, but only through its free faces (an open trapdoor, a
 		 * ladder, an iron door); no floor of its own, though the top edge of a plate a
-		 * body stands beside holds one (see {@link AStarSearch}).
+		 * body stands beside holds one (see {@code AStarSearch}).
 		 */
 		EDGE,
 
@@ -154,7 +154,7 @@ public final class BlockModel {
 		 * neither a floor nor passable, but a column a jump may pass over, since a body
 		 * flies through it and lands on the far side; a bot never lands in it. Lava, a
 		 * bubble column and the other hazards stay {@link #BLOCKED}: a body does not
-		 * survive the crossing. Kept last: {@link Cell} and {@link AStarSearch}'s
+		 * survive the crossing. Kept last: {@code Cell} and {@code AStarSearch}'s
 		 * packed cell hold eight values, the grid reads eight kinds.
 		 */
 		LIQUID
@@ -555,7 +555,7 @@ public final class BlockModel {
 	 * The faces a body in a climbable block can press into to climb it: it climbs
 	 * while it holds forward toward one of them, and stands on nothing else.
 	 * Scaffolding presses none (a body there only descends while sneaking, see
-	 * {@link CellGrid#climbable}), and a vine hanging with no horizontal face has
+	 * {@code CellGrid.climbable}), and a vine hanging with no horizontal face has
 	 * none to press.
 	 *
 	 * @param data

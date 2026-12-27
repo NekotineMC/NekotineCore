@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.astar.ParkourReach;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -549,7 +550,7 @@ class PathWalkerTest extends PathWalkerFixture {
 
 	@Test
 	void noSprintJumpWithinReachOfTheStretchEnd() {
-		body.at(0.5, 0, 12.5 - PathWalker.SPRINT_JUMP_REACH + 0.1);
+		body.at(0.5, 0, 12.5 - ParkourReach.SPRINT_JUMP_REACH + 0.1);
 		var walker = fastest(straight(12));
 		walker.tick();
 		assertEquals(walking(0f, false, true), movement(body.applied()), "jumped within reach of the end");
@@ -1277,7 +1278,7 @@ class PathWalkerTest extends PathWalkerFixture {
 		walker.tick();
 		assertEquals(walking(yawTo(12, 5), true, true), movement(body.applied()), "no sprint-jump on the line");
 		// Within reach of the line's end: sprint, no jump.
-		alongRoomLine(13 - PathWalker.SPRINT_JUMP_REACH + 0.1, 0);
+		alongRoomLine(13 - ParkourReach.SPRINT_JUMP_REACH + 0.1, 0);
 		walker.tick();
 		assertEquals(walking(yawTo(12, 5), false, true), movement(body.applied()), "jumped near the line's end");
 		// A ceiling at feet + 2 over a swept column: no jump.

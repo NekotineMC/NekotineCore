@@ -97,6 +97,15 @@ public final class ParkourReach {
 	public static final double CLIMB_EXIT_MAX_DROP = 2;
 
 	/**
+	 * How much of a straight stretch has to be left to sprint-jump along it, in
+	 * blocks: one sprint-jump (about 3.7 to 4 blocks, measured on a bot in
+	 * {@code PathWalkerIT}) plus a stride to settle.
+	 * {@link fr.nekotine.core.navigation.PathWalker} jumps while this much is left,
+	 * and the search costs a stretch as sprint-jumped from the same length on.
+	 */
+	public static final double SPRINT_JUMP_REACH = 5.0;
+
+	/**
 	 * How far a capped apex brings the feet below the ceiling that caps it, in
 	 * blocks: the body's own height, which is all a jump has to pass under a
 	 * ceiling with ({@code ParkourReachIT}: a block 2 above the feet capped the
@@ -303,7 +312,7 @@ public final class ParkourReach {
 	 *         done falling, and one below it, or an apex a ceiling cut shorter than
 	 *         the rise, has nothing to take off
 	 */
-	static double shelf(double apex, double lip, double floor) {
+	public static double shelf(double apex, double lip, double floor) {
 		return Math.min(apex, Math.max(0, lip - floor));
 	}
 
@@ -322,8 +331,10 @@ public final class ParkourReach {
 	 *            ceiling
 	 * @param rise
 	 *            how far above that floor the landing's top is
+	 * @return whether a tick of the arc brings the body down onto the landing,
+	 *         under its ceiling
 	 */
-	static boolean comesDownUnder(double apex, double ceiling, double rise) {
+	public static boolean comesDownUnder(double apex, double ceiling, double rise) {
 		if (rise <= EPSILON || ceiling + EPSILON >= apex) {
 			return true;
 		}
@@ -483,7 +494,7 @@ public final class ParkourReach {
 	 *            the distance the body must fly, {@link #charged}
 	 * @return whether the seam leaves the capped arc far enough to land
 	 */
-	static boolean seamReaches(double paceReach, double apex, double shelf, double charged) {
+	public static boolean seamReaches(double paceReach, double apex, double shelf, double charged) {
 		if (!capped(apex)) {
 			return true;
 		}
@@ -523,7 +534,7 @@ public final class ParkourReach {
 	 *            {@link #charged}
 	 * @return whether the arc is still high enough at the lip to land on it
 	 */
-	static boolean arcCoversLip(double paceReach, double apex, double shelf, double charged) {
+	public static boolean arcCoversLip(double paceReach, double apex, double shelf, double charged) {
 		if (!capped(apex) || shelf <= EPSILON) {
 			return true;
 		}
@@ -577,7 +588,7 @@ public final class ParkourReach {
 	 * @return whether the landing's top stays {@link #LANDING_MARGIN} below the
 	 *         apex
 	 */
-	static boolean lands(double apex, double lip, double floor) {
+	public static boolean lands(double apex, double lip, double floor) {
 		return lip <= floor + apex - LANDING_MARGIN + EPSILON;
 	}
 }

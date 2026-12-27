@@ -160,14 +160,6 @@ public final class PathWalker {
 	public static final double STEP_REACH = 1.2;
 
 	/**
-	 * How far, horizontally, from a stretch's last point the body must stand to
-	 * sprint-jump, in blocks: one sprint-jump (about 3.7 to 4 blocks, measured on a
-	 * bot in {@code PathWalkerIT}) plus a stride to settle. The search costs a
-	 * stretch as sprint-jumped from the same length on.
-	 */
-	public static final double SPRINT_JUMP_REACH = 5.0;
-
-	/**
 	 * How far from a stretch's line the body may stand to sprint-jump, in blocks:
 	 * with half the body's width (0.3), its box stays inside the stretch's columns.
 	 */
@@ -2036,7 +2028,7 @@ public final class PathWalker {
 		if (!jump && pace == Pace.FASTEST && canSprint() && onGround && line.onLevel(level, along)
 				&& line.offset(x, z) <= LINE_TOLERANCE) {
 			double stop = line.stretchEnd(level);
-			jump = stop - along >= SPRINT_JUMP_REACH;
+			jump = stop - along >= ParkourReach.SPRINT_JUMP_REACH;
 			for (int i = 0; jump && i < line.columns(); i++) {
 				// A column past a walked rise stands higher than the body
 				int head = Math.max(level, line.columnLevel(i)) + 2;
@@ -2120,12 +2112,13 @@ public final class PathWalker {
 			// Off the line from the last point's aim, which a post shifts off its centre
 			double offset = Math.abs((location.getX() - behind.aimX()) * dz - (location.getZ() - behind.aimZ()) * dx)
 					/ Math.hypot(dx, dz);
-			jump = offset <= LINE_TOLERANCE && track.at(end).horizontalDistanceTo(location) >= SPRINT_JUMP_REACH;
+			jump = offset <= LINE_TOLERANCE
+					&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_REACH;
 			for (int i = first; jump && i <= end; i++) {
 				var point = track.at(i);
 				if (point.sneak() || point.climb() || hasDoor(point)) {
 					end = i - 1;
-					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= SPRINT_JUMP_REACH;
+					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_REACH;
 				}
 			}
 			var world = track.world();

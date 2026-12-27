@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
  * closes Story 7.16's review T25 — the material, tag and shape decision, with
  * no server.
  */
-class BlockModelTest {
+public class BlockModelTest {
 
 	@Test
 	void scaffoldingIsReadByItsBottomAndItsWater() {
@@ -134,26 +134,27 @@ class BlockModelTest {
 		return box(x1 / 16.0, y1 / 16.0, z1 / 16.0, x2 / 16.0, y2 / 16.0, z2 / 16.0);
 	}
 
-	static final List<BoundingBox> FULL = List.of(box(0, 0, 0, 1, 1, 1));
+	public static final List<BoundingBox> FULL = List.of(box(0, 0, 0, 1, 1, 1));
 
-	static final List<BoundingBox> BOTTOM_SLAB = List.of(box(0, 0, 0, 1, 0.5, 1));
+	public static final List<BoundingBox> BOTTOM_SLAB = List.of(box(0, 0, 0, 1, 0.5, 1));
 
 	/** Stairs facing north: the bottom half, and the upper half on the north. */
 	static final List<BoundingBox> STAIRS = List.of(box(0, 0, 0, 1, 0.5, 1), box(0, 0.5, 0, 1, 1, 0.5));
 
-	static final List<BoundingBox> CLOSED_BOTTOM_TRAPDOOR = List.of(sixteenths(0, 0, 0, 16, 3, 16));
+	public static final List<BoundingBox> CLOSED_BOTTOM_TRAPDOOR = List.of(sixteenths(0, 0, 0, 16, 3, 16));
 
 	/** An open trapdoor hinged on the block's west face. */
-	static final List<BoundingBox> OPEN_TRAPDOOR_WEST = List.of(sixteenths(0, 0, 0, 3, 16, 16));
+	public static final List<BoundingBox> OPEN_TRAPDOOR_WEST = List.of(sixteenths(0, 0, 0, 3, 16, 16));
 
-	static final List<BoundingBox> END_ROD = List.of(sixteenths(6, 0, 6, 10, 16, 10));
+	public static final List<BoundingBox> END_ROD = List.of(sixteenths(6, 0, 6, 10, 16, 10));
 
-	static final List<BoundingBox> CHAIN = List.of(sixteenths(6, 0, 6, 10, 16, 10).expand(-0.5 / 16, 0, -0.5 / 16));
+	public static final List<BoundingBox> CHAIN = List
+			.of(sixteenths(6, 0, 6, 10, 16, 10).expand(-0.5 / 16, 0, -0.5 / 16));
 
-	static final List<BoundingBox> STANDING_LANTERN = List.of(sixteenths(5, 0, 5, 11, 7, 11),
+	public static final List<BoundingBox> STANDING_LANTERN = List.of(sixteenths(5, 0, 5, 11, 7, 11),
 			sixteenths(6, 7, 6, 10, 9, 10));
 
-	static final List<BoundingBox> PANE_POST = List.of(sixteenths(7, 0, 7, 9, 16, 9));
+	public static final List<BoundingBox> PANE_POST = List.of(sixteenths(7, 0, 7, 9, 16, 9));
 
 	/** An unconnected copper bar: the pane post's 2/16 square, full height. */
 	static final List<BoundingBox> COPPER_BARS = List.of(sixteenths(7, 0, 7, 9, 16, 9));
@@ -168,21 +169,21 @@ class BlockModelTest {
 	static final List<BoundingBox> ROD_EAST = List.of(sixteenths(0, 6, 6, 16, 10, 10));
 
 	/** A closed door's leaf, on the block's north face. */
-	static final List<BoundingBox> DOOR_NORTH = List.of(sixteenths(0, 0, 0, 16, 16, 3));
+	public static final List<BoundingBox> DOOR_NORTH = List.of(sixteenths(0, 0, 0, 16, 16, 3));
 
 	/** An open door's leaf, on the block's east face. */
-	static final List<BoundingBox> DOOR_EAST = List.of(sixteenths(13, 0, 0, 16, 16, 16));
+	public static final List<BoundingBox> DOOR_EAST = List.of(sixteenths(13, 0, 0, 16, 16, 16));
 
 	/** A cauldron: a bottom 4 pixels high, and 2-pixel rims up to the top. */
 	static final List<BoundingBox> CAULDRON = List.of(sixteenths(0, 0, 0, 16, 4, 16), sixteenths(0, 4, 0, 2, 16, 16),
 			sixteenths(14, 4, 0, 16, 16, 16), sixteenths(2, 4, 0, 14, 16, 2), sixteenths(2, 4, 14, 14, 16, 16));
 
-	static final List<BoundingBox> TOP_SLAB = List.of(box(0, 0.5, 0, 1, 1, 1));
+	public static final List<BoundingBox> TOP_SLAB = List.of(box(0, 0.5, 0, 1, 1, 1));
 
-	static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(sixteenths(0, 13, 0, 16, 16, 16));
+	public static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(sixteenths(0, 13, 0, 16, 16, 16));
 
 	/** A box 0.4 above the block's bottom: 1.4 blocks of room over a full floor. */
-	static final List<BoundingBox> LOW_CEILING = List.of(box(0, 0.4, 0, 1, 1, 1));
+	public static final List<BoundingBox> LOW_CEILING = List.of(box(0, 0.4, 0, 1, 1, 1));
 
 	static final List<BoundingBox> FENCE_POST = List.of(sixteenths(6, 0, 6, 10, 24, 10));
 

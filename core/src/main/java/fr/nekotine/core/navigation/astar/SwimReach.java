@@ -273,18 +273,17 @@ public final class SwimReach {
 	 * other half to breathe on.
 	 *
 	 * <p>
-	 * And the reach of the world the search reads: a default finder sees only
-	 * {@link AStarPathFinder#DEFAULT_MARGIN} (16) blocks above the higher of the
-	 * start and goal (see {@link AStarPathFinder#find}), and a surface cell's head
-	 * stands one block above its feet, so a rise of more than 15 levels could never
-	 * see its surface: the cap below is that, the tighter of the two. It assumes
-	 * the default finder; one built with a smaller {@code margin} reads less of the
-	 * world, so the surface it can reach shrinks to match — a rise that would land
-	 * above that finder's shorter snapshot sees its cells as blocked (never a
-	 * surface) and is left unreachable, never routed to a half-read pool.
+	 * And the reach of the world the search reads: a default finder
+	 * ({@code AStarPathFinder.DEFAULT_MARGIN}) sees only 16 blocks above the higher
+	 * of the start and goal, and a surface cell's head stands one block above its
+	 * feet, so a rise of more than 15 levels could never see its surface: the cap
+	 * below is that, the tighter of the two. It assumes the default finder; one
+	 * built with a smaller {@code margin} reads less of the world, so the surface
+	 * it can reach shrinks to match — a rise that would land above that finder's
+	 * shorter snapshot sees its cells as blocked (never a surface) and is left
+	 * unreachable, never routed to a half-read pool.
 	 */
-	public static final int MAX_RISE = Math.min((int) (RISE_WALK_SPEED * AIR_MAX / AIR_LOSS_PER_TICK / 2),
-			AStarPathFinder.DEFAULT_MARGIN - 1);
+	public static final int MAX_RISE = Math.min((int) (RISE_WALK_SPEED * AIR_MAX / AIR_LOSS_PER_TICK / 2), 15);
 
 	/**
 	 * How far below a bank's track point the walker dips its feet before it rides
