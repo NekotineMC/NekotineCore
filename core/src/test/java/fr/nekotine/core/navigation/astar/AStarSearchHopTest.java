@@ -677,22 +677,27 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	}
 
 	@Test
-	void noHopThreeOutAndUpUnderASlab() {
+	void noHopThreeOutAndUpUnderASlabOntoALandingWithNothingBehindIt() {
+		var slab = BlockModelTest.TOP_SLAB;
 		for (var pane : new boolean[]{false, true}) {
-			assertEquals(List.of(), parkourJumps(hopUpUnder(BlockModelTest.TOP_SLAB, 2, pane)),
-					"beside a pane: " + pane);
-			assertEquals(List.of(1), parkourJumps(hopUpUnder(BlockModelTest.TOP_SLAB, 1, pane)), "two out");
-			assertEquals(List.of(1), parkourJumps(hopUpUnder(CLOSED_TOP_TRAPDOOR, 2, pane)), "a higher ceiling");
+			assertEquals(List.of(), parkourJumps(hopUpUnder(slab, 2, pane, false)), "beside a pane: " + pane);
+			assertEquals(List.of(1), parkourJumps(hopUpUnder(slab, 1, pane, false)), "two out");
+			assertEquals(List.of(1), parkourJumps(hopUpUnder(CLOSED_TOP_TRAPDOOR, 2, pane, false)), "more to rise");
+			assertEquals(List.of(1), parkourJumps(hopUpUnder(slab, 2, pane, true)), "a floor behind");
 		}
 	}
 
 	private static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(new BoundingBox(0, 13 / 16.0, 0, 1, 1, 1));
 
 	/** Over {@code gap} columns, onto a closed trapdoor 3/16 up. */
-	private static AStarSearch.Result hopUpUnder(List<BoundingBox> ceiling, int gap, boolean besidePane) {
+	private static AStarSearch.Result hopUpUnder(List<BoundingBox> ceiling, int gap, boolean besidePane,
+			boolean floorBehind) {
 		var landing = new Point(0, 2, 3 + gap);
 		var trapdoor = List.of(new BoundingBox(0, 0, 0, 1, 3 / 16.0, 1));
 		var grid = headHitter(gap, 2, ceiling).shape(trapdoor, 0, 1, landing.z());
+		if (!floorBehind) {
+			grid.set(Cell.OPEN, 0, 0, landing.z() + 1, 0, 0, landing.z() + 1);
+		}
 		if (besidePane) {
 			grid.post(0, 2, landing.z(), PANE_EW).post(0, 3, landing.z(), PANE_EW);
 		}

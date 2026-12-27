@@ -1249,10 +1249,11 @@ final class AStarSearch {
 			if (!ParkourReach.comesDownUnder(rise, ceiling, raised) || apex <= 0) {
 				continue;
 			}
-			// A slab at the landing's head level leaves the jump 0.70 to rise: 0 of 440
-			// starts landed three blocks out and 1/16 to 1/4 up, beside posts or not. A
-			// closed trapdoor there leaves 1.0125, and some land
-			if (n == 2 && raised > EPSILON && rise <= 0.7 + EPSILON) {
+			// A slab at the landing's head level leaves the jump 0.70 to rise. Three blocks
+			// out and 1/16 to 1/4 up, with nothing behind the landing, 0 of 495 starts
+			// landed, beside posts or not. With a floor behind it some do, and under a
+			// closed trapdoor, which leaves 1.0125
+			if (n == 2 && raised > EPSILON && rise <= 0.7 + EPSILON && columnOpen(lx + dx, lz + dz, ly - 2, ly + 1)) {
 				continue;
 			}
 			int highest = rise < ParkourReach.APEX - EPSILON ? y + 1 : y + 2;
