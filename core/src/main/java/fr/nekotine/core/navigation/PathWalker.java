@@ -2614,22 +2614,39 @@ public final class PathWalker {
 			zs[i] = point.getBlockZ();
 		}
 
-		// PARKOUR HOPS, as the path describes them, and LEAPS: more than one block
-		// along one axis, or a parkour hop off both, which only the hint tells from
-		// a diagonal walk
+		// THE MOVES. A hinted path names them, and only this section asks it. A plain
+		// path, like a vanilla mob's, is its points alone: its leaps, sneaks and climbs
+		// are found from the points and the blocks, on a hinted path too. A parkour hop
+		// is not: without a hint, a point off both axes is a diagonal walk
 		var hinted = path instanceof HintedPathResult h ? h : null;
 		var hops = new Hop[n];
 		var leaps = new boolean[n];
-		for (int i = 1; i < n; i++) {
-			if (hinted != null && hinted.getMove(i) == PathMove.PARKOUR) {
+		var sneaks = new boolean[n];
+		var climbs = new boolean[n];
+		for (int i = 0; i < n; i++) {
+			int x = xs[i];
+			int y = ys[i];
+			int z = zs[i];
+			var move = hinted == null ? null : hinted.getMove(i);
+			// Only a sneaking body fits under a floor at its head.
+			sneaks[i] = move == PathMove.SNEAK || clearance.read(world, x, y + 1, z).kind() == Kind.FLOOR;
+			if (i == 0) {
+				continue;
+			}
+			if (move == PathMove.PARKOUR) {
 				hops[i] = hinted.getHop(i);
 				if (hops[i] == null) {
 					throw new UndescribedHop(i);
 				}
 			}
-			int dx = Math.abs(xs[i] - xs[i - 1]);
-			int dz = Math.abs(zs[i] - zs[i - 1]);
+			int dx = Math.abs(x - xs[i - 1]);
+			int dz = Math.abs(z - zs[i - 1]);
 			leaps[i] = (dx == 0) != (dz == 0) && Math.max(dx, dz) > 1 || hops[i] != null && dx != 0 && dz != 0;
+			int from = ys[i - 1];
+			climbs[i] = move == PathMove.CLIMB || dx == 0 && dz == 0 && Math.abs(y - from) == 1
+					&& (clearance.climbable(world, x, y, z) || clearance.climbable(world, x, from, z)
+							|| clearance.scaffolding(world, x, y, z) || clearance.scaffolding(world, x, from, z)
+							|| clearance.scaffolding(world, x, Math.min(y, from) - 1, z));
 		}
 
 		// POINTS ON A LEAF: the plate of an open trapdoor or iron door is the only
@@ -2795,15 +2812,7 @@ public final class PathWalker {
 			int y = ys[i];
 			int z = zs[i];
 			var behind = i == 0 ? null : read.get(i - 1);
-			var move = hinted == null ? null : hinted.getMove(i);
-			// Only a sneaking body fits under a floor at its head.
-			boolean sneak = move == PathMove.SNEAK || clearance.read(world, x, y + 1, z).kind() == Kind.FLOOR;
-			boolean climb = behind != null && (move == PathMove.CLIMB || x == behind.x() && z == behind.z()
-					&& Math.abs(y - behind.y()) == 1
-					&& (clearance.climbable(world, x, y, z) || clearance.climbable(world, x, behind.y(), z)
-							|| clearance.scaffolding(world, x, y, z) || clearance.scaffolding(world, x, behind.y(), z)
-							|| clearance.scaffolding(world, x, Math.min(y, behind.y()) - 1, z)));
-			boolean drop = behind != null && y < behind.y() && !climb;
+			boolean drop = behind != null && y < behind.y() && !climbs[i];
 			var plate = plateBands[i] == null
 					? null
 					: new Plate(plateBands[i].acrossX(), plateBands[i].from(), plateBands[i].to(), !aimTakenOver[i]);
@@ -2852,7 +2861,7 @@ public final class PathWalker {
 				}
 				leap = new Leap(x != behind.x() && z != behind.z(), seam, pillar);
 			}
-			read.add(new Point(x, y, z, aimX, aimZ, bands[i], plate, sneak, climb, drop, hops[i], leap));
+			read.add(new Point(x, y, z, aimX, aimZ, bands[i], plate, sneaks[i], climbs[i], drop, hops[i], leap));
 		}
 		return new Track(path, world, List.copyOf(read), path.canReachFinalPoint());
 	}
