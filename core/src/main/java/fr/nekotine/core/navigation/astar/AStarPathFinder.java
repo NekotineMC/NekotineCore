@@ -220,7 +220,7 @@ public final class AStarPathFinder implements PathFinder {
 			Throwable error = null;
 			try {
 				result = new AStarPath(world, AStarSearch.search(view, view, rule, pace, stepHeight, maxDrop,
-						from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), nodeBudget));
+						AStarSearch.WEIGHT, from.toVector(), to.toVector(), nodeBudget));
 			} catch (Throwable t) {
 				error = t;
 				plugin.getLogger().log(Level.WARNING, "path search from " + fx + " " + fy + " " + fz + " to " + tx + " "

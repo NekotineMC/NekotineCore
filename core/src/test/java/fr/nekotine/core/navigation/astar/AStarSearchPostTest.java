@@ -11,6 +11,7 @@ import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.Passage;
 import java.util.List;
 import java.util.Map;
+import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 class AStarSearchPostTest extends AStarSearchFixture {
@@ -309,7 +310,7 @@ class AStarSearchPostTest extends AStarSearchFixture {
 	void aGoalInTheGapBesideAPostEndsOnTheLedge() {
 		// The same position as a goal: the path ends on the ledge, in the post cell the
 		// body leans against.
-		var result = search(voidLedge(), PathRule.ANY, new Point(0, 1, 0), 1.5, 1.0, 1.15);
+		var result = new Search(voidLedge()).between(new Point(0, 1, 0).centre(), new Vector(1.5, 1.0, 1.15));
 		assertTrue(result.reached(), "the gap goal was not reached: " + points(result));
 		assertEquals(List.of(new Point(0, 1, 0), new Point(1, 1, 0)), points(result));
 	}

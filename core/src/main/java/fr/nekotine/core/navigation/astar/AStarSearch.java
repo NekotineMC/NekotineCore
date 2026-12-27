@@ -7,6 +7,7 @@ import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import java.util.Arrays;
+import org.bukkit.util.Vector;
 
 /**
  * A grid A* for a player-sized body over a {@link CellGrid}, with no server and
@@ -373,44 +374,23 @@ final class AStarSearch {
 		cheapest = TICK / Math.max(Math.max(chains ? CHAIN_SPEED : ground, hop), Math.max(swimSpeed, wadeSpeed));
 	}
 
-	/** At {@link Pace#WALK} and {@link AStarPathFinder#VANILLA_STEP_HEIGHT}. */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, int sx, int sy, int sz, int gx, int gy, int gz,
-			int budget) {
-		return search(grid, view, rule, Pace.WALK, sx, sy, sz, gx, gy, gz, budget);
-	}
-
-	/** At {@link AStarPathFinder#VANILLA_STEP_HEIGHT}. */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, int sx, int sy, int sz, int gx,
-			int gy, int gz, int budget) {
-		return search(grid, view, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, sx, sy, sz, gx, gy, gz, budget);
-	}
-
-	/** At {@link #WEIGHT}. */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int sx, int sy,
-			int sz, int gx, int gy, int gz, int budget) {
-		return search(grid, view, rule, pace, stepHeight, WEIGHT, sx, sy, sz, gx, gy, gz, budget);
-	}
-
-	/** With drops of up to {@link #MAX_DROP}. */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
-			int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
-		return search(grid, view, rule, pace, stepHeight, weight, MAX_DROP, sx, sy, sz, gx, gy, gz, budget);
-	}
-
 	/**
-	 * Searches a path from the start to the goal feet block, both settled first
-	 * (see {@link #settle}).
+	 * Searches a path between two positions. Each counts from the block that holds
+	 * it, or, with no floor under that one, from the floor its box stands on beside
+	 * it (see {@link #besideOn}): a body leaning in the gap beside a post starts
+	 * and ends on the ledge it leans back to, not over the void. Both are then
+	 * settled (see {@link #settle}).
 	 *
 	 * @param pace
 	 *            the pace the path is for: which jumps it may take, and the speed
 	 *            its costs are travel times at
 	 * @param stepHeight
 	 *            how high the body walks up without jumping, in blocks
-	 * @param weight
-	 *            see {@link #WEIGHT}; 1 gives the cheapest path
 	 * @param maxDrop
 	 *            the highest drop to walk off: {@link #MAX_DROP}, or
 	 *            {@link #MAX_HARMLESS_DROP} where the world does no fall damage
+	 * @param weight
+	 *            {@link #WEIGHT}, or 1 for the cheapest path
 	 * @param budget
 	 *            how many nodes the search may expand; running out counts as
 	 *            unreachable
@@ -420,54 +400,8 @@ final class AStarSearch {
 	 *             if the rule returns a negative or non-finite cost, or a
 	 *             {@code null} passage
 	 */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double weight,
-			int maxDrop, int sx, int sy, int sz, int gx, int gy, int gz, int budget) {
-		check(budget, pace, stepHeight);
-		return new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, weight, maxDrop)
-				.answer(pace, sx, sy, sz, gx, gy, gz, budget);
-	}
-
-	/** At {@link Pace#WALK} and {@link AStarPathFinder#VANILLA_STEP_HEIGHT}. */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, double sx, double sy, double sz, double gx,
-			double gy, double gz, int budget) {
-		return search(grid, view, rule, Pace.WALK, AStarPathFinder.VANILLA_STEP_HEIGHT, sx, sy, sz, gx, gy, gz, budget);
-	}
-
-	/** With drops of up to {@link #MAX_DROP}. */
-	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, double sx,
-			double sy, double sz, double gx, double gy, double gz, int budget) {
-		return search(grid, view, rule, pace, stepHeight, MAX_DROP, sx, sy, sz, gx, gy, gz, budget);
-	}
-
-	/**
-	 * The same from and to exact positions. One with no floor under its feet block
-	 * counts from the floor its box stands on beside it (see {@link #besideOn}): a
-	 * body leaning in the gap beside a post starts and ends on the ledge it leans
-	 * back to, not over the void.
-	 */
 	static Result search(CellGrid grid, BlockView view, PathRule rule, Pace pace, double stepHeight, int maxDrop,
-			double sx, double sy, double sz, double gx, double gy, double gz, int budget) {
-		check(budget, pace, stepHeight);
-		var search = new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, WEIGHT, maxDrop);
-		int[] start = search.stoodOn(sx, sy, sz);
-		int[] goal = search.stoodOn(gx, gy, gz);
-		var result = search.answer(pace, start[0], start[1], start[2], goal[0], goal[1], goal[2], budget);
-		// Deeper drops are searched twice when the goal is not reached (see answer)
-		int searches = maxDrop == MAX_DROP ? 1 : 2;
-		if (result.reached() || result.expanded() > searches) {
-			return result;
-		}
-		// No move leaves the start: a body whose centre came to rest in the cell of
-		// a pane stands on the floor beside it
-		int[] beside = search.besideOn(sx, sy, sz);
-		if (Arrays.equals(beside, start)) {
-			return result;
-		}
-		return new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, WEIGHT, maxDrop)
-				.answer(pace, beside[0], beside[1], beside[2], goal[0], goal[1], goal[2], budget);
-	}
-
-	private static void check(int budget, Pace pace, double stepHeight) {
+			double weight, Vector from, Vector to, int budget) {
 		if (budget < 1) {
 			throw new IllegalArgumentException("node budget must be at least 1, got " + budget);
 		}
@@ -477,6 +411,23 @@ final class AStarSearch {
 		if (!(stepHeight >= 0) || Double.isInfinite(stepHeight)) {
 			throw new IllegalArgumentException("step height must be finite and >= 0, got " + stepHeight);
 		}
+		var search = new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, weight, maxDrop);
+		int[] start = search.stoodOn(from.getX(), from.getY(), from.getZ());
+		int[] goal = search.stoodOn(to.getX(), to.getY(), to.getZ());
+		var result = search.answer(pace, start[0], start[1], start[2], goal[0], goal[1], goal[2], budget);
+		// Deeper drops are searched twice when the goal is not reached (see answer)
+		int searches = maxDrop == MAX_DROP ? 1 : 2;
+		if (result.reached() || result.expanded() > searches) {
+			return result;
+		}
+		// No move leaves the start: a body whose centre came to rest in the cell of
+		// a pane stands on the floor beside it
+		int[] beside = search.besideOn(from.getX(), from.getY(), from.getZ());
+		if (Arrays.equals(beside, start)) {
+			return result;
+		}
+		return new AStarSearch(new PassageGrid(grid, view, rule), view, rule, pace, stepHeight, weight, maxDrop)
+				.answer(pace, beside[0], beside[1], beside[2], goal[0], goal[1], goal[2], budget);
 	}
 
 	/**

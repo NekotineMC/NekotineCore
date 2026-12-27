@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
+import org.bukkit.util.Vector;
 
 /**
  * The hand-built cell grids the search is tested on, and the costs and checks
@@ -245,28 +246,114 @@ abstract class AStarSearchFixture {
 	}
 
 	record Point(int x, int y, int z) {
+
+		/** Where a body stands in the block, clear of its neighbours. */
+		Vector centre() {
+			return new Vector(x + 0.5, y, z + 0.5);
+		}
 	}
 
-	static AStarSearch.Result search(CellGrid grid, PathRule rule, Point from, Point to, int budget) {
-		return AStarSearch.search(grid, NO_BLOCKS, rule, from.x, from.y, from.z, to.x, to.y, to.z, budget);
+	/**
+	 * A search of a test: what it does not set is at the default, which is what
+	 * shipped code asks for, but for the pace.
+	 */
+	static final class Search {
+		private final CellGrid grid;
+		private BlockView view = NO_BLOCKS;
+		private PathRule rule = PathRule.ANY;
+		private Pace pace = Pace.WALK;
+		private double stepHeight = AStarPathFinder.VANILLA_STEP_HEIGHT;
+		private int maxDrop = AStarSearch.MAX_DROP;
+		private double weight = AStarSearch.WEIGHT;
+		private int budget = BUDGET;
+
+		Search(CellGrid grid) {
+			this.grid = grid;
+		}
+
+		Search view(BlockView view) {
+			this.view = view;
+			return this;
+		}
+
+		Search rule(PathRule rule) {
+			this.rule = rule;
+			return this;
+		}
+
+		Search pace(Pace pace) {
+			this.pace = pace;
+			return this;
+		}
+
+		Search stepHeight(double stepHeight) {
+			this.stepHeight = stepHeight;
+			return this;
+		}
+
+		Search maxDrop(int maxDrop) {
+			this.maxDrop = maxDrop;
+			return this;
+		}
+
+		/** At 1, the path is the cheapest. */
+		Search weight(double weight) {
+			this.weight = weight;
+			return this;
+		}
+
+		Search budget(int budget) {
+			this.budget = budget;
+			return this;
+		}
+
+		AStarSearch.Result between(Vector from, Vector to) {
+			return AStarSearch.search(grid, view, rule, pace, stepHeight, maxDrop, weight, from, to, budget);
+		}
+
+		AStarSearch.Result between(Point from, Point to) {
+			return between(from.centre(), to.centre());
+		}
 	}
 
 	static AStarSearch.Result search(CellGrid grid, PathRule rule, Point from, Point to) {
-		return search(grid, rule, from, to, BUDGET);
+		return new Search(grid).rule(rule).between(from, to);
+	}
+
+	static AStarSearch.Result search(CellGrid grid, PathRule rule, Point from, Point to, int budget) {
+		return new Search(grid).rule(rule).budget(budget).between(from, to);
 	}
 
 	static AStarSearch.Result search(CellGrid grid, BlockView view, PathRule rule, Point from, Point to) {
-		return AStarSearch.search(grid, view, rule, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
+		return new Search(grid).view(view).rule(rule).between(from, to);
 	}
 
 	/** Searches from an exact start position. */
 	static AStarSearch.Result search(CellGrid grid, PathRule rule, double sx, double sy, double sz, Point to) {
-		return AStarSearch.search(grid, NO_BLOCKS, rule, sx, sy, sz, to.x, to.y, to.z, BUDGET);
+		return new Search(grid).rule(rule).between(new Vector(sx, sy, sz), to.centre());
 	}
 
-	/** Searches to an exact goal position. */
-	static AStarSearch.Result search(CellGrid grid, PathRule rule, Point from, double gx, double gy, double gz) {
-		return AStarSearch.search(grid, NO_BLOCKS, rule, from.x, from.y, from.z, gx, gy, gz, BUDGET);
+	static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to) {
+		return new Search(grid).rule(rule).pace(pace).between(from, to);
+	}
+
+	static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to, double weight) {
+		return new Search(grid).rule(rule).pace(pace).weight(weight).between(from, to);
+	}
+
+	/**
+	 * The cheapest path (weight 1) that walks off drops of up to {@code maxDrop}.
+	 */
+	static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, int maxDrop, Point from, Point to) {
+		return new Search(grid).rule(rule).pace(pace).maxDrop(maxDrop).weight(1).between(from, to);
+	}
+
+	static AStarSearch.Result search(CellGrid grid, Pace pace, double stepHeight, Point from, Point to) {
+		return new Search(grid).pace(pace).stepHeight(stepHeight).between(from, to);
+	}
+
+	static AStarSearch.Result search(CellGrid grid, double stepHeight, Point from, Point to) {
+		return new Search(grid).stepHeight(stepHeight).between(from, to);
 	}
 
 	static List<Point> points(AStarSearch.Result result) {
@@ -329,20 +416,6 @@ abstract class AStarSearchFixture {
 
 	static final Point DROP_TO = new Point(1, 1, 1);
 
-	static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to) {
-		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, from.x, from.y, from.z, to.x, to.y, to.z, BUDGET);
-	}
-
-	/**
-	 * The same search at an explicit heuristic {@code weight} (the reference
-	 * optimum is weight 1), so a test reads a different weight off one search
-	 * without mutating shared state.
-	 */
-	static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, Point from, Point to, double weight) {
-		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, weight, from.x,
-				from.y, from.z, to.x, to.y, to.z, BUDGET);
-	}
-
 	/** The indexes of the gap jumps of a path. */
 	static List<Integer> gapJumps(AStarSearch.Result result) {
 		var jumps = new ArrayList<Integer>();
@@ -368,15 +441,6 @@ abstract class AStarSearchFixture {
 	static final Point GAP_GOAL = new Point(0, 1, 12);
 
 	static final Point TAKE_OFF = new Point(0, 1, 2);
-
-	static AStarSearch.Result search(CellGrid grid, Pace pace, double stepHeight, Point from, Point to) {
-		return AStarSearch.search(grid, NO_BLOCKS, PathRule.ANY, pace, stepHeight, from.x, from.y, from.z, to.x, to.y,
-				to.z, BUDGET);
-	}
-
-	static AStarSearch.Result search(CellGrid grid, double stepHeight, Point from, Point to) {
-		return search(grid, Pace.WALK, stepHeight, from, to);
-	}
 
 	/**
 	 * Asserts every move into or out of the cell at {@code p} is straight, and
@@ -577,11 +641,5 @@ abstract class AStarSearchFixture {
 		double dx = Math.abs(to.x - from.x);
 		double dz = Math.abs(to.z - from.z);
 		return (Math.max(dx, dz) + (AStarSearch.DIAGONAL_COST - 1) * Math.min(dx, dz)) * cheapest;
-	}
-
-	/** The exact search (weight 1) walking off drops of up to {@code maxDrop}. */
-	static AStarSearch.Result search(CellGrid grid, PathRule rule, Pace pace, int maxDrop, Point from, Point to) {
-		return AStarSearch.search(grid, NO_BLOCKS, rule, pace, AStarPathFinder.VANILLA_STEP_HEIGHT, 1, maxDrop, from.x,
-				from.y, from.z, to.x, to.y, to.z, BUDGET);
 	}
 }
