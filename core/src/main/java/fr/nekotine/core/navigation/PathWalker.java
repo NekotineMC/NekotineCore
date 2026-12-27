@@ -1948,8 +1948,9 @@ public final class PathWalker {
 		} else if (!onGround && pillar == null) {
 			// ONTO A LANDING WITH NOTHING BEHIND IT: backward on each tick from which
 			// forward, held to the touch-down, would leave the body to coast to rest
-			// further than ARRIVAL_RADIUS past the aim. A shorter hop keeps every key, so
-			// the longest ones lose nothing.
+			// further than ARRIVAL_RADIUS past the aim, or, onto a landing beside posts, to
+			// come down well past them. A shorter hop keeps every key, so the longest ones
+			// lose nothing.
 			var world = track.world();
 			double ux = landing.aimX() - (takeOff.x() + 0.5);
 			double uz = landing.aimZ() - (takeOff.z() + 0.5);
@@ -1979,19 +1980,36 @@ public final class PathWalker {
 				// The rest of the flight, forward held
 				double past = (location.getX() - landing.aimX()) * ux + (location.getZ() - landing.aimZ()) * uz;
 				double step = (location.getX() - previous.getX()) * ux + (location.getZ() - previous.getZ()) * uz;
+				double push = canSprint() ? SPRINT_AIR_PUSH : AIR_PUSH;
+				var band = landing.hop() == null ? null : landing.hop().band();
+				if (band != null) {
+					// Posts stop the body across their band alone: its way there, past the band's
+					// far end, counted as if it flew on through them
+					double across = band.acrossX() ? ux : uz;
+					double toward = Math.signum(across);
+					double at = band.acrossX() ? location.getX() : location.getZ();
+					past = (at - (toward > 0 ? band.to() : band.from())) * toward;
+					step = (at - (band.acrossX() ? previous.getX() : previous.getZ())) * toward;
+					push *= Math.abs(across);
+				}
 				double kept = previousOnGround ? GROUND_KEPT : AIR_KEPT;
 				double height = location.getY();
 				double rise = height - previous.getY();
 				while (height > top) {
 					rise = (rise - GRAVITY) * FALL_KEPT;
 					height += rise;
-					step = step * kept + (canSprint() ? SPRINT_AIR_PUSH : AIR_PUSH);
+					step = step * kept + push;
 					past += step;
 					kept = AIR_KEPT;
 				}
 				// The coast is ordinary ground's: on ice the body still slides off. Its first
-				// tick after the touch-down still slides as in the air.
-				backward = past + step * AIR_KEPT / (1 - GROUND_KEPT) > ARRIVAL_RADIUS;
+				// tick after the touch-down still slides as in the air. Posts stop the coast,
+				// but
+				// a body that would come down a whole width past them meets them too early, and
+				// turns back off the landing.
+				backward = band == null
+						? past + step * AIR_KEPT / (1 - GROUND_KEPT) > ARRIVAL_RADIUS
+						: past > 2 * BODY_HALF_WIDTH;
 				forward = !backward;
 			}
 		}
