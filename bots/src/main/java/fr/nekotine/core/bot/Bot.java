@@ -191,8 +191,8 @@ public interface Bot {
 	void setHeading(Float yaw);
 
 	/**
-	 * @return the movement yaw set by {@link #setHeading}, or {@code null} when the
-	 *         movement follows the look yaw
+	 * @return the movement yaw held, or {@code null} when the movement follows the
+	 *         look yaw
 	 */
 	Float getHeading();
 

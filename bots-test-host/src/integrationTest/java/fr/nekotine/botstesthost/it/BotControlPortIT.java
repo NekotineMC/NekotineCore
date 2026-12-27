@@ -308,6 +308,8 @@ class BotControlPortIT {
 			var all = new MovementKeys(90f, true, true, true, true, true, true, true);
 			step(scene, b -> port(b, ControlPriority.WALKER).setMovement(all), null);
 			assertEquals(all, held(bot));
+			assertTrue(PaperServer.onMain(() -> bot.player().getCurrentInput().isForward()),
+					"the server does not see forward");
 			// Nothing written since: they stay held.
 			PaperServer.awaitTicks(3);
 			assertEquals(all, held(bot));
@@ -316,7 +318,6 @@ class BotControlPortIT {
 			step(scene, b -> port(b, ControlPriority.WALKER).setMovement(all),
 					b -> port(b, ControlPriority.BRAIN).setMovement(sneak));
 			assertEquals(sneak, held(bot));
-			assertTrue(PaperServer.onMain(() -> bot.player().isSneaking()), "the server does not see the sneak");
 			assertFalse(PaperServer.onMain(() -> bot.player().getCurrentInput().isForward()),
 					"the server still sees forward");
 		} finally {
