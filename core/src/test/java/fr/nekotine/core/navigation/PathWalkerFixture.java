@@ -13,6 +13,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,48 +32,62 @@ import org.bukkit.inventory.EquipmentSlot;
  */
 abstract class PathWalkerFixture {
 
-	/** Records every control call it gets, in order. */
+	/** Holds the movement keys as a bot does, and records every other call. */
 	static final class Recorder implements BodyControls {
+		final Map<String, Object> keys = new LinkedHashMap<>();
 		final List<String> calls = new ArrayList<>();
+		boolean keysWritten;
+
+		Recorder() {
+			keys.put("heading", null);
+			for (var key : List.of("forward", "backward", "left", "right", "jump", "sneak", "sprint")) {
+				keys.put(key, false);
+			}
+		}
+
+		private void hold(String key, Object value) {
+			keys.put(key, value);
+			keysWritten = true;
+		}
 
 		@Override
 		public void setForward(boolean forward) {
-			calls.add("forward " + forward);
+			hold("forward", forward);
 		}
 
 		@Override
 		public void setBackward(boolean backward) {
-			calls.add("backward " + backward);
+			hold("backward", backward);
 		}
 
 		@Override
 		public void setLeft(boolean left) {
-			calls.add("left " + left);
+			hold("left", left);
 		}
 
 		@Override
 		public void setRight(boolean right) {
-			calls.add("right " + right);
+			hold("right", right);
 		}
 
 		@Override
 		public void setJump(boolean jump) {
-			calls.add("jump " + jump);
+			hold("jump", jump);
 		}
 
 		@Override
 		public void setSneak(boolean sneak) {
-			calls.add("sneak " + sneak);
+			hold("sneak", sneak);
 		}
 
 		@Override
 		public void setSprint(boolean sprint) {
-			calls.add("sprint " + sprint);
+			hold("sprint", sprint);
 		}
 
 		@Override
 		public void setHeading(Float yaw) {
-			calls.add("heading " + yaw);
+			hold("heading", yaw);
 		}
 
 		@Override
@@ -125,6 +140,7 @@ abstract class PathWalkerFixture {
 	static final class FakeBody implements Body {
 		World world;
 		final ControlArbiter arbiter;
+		final Recorder recorder = new Recorder();
 		double x;
 		double y;
 		double z;
@@ -154,11 +170,22 @@ abstract class PathWalkerFixture {
 			return this;
 		}
 
-		/** @return the writes that won since the last call, in replay order */
+		/**
+		 * Replays the writes that won since the last call.
+		 *
+		 * @return every movement key as it is held now, if one was written, then the
+		 *         other calls in replay order
+		 */
 		List<String> applied() {
-			var recorder = new Recorder();
+			recorder.keysWritten = false;
+			recorder.calls.clear();
 			arbiter.applyTo(recorder);
-			return recorder.calls;
+			var applied = new ArrayList<String>();
+			if (recorder.keysWritten) {
+				recorder.keys.forEach((key, value) -> applied.add(key + " " + value));
+			}
+			applied.addAll(recorder.calls);
+			return applied;
 		}
 
 		@Override
@@ -538,12 +565,12 @@ abstract class PathWalkerFixture {
 		}, rule, pace, new Location(world, fromX, fromY, fromZ), new Location(world, toX, toY, toZ));
 	}
 
-	/** The movement writes of a walking tick heading at {@code yaw}. */
+	/** The keys held after a walking tick heading at {@code yaw}. */
 	static List<String> walking(float yaw, boolean jump) {
 		return walking(yaw, jump, false);
 	}
 
-	/** The movement writes of a walking tick heading at {@code yaw}, at a pace. */
+	/** The keys held after a walking tick heading at {@code yaw}, at a pace. */
 	static List<String> walking(float yaw, boolean jump, boolean sprint) {
 		return List.of("heading " + yaw, "forward true", "backward false", "left false", "right false", "jump " + jump,
 				"sneak false", "sprint " + sprint);
@@ -691,7 +718,7 @@ abstract class PathWalkerFixture {
 		}
 	}
 
-	/** The movement writes of a sneaking tick heading at {@code yaw}. */
+	/** The keys held after a sneaking tick heading at {@code yaw}. */
 	static List<String> sneaking(float yaw) {
 		return List.of("heading " + yaw, "forward true", "backward false", "left false", "right false", "jump false",
 				"sneak true", "sprint false");
