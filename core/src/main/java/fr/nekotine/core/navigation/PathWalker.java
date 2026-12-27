@@ -81,7 +81,8 @@ import org.bukkit.inventory.EquipmentSlot;
  * wall pillar (a <em>neo</em>) or off a ladder, and any other
  * {@link PathMove#CLIMB} or {@link PathMove#SNEAK} point. It says of each hop
  * how far it flies, where it lands beside posts and what it goes round, a
- * {@link Hop}, which the walker does not look for in the blocks.
+ * {@link Hop}, which the walker does not look for in the blocks: a path with a
+ * {@code PARKOUR} point and no {@code Hop} for it is refused.
  *
  * <p>
  * Points are aimed at their block centre, except past a post and on the plate
@@ -1064,8 +1065,10 @@ public final class PathWalker {
 	 * @return the walker's status after this tick
 	 * @throws IllegalStateException
 	 *             if not called on the main thread, or if a searched path has a
-	 *             {@link PathMove#PARKOUR} hop with no {@link Hop}: a walk that
-	 *             needs that path is then {@link WalkStatus#STUCK}
+	 *             {@link PathMove#PARKOUR} hop with no {@link Hop}. A walk that
+	 *             needs that path is then {@link WalkStatus#STUCK}; one that has a
+	 *             path keeps it, and each new search that finds such a path throws
+	 *             again
 	 */
 	public WalkStatus tick() {
 		requireMainThread();
@@ -1669,7 +1672,7 @@ public final class PathWalker {
 		double z = location.getZ() - (track.zs()[from] + 0.5);
 		var pillar = track.pillars()[cursor];
 		if (pillar != null && location.getBlockX() == pillar.openX() && location.getBlockZ() == pillar.openZ()
-				&& Math.abs(z) >= 0.5 + BODY_HALF_WIDTH) {
+				&& Math.abs(pillar.inRow() ? z : x) >= 0.5 + BODY_HALF_WIDTH) {
 			// Round the pillar already, down on the ground beside it: walk the rest.
 			press(location, yawToCursor(location), true, false, swimsUp(location), holdsSprint(), false);
 			return;
@@ -1947,11 +1950,15 @@ public final class PathWalker {
 
 		// THE HEADING
 		float yaw = yawToCursor(location);
-		if (pillar != null && (location.getZ() - Math.max(pillar.z(), pillar.openZ()))
-				* (pillar.openZ() - pillar.z()) <= BODY_HALF_WIDTH) {
+		if (pillar != null) {
 			// Round the pillar, at the open column beside it, until the box is past its
 			// face
-			yaw = yaw(pillar.openX() + 0.5 - location.getX(), pillar.openZ() + 0.5 - location.getZ());
+			double pastFace = pillar.inRow()
+					? (location.getZ() - Math.max(pillar.z(), pillar.openZ())) * (pillar.openZ() - pillar.z())
+					: (location.getX() - Math.max(pillar.x(), pillar.openX())) * (pillar.openX() - pillar.x());
+			if (pastFace <= BODY_HALF_WIDTH) {
+				yaw = yaw(pillar.openX() + 0.5 - location.getX(), pillar.openZ() + 0.5 - location.getZ());
+			}
 		}
 		if (!forward) {
 			// Along the hop's line: aimed at the landing, the heading would turn about as
@@ -2665,8 +2672,9 @@ public final class PathWalker {
 		// is not aimed
 		var bodyAt = body.getLocation();
 		for (int i = 0; i < n; i++) {
-			var landing = hops[i] == null ? null : hops[i].band();
-			if (hops[i] != null && landing == null) {
+			boolean hop = hops[i] != null && isLeap(xs, zs, i, hops);
+			var landing = hop ? hops[i].band() : null;
+			if (hop && landing == null) {
 				continue;
 			}
 			int in = stepAxis(xs, ys, zs, i, i - 1);
@@ -2754,7 +2762,7 @@ public final class PathWalker {
 					gapLo[e] = Math.max(gapLo[e], band[0]);
 					gapHi[e] = Math.min(gapHi[e], band[1]);
 					leaves[e] &= landing == null;
-				} else if (landing != null || hops[e] == null) {
+				} else if (landing != null || hops[e] == null || !isLeap(xs, zs, e, hops)) {
 					// But never the aim of a landing, for the point after it.
 					aimed[e] = true;
 					alongX[e] = along;
@@ -2799,16 +2807,18 @@ public final class PathWalker {
 				seams[i] = Math.min(GAP_TAKEOFF,
 						(end + BlockModel.BODY_HALF_WIDTH - 0.5) * length / Math.abs(acrossPlate) - 0.5);
 			}
-			// Its pillar, where that line runs into it: the box reaches the pillar's column
-			// before it has left its row. Not where the open column is a landing with
-			// posts, whose centre is no aim
+			// Its pillar, where that line runs into it: the box reaches the pillar before
+			// it leaves the pillar's row, or file. Not into a landing with posts, whose
+			// centre is no aim
 			var pillar = hops[i] == null ? null : hops[i].pillar();
 			if (pillar == null || hops[i].band() != null && pillar.openX() == xs[i] && pillar.openZ() == zs[i]) {
 				continue;
 			}
 			double reach = 0.5 + BODY_HALF_WIDTH;
-			double met = (Math.abs(pillar.x() - fromX) - reach) / Math.abs(dx);
-			if (met < 1 && met * Math.abs(dz) < reach) {
+			double met = pillar.inRow()
+					? (Math.abs(pillar.x() - fromX) - reach) / Math.abs(dx)
+					: (Math.abs(pillar.z() - fromZ) - reach) / Math.abs(dz);
+			if (met < 1 && met * Math.abs(pillar.inRow() ? dz : dx) < reach) {
 				pillars[i] = pillar;
 			}
 		}

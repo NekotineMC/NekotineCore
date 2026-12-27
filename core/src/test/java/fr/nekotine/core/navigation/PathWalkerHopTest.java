@@ -13,8 +13,10 @@ import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import fr.nekotine.core.navigation.astar.ParkourReach;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -484,6 +486,57 @@ class PathWalkerHopTest extends PathWalkerFixture {
 		assertSame(first, walker.getPath());
 	}
 
+	@Test
+	void aRefusedPathLeavesTheWalkUnderWay() {
+		var walker = walker();
+		var first = path(0, 0, 0, 0, 0, 1, 0, 0, 2);
+		walker.follow(first);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var before = movement(body.applied());
+		assertThrows(IllegalStateException.class, () -> walker.follow(undescribed()));
+		assertSame(first, walker.getPath());
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertEquals(before, movement(body.applied()));
+	}
+
+	@Test
+	void aNewWalkWhosePathIsRefusedEndsStuckAndDoesNotCarryOnAlongTheOldOne() {
+		var walker = walker();
+		var finder = new ManualFinder();
+		walker.walkTo(new Location(world, 2.5, 0, 3.5), finder, PathRule.ANY);
+		finder.searches.getLast().complete(new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3), Set.of(3)));
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		PathRule another = (view, x, y, z) -> true;
+		walker.rewalkTo(new Location(world, 2.5, 0, 3.5), finder, another);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		finder.searches.getLast().complete(undescribed());
+		body.applied();
+		assertThrows(IllegalStateException.class, walker::tick);
+		assertEquals(WalkStatus.STUCK, walker.getStatus());
+		assertEquals(NEUTRAL, body.applied());
+		assertEquals(WalkStatus.STUCK, walker.tick());
+	}
+
+	@Test
+	void aParkourPointOneBlockOffIsWalkedPastItsPost() {
+		floor(0, 0, 0, 2);
+		posts.put("0 0 1", FENCE);
+		for (var band : new Hop.Band[]{null, new Hop.Band(false, 0.75, 1.075)}) {
+			var hop = new Hop(0.2, ParkourReach.APEX, ParkourReach.TAKE_OFF_BLOCK, band, null);
+			var walker = hopWalker(Pace.WALK, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2), 1, hop));
+			assertEquals(WalkStatus.WALKING, step(walker));
+			assertEquals(yawToAim(FENCE_GAP, 1.5), yaw(movement(body.applied())), 1e-3);
+		}
+	}
+
+	@Test
+	void aHopThatFliesOrRisesNothingIsNoHop() {
+		for (double none : new double[]{0, -1, Double.NaN}) {
+			assertThrows(IllegalArgumentException.class, () -> hop(none, ParkourReach.APEX));
+			assertThrows(IllegalArgumentException.class, () -> hop(1.2, none));
+		}
+	}
+
 	// A hop round a pillar: in the air its heading swings to the column beside the
 	// pillar until the body's box has cleared the pillar's face, then aims at the
 	// landing again.
@@ -876,30 +929,116 @@ class PathWalkerHopTest extends PathWalkerFixture {
 	}
 
 	@Test
-	void aStraightOrUnhintedHopIsNeverASwing() {
-		// Case 8: a straight 2-block leap over a full block has no side to swing to,
-		// and
-		// a diagonal with no hint is never scanned for a neo: both aim at the landing.
-		solid.add("1 0 2");
-		var straight = hopWalker(Pace.WALK, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 2), Set.of(3)));
-		body.at(0.5, 0, 1.5);
-		step(straight);
+	void aDiagonalThatNamesNoPillarIsNeverASwing() {
+		// A wall stands where a pillar would
+		solid.addAll(List.of("1 0 2", "1 1 2"));
+		var points = path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3);
+		for (var path : List.of(points, new Parkour(points, Set.of(3)))) {
+			var walker = hopWalker(Pace.FASTEST, path);
+			body.at(0.5, 0, 1.5);
+			step(walker);
+			body.at(0.5, 0, 2.5);
+			step(walker);
+			body.onGround = false;
+			body.at(1.15, 0.4, 2.85);
+			step(walker);
+			body.at(1.20, 0.5, 2.90);
+			assertEquals(WalkStatus.WALKING, step(walker));
+			assertEquals(headingFrom(1.20, 2.90, 2.5, 3.5), yaw(movement(body.applied())), 0.01);
+			body.onGround = true;
+		}
+	}
+
+	@Test
+	void aNeoOnTheTakeOffsFileSwingsTheSame() {
+		// (0,2) to (1,4) past the pillar (0,3), which no search of the library names: a
+		// hop described by hand. The swing is along x here.
+		solid.add("0 0 3");
+		var walker = hopWalker(Pace.SPRINT, new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 1, 0, 4), 3,
+				roundAPillar(Math.hypot(1, 2), new Hop.Pillar(0, 3, 1, 3))));
 		body.at(0.5, 0, 2.5);
-		step(straight);
+		step(walker);
+		var on = seam(0, 2, 1, 4, 0.35);
+		body.at(on[0], 0, on[1]);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(headingFrom(on[0], on[1], 1.5, 4.5), true, true, movement(body.applied()));
 		body.onGround = false;
-		body.at(1.20, 0.5, 2.50);
-		assertEquals(WalkStatus.WALKING, step(straight));
-		assertKeys(-90, false, false, movement(body.applied()));
-		var unhinted = hopWalker(Pace.FASTEST, path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 3));
-		body.at(0.5, 0, 1.5);
-		step(unhinted);
-		body.at(0.5, 0, 2.5);
-		step(unhinted);
-		body.onGround = false;
-		body.at(1.20, 0.5, 2.90);
-		assertEquals(WalkStatus.WALKING, step(unhinted));
-		assertEquals(headingFrom(1.20, 2.90, 2.5, 3.5), yaw(movement(body.applied())), 0.01,
-				"an unhinted diagonal swung");
+		body.at(0.85, 0.5, 3.10);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		var side = movement(body.applied());
+		assertHopKeys(headingFrom(0.85, 3.10, 1.5, 3.5), false, true, side);
+		assertEquals(-58.40, yaw(side), 0.01, "the side column's heading");
+		// Past the pillar's face (centre x over 1.3): aimed at the landing again.
+		body.at(1.45, 0.5, 3.6);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		assertHopKeys(headingFrom(1.45, 3.6, 1.5, 4.5), false, true, movement(body.applied()));
+	}
+
+	/**
+	 * The heading and the other keys of each tick of a run-up, a flight and a walk
+	 * on the ground beside the pillar, in blocks from the take-off's centre: along
+	 * {@code u}, the way to the pillar, and {@code v}, the way round it. The
+	 * landing is {@code length} along and 1 or 2 across.
+	 */
+	private List<String> roundThePillar(boolean inRow, int su, int sv, int length, int across, int pillarAt) {
+		clearWorld();
+		int px = inRow ? su * pillarAt : 0;
+		int pz = inRow ? 0 : su * pillarAt;
+		solid.addAll(List.of(px + " 0 " + pz, px + " 1 " + pz));
+		int openX = inRow ? px : sv;
+		int openZ = inRow ? sv : pz;
+		int x = inRow ? su * length : sv * across;
+		int z = inRow ? sv * across : su * length;
+		var points = path(inRow ? -su : 0, 0, inRow ? 0 : -su, 0, 0, 0, x, 0, z);
+		var walker = hopWalker(Pace.SPRINT,
+				new Parkour(points, 2, roundAPillar(Math.hypot(length, across), new Hop.Pillar(px, pz, openX, openZ))));
+		var ticks = new ArrayList<String>();
+		for (var at : new double[][]{{-0.5, 0, 0}, {-0.05, 0, 0}, {0.1, 0, 0.05}, {0.24, 0, 0.12}, {0.45, 0.42, 0.25},
+				{0.7, 0.75, 0.45}, {0.9, 1.0, 0.75}, {1.1, 1.17, 0.85}, {1.35, 1.2, 0.95}, {1.6, 1.1, 1}, {0.6, 0, 0.7},
+				{0.6, 0, 0.9}}) {
+			body.onGround = at[1] == 0;
+			if (length == across && body.onGround && at[0] == 0.6) {
+				// Which side of the take-off an equal diagonal leaves by is told along x
+				break;
+			}
+			body.at(0.5 + (inRow ? su * at[0] : sv * at[2]), at[1], 0.5 + (inRow ? sv * at[2] : su * at[0]));
+			var status = step(walker);
+			var keys = movement(body.applied());
+			if (status != WalkStatus.WALKING) {
+				ticks.add(status.toString());
+				break;
+			}
+			double yaw = Math.toRadians(yaw(keys));
+			double headX = -Math.sin(yaw);
+			double headZ = Math.cos(yaw);
+			ticks.add(String.format(Locale.ROOT, "%.3f %.3f %s", su * (inRow ? headX : headZ),
+					sv * (inRow ? headZ : headX), keys.subList(1, keys.size())).replace("-0.000", "0.000"));
+		}
+		return ticks;
+	}
+
+	@Test
+	void aPillarIsSwungRoundTheSameOnEitherAxisAndEitherWay() {
+		// Round it, and past one the line misses
+		for (var hop : new int[][]{{2, 1, 1}, {1, 1, 1}, {3, 1, 1}, {3, 1, 2}, {2, 2, 2}}) {
+			var expected = roundThePillar(true, 1, 1, hop[0], hop[1], hop[2]);
+			for (int su : new int[]{1, -1}) {
+				for (int sv : new int[]{1, -1}) {
+					for (boolean inRow : new boolean[]{true, false}) {
+						assertEquals(expected, roundThePillar(inRow, su, sv, hop[0], hop[1], hop[2]),
+								"in the row " + inRow + ", signs " + su + " " + sv);
+					}
+				}
+			}
+		}
+	}
+
+	@Test
+	void aHopPastAPillarInTheFileItsLineMissesIsNotSwung() {
+		floor(0, 0, 0, 2);
+		var past = new Parkour(path(0, 0, 0, 0, 0, 1, 0, 0, 2, 2, 0, 4), 3,
+				roundAPillar(Math.hypot(2, 2), new Hop.Pillar(0, 4, 1, 4)));
+		assertAimedInTheAir(past, 1.2, 3.6, 2.5, 4.5);
 	}
 
 	@Test
