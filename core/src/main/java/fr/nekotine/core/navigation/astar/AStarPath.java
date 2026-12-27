@@ -46,21 +46,6 @@ final class AStarPath implements HintedPathResult, SearchStats {
 	}
 
 	@Override
-	public double parkourCharged(int index) {
-		return hops[index] == null ? 0 : hops[index].charged();
-	}
-
-	@Override
-	public double parkourApex(int index) {
-		return hops[index] == null ? 0 : hops[index].apex();
-	}
-
-	@Override
-	public int parkourTakeOff(int index) {
-		return hops[index] == null ? 0 : hops[index].takeOff();
-	}
-
-	@Override
 	public List<Location> getPoints() {
 		return points.stream().map(Location::clone).toList();
 	}
