@@ -1,5 +1,8 @@
 package fr.nekotine.core.navigation;
 
+import static fr.nekotine.core.util.MathUtil.pitch;
+import static fr.nekotine.core.util.MathUtil.yaw;
+
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.physics.BlockModel;
 import fr.nekotine.core.navigation.physics.BlockModel.Kind;
@@ -365,7 +368,7 @@ public final class PathWalker {
 	private static final double LOWEST_EDGE = 0.1;
 
 	/** Half the body's width, a hair less so a box flush with a block skips it. */
-	private static final double BODY_HALF_WIDTH = 0.3 - 1e-6;
+	private static final double BODY_HALF_WIDTH = BlockModel.BODY_HALF_WIDTH - 1e-6;
 
 	/** How far off a cell's centre a body's box is still inside the cell. */
 	private static final double CELL_CENTRE_EDGE = 0.5 - BODY_HALF_WIDTH;
@@ -1628,8 +1631,7 @@ public final class PathWalker {
 		double dz = bank.z() + 0.5 - z;
 		float yaw = yaw(dx, dz);
 		writeMovement(yaw, true, exitRising, exitRising && body.canSprint(), false, false);
-		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(Math.hypot(dx, dz), 1e-6))) + 0f;
-		controls.setLook(yaw, Math.clamp(pitch, -90f, 90f));
+		controls.setLook(yaw, pitch(dy, Math.hypot(dx, dz)));
 		return Exit.KEYS;
 	}
 
@@ -2147,9 +2149,7 @@ public final class PathWalker {
 		var next = track.at(cursor);
 		boolean gasping = breathless();
 		writeMovement(yaw, forward, jump || gasping, sprint && !gasping, sneak, backward);
-		double dy = next.y() - location.getY();
-		double horizontal = Math.max(next.horizontalDistanceTo(location), 1e-6);
-		controls.setLook(yaw, Math.clamp((float) -Math.toDegrees(Math.atan2(dy, horizontal)) + 0f, -90f, 90f));
+		controls.setLook(yaw, pitch(next.y() - location.getY(), next.horizontalDistanceTo(location)));
 	}
 
 	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint, boolean sneak,
@@ -2207,11 +2207,6 @@ public final class PathWalker {
 		return next.horizontalDistanceTo(location) > 1e-6
 				? yaw(next.aimX() - location.getX(), next.aimZ() - location.getZ())
 				: body.getLookYaw();
-	}
-
-	private static float yaw(double dx, double dz) {
-		// + 0f turns -0.0 into 0.0
-		return (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f;
 	}
 
 	/** Whether the body can sprint, at a pace that does. */

@@ -35,8 +35,8 @@ import java.util.Arrays;
  */
 final class PathLine {
 
-	/** Half the body's width (0.3) plus a margin: the swept box's half-width. */
-	static final double HALF_WIDTH = 0.3 + PathWalker.LINE_MARGIN;
+	/** Half the body's width plus a margin: the swept box's half-width. */
+	static final double HALF_WIDTH = BlockModel.BODY_HALF_WIDTH + PathWalker.LINE_MARGIN;
 
 	/**
 	 * The furthest before a rise, along the line, the body may jump it, in blocks.
