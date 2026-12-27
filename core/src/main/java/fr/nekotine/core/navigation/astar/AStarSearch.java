@@ -1245,7 +1245,15 @@ final class AStarSearch {
 				ceiling = Math.min(ceiling, ceilingRise(lx, y, lz, floor));
 			}
 			double apex = Math.min(rise, ceiling);
-			if (!ParkourReach.comesDownUnder(rise, ceiling, ly - 1 + grid.high(lx, ly - 1, lz) - floor) || apex <= 0) {
+			double raised = ly - 1 + grid.high(lx, ly - 1, lz) - floor;
+			if (!ParkourReach.comesDownUnder(rise, ceiling, raised) || apex <= 0) {
+				continue;
+			}
+			// With the 0.70 a slab at the landing's head level leaves the jump to rise, 0
+			// of
+			// 440 bots landed three blocks out and 1/16 to 1/4 up, beside posts or not.
+			// With the 1.0125 of a closed trapdoor there, some did
+			if (n == 2 && raised > EPSILON && rise <= 0.7 + EPSILON) {
 				continue;
 			}
 			int highest = rise < ParkourReach.APEX - EPSILON ? y + 1 : y + 2;

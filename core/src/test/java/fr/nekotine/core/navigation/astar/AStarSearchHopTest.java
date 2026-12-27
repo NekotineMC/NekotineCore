@@ -673,6 +673,29 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	}
 
 	@Test
+	void noHopThreeOutAndUpUnderASlab() {
+		for (var pane : new boolean[]{false, true}) {
+			assertEquals(List.of(), parkourJumps(hopUpUnder(BlockModelTest.TOP_SLAB, 2, pane)),
+					"beside a pane: " + pane);
+			assertEquals(List.of(1), parkourJumps(hopUpUnder(BlockModelTest.TOP_SLAB, 1, pane)), "two out");
+			assertEquals(List.of(1), parkourJumps(hopUpUnder(CLOSED_TOP_TRAPDOOR, 2, pane)), "a higher ceiling");
+		}
+	}
+
+	private static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(new BoundingBox(0, 13 / 16.0, 0, 1, 1, 1));
+
+	/** Over {@code gap} columns, onto a closed trapdoor 3/16 up. */
+	private static AStarSearch.Result hopUpUnder(List<BoundingBox> ceiling, int gap, boolean besidePane) {
+		var landing = new Point(0, 2, 3 + gap);
+		var trapdoor = List.of(new BoundingBox(0, 0, 0, 1, 3 / 16.0, 1));
+		var grid = headHitter(gap, 2, ceiling).shape(trapdoor, 0, 1, landing.z());
+		if (besidePane) {
+			grid.post(0, 2, landing.z(), PANE_EW).post(0, 3, landing.z(), PANE_EW);
+		}
+		return search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing);
+	}
+
+	@Test
 	void noHeadHitterLandsAboveTheCappedApexsMargin() {
 		// The matrix's Head-hitter too high row: the landing's floor stays 0.2 under
 		// the
