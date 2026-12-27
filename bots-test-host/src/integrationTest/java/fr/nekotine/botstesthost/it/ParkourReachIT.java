@@ -1987,15 +1987,14 @@ class ParkourReachIT {
 			return l == 0 && from != FarFrom.RUNG && a - 1 <= (pace == Pace.WALK ? 1 : 3) || offered(charge());
 		}
 
-		/** {@code ParkourReach}'s carry at the free apex, which is not public. */
+		/** At the free apex. */
 		double carry() {
-			double reach = floorReach();
-			double fall = ParkourReach.APEX - Math.max(0, rise);
 			if (from == FarFrom.RUNG) {
-				reach = pace == Pace.WALK ? ParkourReach.CLIMB_EXIT_WALK_REACH : ParkourReach.CLIMB_EXIT_REACH;
-				fall += Math.min(-rise, ParkourReach.CLIMB_EXIT_MAX_DROP);
+				return ParkourReach.climbExitCarry(
+						pace == Pace.WALK ? ParkourReach.CLIMB_EXIT_WALK_REACH : ParkourReach.CLIMB_EXIT_REACH,
+						ParkourReach.APEX, -rise);
 			}
-			return reach * (Math.sqrt(ParkourReach.APEX) + Math.sqrt(fall)) / (2 * Math.sqrt(ParkourReach.APEX));
+			return ParkourReach.carry(floorReach(), ParkourReach.APEX, Math.max(0, rise));
 		}
 	}
 
