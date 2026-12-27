@@ -1954,6 +1954,18 @@ class PathWalkerHopTest extends PathWalkerFixture {
 	}
 
 	@Test
+	void aHopBesidePostsBrakesTheSameTowardMinusZ() {
+		floor(0, 0, 0, 0);
+		floor(0, -3, 0, -3);
+		posts.put("0 0 -3", PANE_EW);
+		posts.put("0 1 -3", PANE_EW);
+		var path = searched(Pace.FASTEST, 0, 0, 0, 0, 0, -3);
+		assertNotNull(path.getHop(1).band());
+		assertFalse(brakes(path, 0.5, 1.166, -0.8, 0.5, 1.249, -1));
+		assertTrue(brakes(path, 0.5, 1.166, -1, 0.5, 1.249, -1.3), "so fast that it would turn back");
+	}
+
+	@Test
 	void aBodyAPillarHoldsIsNotBrakedForThePostsBehindIt() {
 		// It slides along the pillar at a sprint, and not at all toward the pane
 		floor(0, 0, 0, 2);
@@ -1961,6 +1973,8 @@ class PathWalkerHopTest extends PathWalkerFixture {
 		posts.put("1 0 3", PANE_NS);
 		posts.put("1 1 3", PANE_NS);
 		var path = searched(Pace.FASTEST, 0, 0, 0, 1, 0, 3);
+		assertEquals(PathMove.PARKOUR, path.getMove(3));
+		assertNotNull(path.getHop(3).band());
 		assertFalse(brakes(path, 0.7, 0.42, 3.27, 0.7, 0.753, 3.54));
 	}
 

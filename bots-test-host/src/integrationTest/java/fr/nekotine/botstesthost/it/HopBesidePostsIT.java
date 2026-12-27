@@ -103,7 +103,8 @@ class HopBesidePostsIT {
 						: List.of(BlockFace.EAST, BlockFace.WEST)) {
 					pane.setFace(face, true);
 				}
-				// Out of a turn round the pillar, 2 starts of 28 miss the fence's narrower room
+				// Out of a turn round the pillar, 2 starts of 28 fly along the fence, past the
+				// lone post, and off the landing's far side
 				for (var post : turns && a == 1 && l == 1
 						? List.of(pane)
 						: List.of(Material.OAK_FENCE.createBlockData(), pane)) {
