@@ -22,14 +22,18 @@ import org.bukkit.block.data.type.Slab;
 import org.junit.jupiter.api.Test;
 
 /**
- * Straight hops onto a landing in front of a glass pane, with something in the
- * column the body comes down from that it does not touch, on the search's own
- * paths, from starts spread over a stride.
+ * Hops onto a landing in front of posts, on the search's own paths, from starts
+ * spread over a stride: straight ones, with something in the column the body
+ * comes down from that it does not touch, and diagonal ones with air behind the
+ * posts.
  */
 class HopBesidePostsIT {
 
 	private static final int TAKE_OFF_X = -5;
 	private static final int[] LANES = {-9, -3, 3};
+
+	/** Ticks a body is watched once its walk is over: it may slide off. */
+	private static final int REST_TICKS = 30;
 
 	private enum Beside {
 		/** One level down, water beside the landing, at its level. */
@@ -66,6 +70,84 @@ class HopBesidePostsIT {
 	void aHopUpPastALadderLandsFromAStraightRunUp() throws Exception {
 		assertLands(Beside.A_LADDER_OVERHEAD, 2);
 		assertLands(Beside.A_LADDER_OVERHEAD, 3);
+	}
+
+	@Test
+	void aDiagonalHopWithAirBehindItsPostsLandsFromAStraightRunUp() throws Exception {
+		assertDiagonalsLand(false, new HopRunner(TAKE_OFF_X, FLOOR_Y, -90, LANES));
+	}
+
+	@Test
+	void aDiagonalHopWithAirBehindItsPostsLandsOutOfATurn() throws Exception {
+		assertDiagonalsLand(true, new HopRunner(TAKE_OFF_X, FLOOR_Y, 0, -5, 5));
+	}
+
+	/**
+	 * Hops of 3 by 1, 1 by 3 and 2 by 2 blocks, and one of 1 by 1 round a pillar,
+	 * onto a fence and onto a pane.
+	 *
+	 * @param turns
+	 *            whether the run-up comes along z, and the body turns on the
+	 *            take-off, else along x
+	 */
+	private static void assertDiagonalsLand(boolean turns, HopRunner newRunner) throws Exception {
+		var failures = new ArrayList<String>();
+		try (var runner = newRunner) {
+			runner.spawnBodies();
+			for (int[] hop : new int[][]{{3, 1}, {1, 3}, {2, 2}, {1, 1}}) {
+				int a = hop[0];
+				int l = hop[1];
+				var pane = (MultipleFacing) Material.GLASS_PANE.createBlockData();
+				for (var face : a >= l
+						? List.of(BlockFace.NORTH, BlockFace.SOUTH)
+						: List.of(BlockFace.EAST, BlockFace.WEST)) {
+					pane.setFace(face, true);
+				}
+				// Out of a turn round the pillar, 2 starts of 28 fly along the fence, past the
+				// lone post, and off the landing's far side
+				for (var post : turns && a == 1 && l == 1
+						? List.of(pane)
+						: List.of(Material.OAK_FENCE.createBlockData(), pane)) {
+					var course = a + " by " + l + ", " + post.getAsString();
+					var paths = runner.search(Pace.FASTEST, lane -> {
+						for (int back = -RUN_UP; back <= 0; back++) {
+							runner.put(lane, turns ? 0 : back, 1, turns ? back : 0);
+						}
+						if (a == 1 && l == 1) {
+							runner.put(lane, 1, 2, 0);
+							runner.put(lane, 1, 3, 0);
+						}
+						runner.put(lane, a, 1, l);
+						for (int y = 1; y <= 2; y++) {
+							var block = runner.at(lane, a, y, l).getBlock();
+							block.setBlockData(post, false);
+							runner.structure.placed.add(block);
+						}
+						var takeOff = runner.at(lane, 0, 1, 0);
+						int takeOffX = takeOff.getBlockX();
+						int takeOffZ = takeOff.getBlockZ();
+						// Off the end of the run-up alone
+						PathRule rule = turns
+								? (view, x, y, z) -> x == takeOffX || z >= takeOffZ
+								: (view, x, y, z) -> z == takeOffZ || x >= takeOffX;
+						return new Route(runner.at(lane, turns ? 0 : -RUN_UP, 1, turns ? -RUN_UP : 0),
+								runner.at(lane, a, 1, l), rule);
+					});
+					for (var path : paths) {
+						int last = path.getPoints().size() - 1;
+						var hinted = (HintedPathResult) path;
+						assertEquals(PathMove.PARKOUR, hinted.getMove(last), course + ": " + path.getPoints());
+						assertNotNull(hinted.getHop(last).band(), course + ": " + hinted.getHop(last));
+					}
+					for (var failure : runner.walk(paths, Pace.FASTEST, REST_TICKS,
+							(lane, back) -> runner.at(lane, turns ? 0 : back, 1, turns ? back : 0),
+							drive -> drive.walker.getStatus() == WalkStatus.ARRIVED && drive.lowest() >= 0.9)) {
+						failures.add(course + ", " + failure);
+					}
+				}
+			}
+		}
+		assertEquals(List.of(), failures);
 	}
 
 	/**
