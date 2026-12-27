@@ -47,7 +47,8 @@ public record Hop(double charged, double apex, int takeOff, Band band, Pillar pi
 	}
 
 	/**
-	 * Where the body's centre has room beside posts, in world coordinates.
+	 * A stretch the body's centre keeps to along one axis, in world coordinates. A
+	 * hop's is the room beside its landing's posts.
 	 *
 	 * @param acrossX
 	 *            whether {@code from} and {@code to} are along x, else along z
