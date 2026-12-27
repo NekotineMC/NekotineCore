@@ -6,7 +6,9 @@ import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import fr.nekotine.core.navigation.astar.ParkourReach;
 import fr.nekotine.core.navigation.astar.SwimReach;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -635,63 +637,111 @@ public final class PathWalker {
 	}
 
 	/**
-	 * A path as the walker follows it, one entry a point.
+	 * A path as the walker follows it.
 	 *
-	 * @param sneaks
-	 *            the points a body sneaks under
-	 * @param climbs
-	 *            the points on a climbable column
-	 * @param hops
-	 *            what the path says of its parkour hops, {@code null} for the other
-	 *            points
-	 * @param pillars
-	 *            the pillars hops swing round, {@code null} for the others, and for
-	 *            a hop whose line passes clear of its pillar
-	 * @param ax
-	 *            where the body aims, along x; {@code az} along z
-	 * @param aimed
-	 *            the points aimed off their centre, past a post or on a leaf, and
-	 *            reached only from {@code gapLo} to {@code gapHi}: across z if
-	 *            {@code alongX}, else across x
-	 * @param leaves
-	 *            the points aimed at a leaf's plate, the only floor of their cell
-	 * @param plateLo
-	 *            a plate's own band, to {@code plateHi}, before what stands beside
-	 *            it narrows it
-	 * @param seams
-	 *            how far past its take-off's centre a leap is pressed
-	 * @param plates
-	 *            the points on a leaf's plate, also where a post took over their
-	 *            aim
 	 * @param reaches
 	 *            whether the path reaches its goal
 	 */
-	private record Track(PathResult source, World world, int[] xs, int[] ys, int[] zs, boolean[] sneaks,
-			boolean[] climbs, Hop[] hops, Hop.Pillar[] pillars, double[] ax, double[] az, boolean[] aimed,
-			boolean[] leaves, boolean[] alongX, double[] gapLo, double[] gapHi, double[] plateLo, double[] plateHi,
-			double[] seams, boolean[] plates, boolean reaches) {
+	private record Track(PathResult source, World world, List<Point> points, boolean reaches) {
 
 		int size() {
-			return xs.length;
+			return points.size();
 		}
 
-		boolean isDrop(int i) {
-			return i > 0 && ys[i] < ys[i - 1] && !climbs[i];
+		Point at(int i) {
+			return points.get(i);
+		}
+	}
+
+	/**
+	 * One point of a path: the block of the body's feet, and how the body gets
+	 * there.
+	 *
+	 * @param aimX
+	 *            where the body aims, with {@code aimZ}: the middle of its band, or
+	 *            the centre of its block without one
+	 * @param band
+	 *            where the body's centre must be to reach it, past a post or on a
+	 *            plate; {@code null} for anywhere in its block
+	 * @param plate
+	 *            the leaf's plate that is the only floor of its cell, or
+	 *            {@code null}
+	 * @param sneak
+	 *            whether the body sneaks under it
+	 * @param climb
+	 *            whether it is on a climbable column
+	 * @param drop
+	 *            whether it is lower than the point before, and no climb
+	 * @param hop
+	 *            what the path says of its parkour hop, or {@code null}; also set
+	 *            where the body does not leap, if the maker of the path names a hop
+	 *            to the next block
+	 * @param leap
+	 *            how the body leaps to it, along one axis or off both, or
+	 *            {@code null} if it does not
+	 */
+	private record Point(int x, int y, int z, double aimX, double aimZ, Hop.Band band, Plate plate, boolean sneak,
+			boolean climb, boolean drop, Hop hop, Leap leap) {
+
+		boolean aimsAtPlate() {
+			return plate != null && plate.aimedAt();
 		}
 
-		boolean isDiagonal(int i) {
-			return i > 0 && xs[i] != xs[i - 1] && zs[i] != zs[i - 1];
+		/** Whether it is reached only once the body landed there. */
+		boolean needsGround() {
+			return !climb && (drop || leap != null);
 		}
 
-		/** Whether the body leaps to point {@code i}. */
-		boolean isGap(int i) {
-			return isLeap(xs, zs, i, hops);
+		/** Only for a point with a band. */
+		boolean inBand(Location location) {
+			double along = band.acrossX() ? location.getZ() : location.getX();
+			double lateral = band.acrossX() ? location.getX() : location.getZ();
+			return (int) Math.floor(along) == (band.acrossX() ? z : x) && lateral >= band.from() - BAND_EPSILON
+					&& lateral <= band.to() + BAND_EPSILON;
 		}
 
-		/** Whether point {@code i} is reached only once the body landed there. */
-		boolean needsGround(int i) {
-			return !climbs[i] && (isDrop(i) || isGap(i));
+		double distanceTo(Location location) {
+			double dx = aimX - location.getX();
+			double dy = y - location.getY();
+			double dz = aimZ - location.getZ();
+			return Math.sqrt(dx * dx + dy * dy + dz * dz);
 		}
+
+		double horizontalDistanceTo(Location location) {
+			double dx = aimX - location.getX();
+			double dz = aimZ - location.getZ();
+			return Math.sqrt(dx * dx + dz * dz);
+		}
+	}
+
+	/**
+	 * A leaf's plate, by where the body's centre may be to stand on it, from
+	 * {@code low} to {@code high}: a little past the panel's own faces. What stands
+	 * beside the plate narrows the point's band, and posts may move it; these ends
+	 * stay.
+	 *
+	 * @param acrossX
+	 *            whether {@code low} and {@code high} are along x, the plate's thin
+	 *            axis, else along z
+	 * @param aimedAt
+	 *            whether the body aims at it: not where posts took over the aim
+	 */
+	private record Plate(boolean acrossX, double low, double high, boolean aimedAt) {
+	}
+
+	/**
+	 * How the body leaps to a point from the one before it.
+	 *
+	 * @param diagonal
+	 *            whether the leap is off both axes
+	 * @param seam
+	 *            how far past the take-off's centre the leap is pressed
+	 * @param pillar
+	 *            the pillar the body swings round; {@code null} also where the
+	 *            leap's line passes clear of the hop's pillar, and for a landing
+	 *            among posts in the pillar's open column
+	 */
+	private record Leap(boolean diagonal, double seam, Hop.Pillar pillar) {
 	}
 
 	private final Body body;
@@ -838,17 +888,19 @@ public final class PathWalker {
 	private record Landed(PathResult path, Throwable error, Location goal) {
 	}
 
-	/** A leap, by the feet blocks it leaves and lands in. */
-	private record Leap(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+	/** The feet blocks a leap leaves and lands in. */
+	private record LeapEnds(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
 	}
 
 	/**
 	 * The leap the body pressed jump for and has not come down from, or
 	 * {@code null}; kept only while walking to a goal.
 	 */
-	private Leap leap;
+	private LeapEnds pressedLeap;
 
-	/** Whether the body has left the ground since it pressed {@link #leap}. */
+	/**
+	 * Whether the body has left the ground since it pressed {@link #pressedLeap}.
+	 */
 	private boolean leapFlown;
 
 	/** Whether something else than the body's own keys moved it in the leap. */
@@ -860,7 +912,7 @@ public final class PathWalker {
 	private double leapStepZ;
 
 	/** How often each leap came down short in this walk to a goal. */
-	private final Map<Leap, Integer> leapMisses = new HashMap<>();
+	private final Map<LeapEnds, Integer> leapMisses = new HashMap<>();
 
 	/**
 	 * A walker with {@link #DEFAULT_STUCK_TICKS}.
@@ -1142,20 +1194,22 @@ public final class PathWalker {
 
 			// ARRIVED, unless a newer goal is being searched for
 			boolean newerGoal = goal != null && (trackGoal == null || distance(goal, trackGoal) >= RESEARCH_DISTANCE);
-			boolean landedThere = onGround || !track.needsGround(last) || afloat(location) && wetPoint(last);
-			if (cursor == last && level == track.ys()[last] && inAim(last, location) && landedThere
-					&& horizontalDistanceTo(last, location) <= ARRIVAL_RADIUS && (carrying || !newerGoal)) {
+			var end = track.at(last);
+			boolean landedThere = onGround || !end.needsGround() || afloat(location) && wetPoint(end);
+			if (cursor == last && level == end.y() && (end.band() == null || end.inBand(location)) && landedThere
+					&& end.horizontalDistanceTo(location) <= ARRIVAL_RADIUS && (carrying || !newerGoal)) {
 				return endOfTrack(track.reaches() ? WalkStatus.ARRIVED : WalkStatus.STUCK, location);
 			}
 
 			// A LEAP THE BODY CANNOT FLY ends the walk on the take-off: the search's own
 			// law, with what the path says of this hop, or a gap's distance
 			if (onTakeOff(location, level, onGround)) {
-				var hop = track.hops()[cursor];
+				var takeOff = track.at(cursor - 1);
+				var landing = track.at(cursor);
+				var hop = landing.hop();
 				boolean flies;
 				if (hop == null) {
-					double apart = Math.hypot(track.xs()[cursor] - track.xs()[cursor - 1],
-							track.zs()[cursor] - track.zs()[cursor - 1]);
+					double apart = Math.hypot(landing.x() - takeOff.x(), landing.z() - takeOff.z());
 					flies = canSprint() || ParkourReach.reaches(ParkourReach.WALK_REACH, ParkourReach.APEX, 0,
 							ParkourReach.charged(apart, false));
 				} else if (canSprint()) {
@@ -1171,6 +1225,7 @@ public final class PathWalker {
 			}
 
 			followLine(location, level, onGround);
+			var next = track.at(cursor);
 			var climb = chooseClimb(location, level, onGround);
 
 			// OUT OF THE WATER: with its own patience, since it moves away from the cursor
@@ -1198,7 +1253,7 @@ public final class PathWalker {
 					strayed = true;
 					for (int i = Math.max(line == null ? cursor - 1 : lineStart, 0); i <= Math.min(cursor + 1,
 							last); i++) {
-						strayed &= !wetPoint(i);
+						strayed &= !wetPoint(track.at(i));
 					}
 				}
 				if (strayed) {
@@ -1214,7 +1269,7 @@ public final class PathWalker {
 
 			// STUCK: no new point, and no PROGRESS_STEP closer to the cursor, for too long
 			boolean advanced = cursor > furthest;
-			double distance = distanceTo(cursor, location);
+			double distance = next.distanceTo(location);
 			if (advanced) {
 				furthest = cursor;
 			} else if (cursor != start) {
@@ -1231,8 +1286,9 @@ public final class PathWalker {
 			// down the path's own descents
 			boolean pathBelow = false;
 			for (int i = Math.max(cursor - 1, 0); i <= cursor; i++) {
-				pathBelow |= track.xs()[i] == location.getBlockX() && track.zs()[i] == location.getBlockZ()
-						&& track.ys()[i] < level;
+				var point = track.at(i);
+				pathBelow |= point.x() == location.getBlockX() && point.z() == location.getBlockZ()
+						&& point.y() < level;
 			}
 			boolean slides = climb == Climb.SLIDE || !landed && pathBelow
 					&& clearance.climbable(track.world(), location.getBlockX(), level, location.getBlockZ());
@@ -1242,7 +1298,7 @@ public final class PathWalker {
 				climb(climb, location, level);
 			} else if (sneaking(location, level)) {
 				press(location, yawToCursor(location), true, false, false, false, true);
-			} else if (track.climbs()[cursor] && track.ys()[cursor] <= level) {
+			} else if (next.climb() && next.y() <= level) {
 				// Walk into a column's cell: a run or a jump carries the body past a vine,
 				// which has no box to stop it.
 				press(location, yawToCursor(location), true, false, false, false, false);
@@ -1252,14 +1308,14 @@ public final class PathWalker {
 				} else {
 					leapOffRungs(location);
 				}
-			} else if (track.isGap(cursor)) {
+			} else if (next.leap() != null) {
 				fly(location, onGround);
 			} else if (line != null) {
 				walkLine(location, level, onGround);
-			} else if (track.leaves()[cursor] && track.isDrop(cursor) && level > track.ys()[cursor]
-					&& (track.alongX()[cursor]
-							? track.xs()[cursor - 1] == track.xs()[cursor]
-							: track.zs()[cursor - 1] == track.zs()[cursor])) {
+			} else if (next.aimsAtPlate() && next.drop() && level > next.y()
+					&& (next.plate().acrossX()
+							? track.at(cursor - 1).z() == next.z()
+							: track.at(cursor - 1).x() == next.x())) {
 				dropOntoPlate(location, onGround);
 			} else {
 				walk(location, level, onGround);
@@ -1267,16 +1323,13 @@ public final class PathWalker {
 
 			// A CLOSED WOODEN DOOR in the cursor's feet or head block
 			if (!slides && ticks - lastDoorClick >= DOOR_RETRY_TICKS) {
-				int x = track.xs()[cursor];
-				int y = track.ys()[cursor];
-				int z = track.zs()[cursor];
-				var door = doors.closedDoor(track.world(), x, y, z);
+				var door = doors.closedDoor(track.world(), next.x(), next.y(), next.z());
 				if (door == null) {
-					door = doors.closedDoor(track.world(), x, y + 1, z);
+					door = doors.closedDoor(track.world(), next.x(), next.y() + 1, next.z());
 				}
 				if (door != null) {
-					double dx = location.getX() - (x + 0.5);
-					double dz = location.getZ() - (z + 0.5);
+					double dx = location.getX() - (next.x() + 0.5);
+					double dz = location.getZ() - (next.z() + 0.5);
 					BlockFace face;
 					if (Math.abs(dx) > Math.abs(dz)) {
 						face = dx > 0 ? BlockFace.EAST : BlockFace.WEST;
@@ -1306,7 +1359,7 @@ public final class PathWalker {
 	 *         which ends the walk
 	 */
 	private boolean leapMissedForGood(Location location, boolean onGround) {
-		if (leap == null) {
+		if (pressedLeap == null) {
 			return false;
 		}
 		if (before != null) {
@@ -1321,8 +1374,8 @@ public final class PathWalker {
 			leapFlown = true;
 			return false;
 		}
-		var flown = leapFlown ? leap : null;
-		leap = null;
+		var flown = leapFlown ? pressedLeap : null;
+		pressedLeap = null;
 		if (flown == null || track == null || !track.world().equals(location.getWorld())) {
 			return false;
 		}
@@ -1343,8 +1396,8 @@ public final class PathWalker {
 			return false;
 		}
 		for (int i = cursor; i < track.size(); i++) {
-			if (level == track.ys()[i] && holds(track.xs()[i], location.getX())
-					&& holds(track.zs()[i], location.getZ())) {
+			var point = track.at(i);
+			if (level == point.y() && holds(point.x(), location.getX()) && holds(point.z(), location.getZ())) {
 				return false;
 			}
 		}
@@ -1375,7 +1428,8 @@ public final class PathWalker {
 		if (!onGround || cursor == 0 || cursor >= last || sneaking(location, level)) {
 			return;
 		}
-		if (line == null && (!lineMayPass(cursor) || level != track.ys()[cursor - 1] && level != track.ys()[cursor])) {
+		if (line == null
+				&& (!lineMayPass(cursor) || level != track.at(cursor - 1).y() && level != track.at(cursor).y())) {
 			return;
 		}
 		int limit = cursor;
@@ -1393,16 +1447,17 @@ public final class PathWalker {
 		blocks.start = line == null ? cursor - 1 : lineStart;
 		for (int checks = 0; checks < MAX_LINE_CHECKS && scan > cursor; checks++, scan--) {
 			lineChecks++;
-			double stretch = horizontalDistanceTo(cursor, location);
+			double stretch = track.at(cursor).horizontalDistanceTo(location);
 			for (int i = cursor + 1; i <= scan; i++) {
-				stretch += Math.hypot(track.xs()[i] - track.xs()[i - 1], track.zs()[i] - track.zs()[i - 1]);
+				stretch += Math.hypot(track.at(i).x() - track.at(i - 1).x(), track.at(i).z() - track.at(i - 1).z());
 			}
-			if (horizontalDistanceTo(scan, location) >= stretch - LINE_GAIN) {
+			var next = track.at(scan);
+			if (next.horizontalDistanceTo(location) >= stretch - LINE_GAIN) {
 				continue;
 			}
 			blocks.end = scan;
-			var found = PathLine.check(blocks, location.getX(), location.getZ(), level, scan, track.xs()[scan],
-					track.ys()[scan], track.zs()[scan], body.getStepHeight());
+			var found = PathLine.check(blocks, location.getX(), location.getZ(), level, scan, next.x(), next.y(),
+					next.z(), body.getStepHeight());
 			if (found != null) {
 				lineStart = blocks.start;
 				line = found;
@@ -1421,22 +1476,24 @@ public final class PathWalker {
 	 * step up to a neighbouring column, with no leap, sneak, climb, aim or door.
 	 */
 	private boolean lineMayPass(int i) {
-		if (i == 0 || track.isGap(i) || track.sneaks()[i] || track.climbs()[i] || track.aimed()[i] || hasDoor(i)) {
+		if (i == 0) {
 			return false;
 		}
-		int dx = Math.abs(track.xs()[i] - track.xs()[i - 1]);
-		int dy = track.ys()[i] - track.ys()[i - 1];
-		int dz = Math.abs(track.zs()[i] - track.zs()[i - 1]);
+		var behind = track.at(i - 1);
+		var next = track.at(i);
+		if (next.leap() != null || next.sneak() || next.climb() || next.band() != null || hasDoor(next)) {
+			return false;
+		}
+		int dx = Math.abs(next.x() - behind.x());
+		int dy = next.y() - behind.y();
+		int dz = Math.abs(next.z() - behind.z());
 		return dx <= 1 && dz <= 1 && dx + dz > 0 && (dy == 0 || dy == 1);
 	}
 
-	/** Whether point {@code i} is in a doorway, open or closed. */
-	private boolean hasDoor(int i) {
-		var world = track.world();
-		int x = track.xs()[i];
-		int y = track.ys()[i];
-		int z = track.zs()[i];
-		return clearance.door(world, x, y, z) || clearance.door(world, x, y + 1, z);
+	/** Whether that point is in a doorway, open or closed. */
+	private boolean hasDoor(Point point) {
+		return clearance.door(track.world(), point.x(), point.y(), point.z())
+				|| clearance.door(track.world(), point.x(), point.y() + 1, point.z());
 	}
 
 	/**
@@ -1445,14 +1502,15 @@ public final class PathWalker {
 	 * climbable (a vine hangs in a walkable cell), and a walk past it stays a walk.
 	 */
 	private Climb chooseClimb(Location location, int level, boolean onGround) {
+		var next = track.at(cursor);
 		var world = track.world();
 		int x = location.getBlockX();
 		int z = location.getBlockZ();
-		int dx = Math.abs(track.xs()[cursor] - x);
-		int dy = track.ys()[cursor] - level;
-		int dz = Math.abs(track.zs()[cursor] - z);
+		int dx = Math.abs(next.x() - x);
+		int dy = next.y() - level;
+		int dz = Math.abs(next.z() - z);
 		boolean ownColumn = dx == 0 && dz == 0;
-		boolean climbPoint = track.climbs()[cursor];
+		boolean climbPoint = next.climb();
 		if (ownColumn && climbPoint) {
 			if (dy == 1 && clearance.scaffolding(world, x, level, z)) {
 				return Climb.SCAFFOLD_UP;
@@ -1467,8 +1525,7 @@ public final class PathWalker {
 			if (ownColumn && climbPoint && dy == 1 && clearance.climbable(world, x, level + 1, z)) {
 				return Climb.ENTER;
 			}
-			if (dx == 1 && dz == 1 && climbPoint && dy == 0
-					&& clearance.climbable(world, track.xs()[cursor], level, track.zs()[cursor])) {
+			if (dx == 1 && dz == 1 && climbPoint && dy == 0 && clearance.climbable(world, next.x(), level, next.z())) {
 				return Climb.JUMP_IN;
 			}
 			return Climb.NONE;
@@ -1513,24 +1570,22 @@ public final class PathWalker {
 		if (exitBank < 0) {
 			// A BANK: the next point or the one after, plain, on a floor, above the
 			// water's surface, with the box against one of its faces
-			if (climb != Climb.NONE || track.isGap(cursor) || !swimsUp(location) && !afloat(location)) {
+			if (climb != Climb.NONE || track.at(cursor).leap() != null || !swimsUp(location) && !afloat(location)) {
 				return Exit.NONE;
 			}
 			double surface = waterTop(location);
 			double half = BODY_HALF_WIDTH + BANK_CONTACT;
 			for (int i = cursor; exitBank < 0 && i <= cursor + 1 && i < track.size(); i++) {
-				int bankX = track.xs()[i];
-				int bankY = track.ys()[i];
-				int bankZ = track.zs()[i];
-				if (track.isGap(i) || track.aimed()[i] || track.climbs()[i] || track.hops()[i] != null
-						|| track.sneaks()[i] || bankY <= surface
-						|| clearance.read(track.world(), bankX, bankY - 1, bankZ).kind() != Kind.FLOOR) {
+				var bank = track.at(i);
+				if (bank.leap() != null || bank.band() != null || bank.climb() || bank.hop() != null || bank.sneak()
+						|| bank.y() <= surface
+						|| clearance.read(track.world(), bank.x(), bank.y() - 1, bank.z()).kind() != Kind.FLOOR) {
 					continue;
 				}
-				boolean abreastX = x >= bankX && x <= bankX + 1;
-				boolean abreastZ = z >= bankZ && z <= bankZ + 1;
-				boolean touchesX = x + half >= bankX && x - half <= bankX + 1;
-				boolean touchesZ = z + half >= bankZ && z - half <= bankZ + 1;
+				boolean abreastX = x >= bank.x() && x <= bank.x() + 1;
+				boolean abreastZ = z >= bank.z() && z <= bank.z() + 1;
+				boolean touchesX = x + half >= bank.x() && x - half <= bank.x() + 1;
+				boolean touchesZ = z + half >= bank.z() && z - half <= bank.z() + 1;
 				if (abreastX && touchesZ || abreastZ && touchesX) {
 					exitBank = i;
 				}
@@ -1553,6 +1608,7 @@ public final class PathWalker {
 		}
 
 		// DIP OR RISE
+		var bank = track.at(exitBank);
 		if (exitRising) {
 			if (feet > exitBest + EXIT_RISE_GAIN) {
 				exitBest = feet;
@@ -1564,7 +1620,7 @@ public final class PathWalker {
 				}
 				exitRising = false;
 			}
-		} else if (breathless() || onGround || feet <= track.ys()[exitBank] - SwimReach.EXIT_DIP) {
+		} else if (breathless() || onGround || feet <= bank.y() - SwimReach.EXIT_DIP) {
 			// Deep enough, on the floor under the wall, or out of breath, which is no
 			// failed try.
 			exitRising = true;
@@ -1575,9 +1631,9 @@ public final class PathWalker {
 		// THE KEYS: into the face, down or up it. The rise sprints whatever the pace:
 		// no walked bot stood on any bank from the water (see
 		// SwimReach.BANK_RISE_MAX)
-		double dx = track.xs()[exitBank] + 0.5 - x;
-		double dy = track.ys()[exitBank] - feet;
-		double dz = track.zs()[exitBank] + 0.5 - z;
+		double dx = bank.x() + 0.5 - x;
+		double dy = bank.y() - feet;
+		double dz = bank.z() + 0.5 - z;
 		float yaw = yaw(dx, dz);
 		writeMovement(yaw, true, exitRising, exitRising && body.canSprint(), false, false);
 		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(Math.hypot(dx, dz), 1e-6))) + 0f;
@@ -1591,10 +1647,11 @@ public final class PathWalker {
 	 * into one of its faces, scaffolding by jump up and sneak down.
 	 */
 	private void climb(Climb how, Location location, int level) {
+		var next = track.at(cursor);
 		int x = location.getBlockX();
 		int z = location.getBlockZ();
-		double dx = track.ax()[cursor] - location.getX();
-		double dz = track.az()[cursor] - location.getZ();
+		double dx = next.aimX() - location.getX();
+		double dz = next.aimZ() - location.getZ();
 		float yaw = yawToCursor(location);
 		boolean forward = true;
 		boolean jump = false;
@@ -1659,7 +1716,7 @@ public final class PathWalker {
 
 	/**
 	 * Runs up on the take-off block of a gap jump or a parkour hop, and presses
-	 * jump on its seam: {@link Track#seams} past the block's centre, on the line to
+	 * jump on its seam: {@link Leap#seam} past the block's centre, on the line to
 	 * the landing's aim. A body off the line goes to the seam first, one too fast
 	 * across a leaf's plate waits, one that still moves away from the landing goes
 	 * back for its run-up, and one that would come down short runs on over the
@@ -1667,10 +1724,11 @@ public final class PathWalker {
 	 */
 	private void runUp(Location location) {
 		gliding = false;
-		int from = cursor - 1;
-		double x = location.getX() - (track.xs()[from] + 0.5);
-		double z = location.getZ() - (track.zs()[from] + 0.5);
-		var pillar = track.pillars()[cursor];
+		var takeOff = track.at(cursor - 1);
+		var landing = track.at(cursor);
+		double x = location.getX() - (takeOff.x() + 0.5);
+		double z = location.getZ() - (takeOff.z() + 0.5);
+		var pillar = landing.leap().pillar();
 		if (pillar != null && location.getBlockX() == pillar.openX() && location.getBlockZ() == pillar.openZ()
 				&& Math.abs(pillar.inRow() ? z : x) >= 0.5 + BODY_HALF_WIDTH) {
 			// Round the pillar already, down on the ground beside it: walk the rest.
@@ -1679,32 +1737,32 @@ public final class PathWalker {
 		}
 
 		// WHERE THE BODY IS ALONG THE LINE, AND ITS LAST STEP
-		boolean hop = track.isDiagonal(cursor);
-		double dx = track.ax()[cursor] - (track.xs()[from] + 0.5);
-		double dz = track.az()[cursor] - (track.zs()[from] + 0.5);
+		boolean diagonal = landing.leap().diagonal();
+		double seam = landing.leap().seam();
+		double dx = landing.aimX() - (takeOff.x() + 0.5);
+		double dz = landing.aimZ() - (takeOff.z() + 0.5);
 		double length = Math.hypot(dx, dz);
 		double past = x * (dx / length) + z * (dz / length);
 		double step = before == null
 				? 0
-				: past - ((before.getX() - (track.xs()[from] + 0.5)) * (dx / length)
-						+ (before.getZ() - (track.zs()[from] + 0.5)) * (dz / length));
+				: past - ((before.getX() - (takeOff.x() + 0.5)) * (dx / length)
+						+ (before.getZ() - (takeOff.z() + 0.5)) * (dz / length));
 
 		// ON THE LINE
 		boolean aligned = Math.abs(x * dz - z * dx) / length <= HOP_ALIGNMENT;
-		if (!aligned && !hop) {
+		if (!aligned && !diagonal) {
 			// A straight gap leaves the body all its block's room, unless a block beside
 			// the row would lift it off its course, stop it or cap its jump. Not beside
 			// the landing: heading for its centre, the body is back in its row by then.
 			aligned = true;
-			int alongX = Integer.signum(track.xs()[cursor] - track.xs()[from]);
-			int alongZ = Integer.signum(track.zs()[cursor] - track.zs()[from]);
+			int alongX = Integer.signum(landing.x() - takeOff.x());
+			int alongZ = Integer.signum(landing.z() - takeOff.z());
 			int besideX = alongX == 0 ? (int) Math.signum(x) : 0;
 			int besideZ = alongZ == 0 ? (int) Math.signum(z) : 0;
-			int gap = Math.abs(track.xs()[cursor] - track.xs()[from]) + Math.abs(track.zs()[cursor] - track.zs()[from]);
-			for (int i = 0; i < gap && !track.aimed()[from]; i++) {
-				for (int y = track.ys()[from]; y < location.getY() + ParkourReach.APEX + ParkourReach.BODY; y++) {
-					if (stopsABody(track.xs()[from] + i * alongX + besideX, y,
-							track.zs()[from] + i * alongZ + besideZ)) {
+			int columns = Math.abs(landing.x() - takeOff.x()) + Math.abs(landing.z() - takeOff.z());
+			for (int i = 0; i < columns && takeOff.band() == null; i++) {
+				for (int y = takeOff.y(); y < location.getY() + ParkourReach.APEX + ParkourReach.BODY; y++) {
+					if (stopsABody(takeOff.x() + i * alongX + besideX, y, takeOff.z() + i * alongZ + besideZ)) {
 						aligned = false;
 					}
 				}
@@ -1715,24 +1773,23 @@ public final class PathWalker {
 		// air can stop: until then the body steers back at the seam, which sheds that
 		// step
 		boolean tooFast = false;
-		if (hop && track.leaves()[cursor]) {
-			boolean acrossZ = track.alongX()[cursor];
-			double toward = Math
-					.signum(acrossZ ? track.zs()[cursor] - track.zs()[from] : track.xs()[cursor] - track.xs()[from]);
-			double now = acrossZ ? location.getZ() : location.getX();
-			// The panel's own edge, which NEAR_LAND_CARRY is measured from, not the band's
-			double edge = toward < 0 ? track.plateLo()[cursor] : track.plateHi()[cursor];
+		if (diagonal && landing.aimsAtPlate()) {
+			boolean acrossX = landing.plate().acrossX();
+			double toward = Math.signum(acrossX ? landing.x() - takeOff.x() : landing.z() - takeOff.z());
+			double now = acrossX ? location.getX() : location.getZ();
+			// The plate's own end, which NEAR_LAND_CARRY is measured from, not the band's
+			double end = toward < 0 ? landing.plate().low() : landing.plate().high();
 			// A path adopted since the last tick leaves no step to read: wait for one
-			tooFast = previous == null || (now - (acrossZ ? previous.getZ() : previous.getX())) * toward
-					* HOP_BRAKE > (edge - now) * toward + ParkourReach.NEAR_LAND_CARRY;
+			tooFast = previous == null || (now - (acrossX ? previous.getX() : previous.getZ())) * toward
+					* HOP_BRAKE > (end - now) * toward + ParkourReach.NEAR_LAND_CARRY;
 		}
-		boolean due = past >= track.seams()[cursor] && aligned && !tooFast;
+		boolean due = past >= seam && aligned && !tooFast;
 
 		// BACK FOR A RUN-UP: a leap on a step away from the landing falls short. Once
 		// per take-off, so a body that something stops on the way leaps all the same
 		boolean backs = false;
 		boolean movesAway = step < BACKWARD_STEP;
-		if (pillar == null && track.plates()[from]) {
+		if (pillar == null && takeOff.plate() != null) {
 			// No room to go back on a plate: wait there until the step is gone.
 			backing = false;
 			backs = due && movesAway;
@@ -1754,22 +1811,25 @@ public final class PathWalker {
 		boolean sprints = canSprint();
 		double speed = step * (previousOnGround ? GROUND_KEPT : AIR_KEPT)
 				+ (sprints ? SPRINT_GROUND_PUSH : GROUND_PUSH);
-		boolean runsOn = due && !backs && pillar == null && past + speed <= track.seams()[cursor] + 0.5;
+		boolean runsOn = due && !backs && pillar == null && past + speed <= seam + 0.5;
 		if (runsOn) {
 			// Where the box meets the landing, on each axis the leap crosses: its block,
 			// or its leaf's plate on that plate's thin axis
-			double roomX = Math.abs(track.xs()[cursor] - track.xs()[from]) - 0.5 - BODY_HALF_WIDTH;
-			double roomZ = Math.abs(track.zs()[cursor] - track.zs()[from]) - 0.5 - BODY_HALF_WIDTH;
-			if (track.leaves()[cursor] && track.alongX()[cursor] && roomZ > 0) {
-				roomZ = Math.abs((dz > 0 ? track.plateLo() : track.plateHi())[cursor] - track.zs()[from] - 0.5);
-			} else if (track.leaves()[cursor] && !track.alongX()[cursor] && roomX > 0) {
-				roomX = Math.abs((dx > 0 ? track.plateLo() : track.plateHi())[cursor] - track.xs()[from] - 0.5);
+			double roomX = Math.abs(landing.x() - takeOff.x()) - 0.5 - BODY_HALF_WIDTH;
+			double roomZ = Math.abs(landing.z() - takeOff.z()) - 0.5 - BODY_HALF_WIDTH;
+			if (landing.aimsAtPlate()) {
+				var plate = landing.plate();
+				if (plate.acrossX() && roomX > 0) {
+					roomX = Math.abs((dx > 0 ? plate.low() : plate.high()) - takeOff.x() - 0.5);
+				} else if (!plate.acrossX() && roomZ > 0) {
+					roomZ = Math.abs((dz > 0 ? plate.low() : plate.high()) - takeOff.z() - 0.5);
+				}
 			}
 			double touches = Math.max(roomX > 0 ? roomX * length / Math.abs(dx) : 0,
 					roomZ > 0 ? roomZ * length / Math.abs(dz) : 0);
-			var floor = clearance.read(track.world(), track.xs()[cursor], track.ys()[cursor] - 1, track.zs()[cursor]);
+			var floor = clearance.read(track.world(), landing.x(), landing.y() - 1, landing.z());
 			// The highest top, as the search counts: stairs met from the side
-			double top = track.ys()[cursor] - 1 + floor.high();
+			double top = landing.y() - 1 + floor.high();
 
 			// The flight from here, forward held
 			speed += sprints ? SPRINT_JUMP_PUSH : 0;
@@ -1822,22 +1882,19 @@ public final class PathWalker {
 		// THE HEADING
 		float yaw = yawToCursor(location);
 		if (backing && backs) {
-			yaw = yaw(
-					track.xs()[from] + 0.5 - RUN_UP_BACK * Integer.signum(track.xs()[cursor] - track.xs()[from])
-							- location.getX(),
-					track.zs()[from] + 0.5 - RUN_UP_BACK * Integer.signum(track.zs()[cursor] - track.zs()[from])
-							- location.getZ());
-		} else if (!jump && !runsOn && (hop || !aligned)) {
+			yaw = yaw(takeOff.x() + 0.5 - RUN_UP_BACK * Integer.signum(landing.x() - takeOff.x()) - location.getX(),
+					takeOff.z() + 0.5 - RUN_UP_BACK * Integer.signum(landing.z() - takeOff.z()) - location.getZ());
+		} else if (!jump && !runsOn && (diagonal || !aligned)) {
 			// To the seam, which is on the block: the body never leaves its floor.
-			yaw = yaw(track.xs()[from] + 0.5 + track.seams()[cursor] * (dx / length) - location.getX(),
-					track.zs()[from] + 0.5 + track.seams()[cursor] * (dz / length) - location.getZ());
-		} else if (!jump && !hop && track.leaves()[from]
-				&& track.alongX()[from] == (track.zs()[cursor] == track.zs()[from])) {
+			yaw = yaw(takeOff.x() + 0.5 + seam * (dx / length) - location.getX(),
+					takeOff.z() + 0.5 + seam * (dz / length) - location.getZ());
+		} else if (!jump && !diagonal && takeOff.aimsAtPlate()
+				&& takeOff.plate().acrossX() == (landing.x() == takeOff.x())) {
 			// Along a plate nailed beside the row: turning for the landing's centre would
 			// slide the box off the panel before the seam.
-			yaw = track.alongX()[from]
-					? yaw(Integer.signum(track.xs()[cursor] - track.xs()[from]), track.az()[from] - location.getZ())
-					: yaw(track.ax()[from] - location.getX(), Integer.signum(track.zs()[cursor] - track.zs()[from]));
+			yaw = takeOff.plate().acrossX()
+					? yaw(takeOff.aimX() - location.getX(), Integer.signum(landing.z() - takeOff.z()))
+					: yaw(Integer.signum(landing.x() - takeOff.x()), takeOff.aimZ() - location.getZ());
 		}
 		press(location, yaw, true, false, jump || swimsUp(location), holdsSprint(), false);
 	}
@@ -1856,9 +1913,9 @@ public final class PathWalker {
 	/** Keeps the leap the body presses jump for, to read where it comes down. */
 	private void startLeap() {
 		if (goal != null) {
-			int from = cursor - 1;
-			leap = new Leap(track.xs()[from], track.ys()[from], track.zs()[from], track.xs()[cursor],
-					track.ys()[cursor], track.zs()[cursor]);
+			var takeOff = track.at(cursor - 1);
+			var landing = track.at(cursor);
+			pressedLeap = new LeapEnds(takeOff.x(), takeOff.y(), takeOff.z(), landing.x(), landing.y(), landing.z());
 			leapFlown = false;
 			leapPushed = false;
 		}
@@ -1870,26 +1927,26 @@ public final class PathWalker {
 	 * for a leaf's plate, and for a landing it would slide off.
 	 */
 	private void fly(Location location, boolean onGround) {
-		int from = cursor - 1;
-		var pillar = track.pillars()[cursor];
+		var takeOff = track.at(cursor - 1);
+		var landing = track.at(cursor);
+		var pillar = landing.leap().pillar();
 		boolean forward = true;
 		boolean backward = false;
-		if (onGround || !track.leaves()[cursor]) {
+		if (onGround || !landing.aimsAtPlate()) {
 			gliding = false;
 		}
-		if (!onGround && track.leaves()[cursor]) {
+		if (!onGround && landing.aimsAtPlate()) {
 			// ONTO A LEAF'S PLATE: the arc is some three and a half blocks long, the
 			// plate's band under one, and nothing catches the body behind it. Backward
 			// while the step gains on the aim, no key once it stops gaining. That glide
 			// is held to the landing: a falling body creeps on, and a brake armed again
 			// on that creep would rock it between two keys.
-			boolean acrossZ = track.alongX()[cursor];
-			double toward = Math
-					.signum(acrossZ ? track.zs()[cursor] - track.zs()[from] : track.xs()[cursor] - track.xs()[from]);
+			boolean acrossX = landing.plate().acrossX();
+			double toward = Math.signum(acrossX ? landing.x() - takeOff.x() : landing.z() - takeOff.z());
 			if (!gliding && previous != null && toward != 0) {
-				double now = acrossZ ? location.getZ() : location.getX();
-				double gain = (now - (acrossZ ? previous.getZ() : previous.getX())) * toward;
-				double room = ((acrossZ ? track.az() : track.ax())[cursor] - now) * toward;
+				double now = acrossX ? location.getX() : location.getZ();
+				double gain = (now - (acrossX ? previous.getX() : previous.getZ())) * toward;
+				double room = ((acrossX ? landing.aimX() : landing.aimZ()) - now) * toward;
 				gliding = gain <= 0;
 				backward = !gliding && room <= HOP_BRAKE * gain;
 			}
@@ -1900,26 +1957,23 @@ public final class PathWalker {
 			// further than ARRIVAL_RADIUS past the aim. A shorter hop keeps every key, so
 			// the longest ones lose nothing.
 			var world = track.world();
-			int x = track.xs()[cursor];
-			int y = track.ys()[cursor];
-			int z = track.zs()[cursor];
-			double ax = track.ax()[cursor];
-			double az = track.az()[cursor];
-			double ux = ax - (track.xs()[from] + 0.5);
-			double uz = az - (track.zs()[from] + 0.5);
+			double ux = landing.aimX() - (takeOff.x() + 0.5);
+			double uz = landing.aimZ() - (takeOff.z() + 0.5);
 			double length = Math.hypot(ux, uz);
 			ux /= length;
 			uz /= length;
-			var floor = clearance.read(world, x, y - 1, z);
-			double top = y - 1 + floor.high();
+			var floor = clearance.read(world, landing.x(), landing.y() - 1, landing.z());
+			double top = landing.y() - 1 + floor.high();
 			boolean mayBrake = previous != null && (floor.kind() == Kind.FLOOR || floor.kind() == Kind.SCAFFOLD)
 					&& location.getY() >= top;
 			// What catches a body one block past the aim: a floor no lower than a step
 			// down, or a wall
-			for (int cx = (int) Math.floor(ax + ux - BODY_HALF_WIDTH); mayBrake
-					&& cx <= ax + ux + BODY_HALF_WIDTH; cx++) {
-				for (int cz = (int) Math.floor(az + uz - BODY_HALF_WIDTH); cz <= az + uz + BODY_HALF_WIDTH; cz++) {
-					for (int cy = y - 2; cy <= y + 1 && (cx != x || cz != z); cy++) {
+			for (int cx = (int) Math.floor(landing.aimX() + ux - BODY_HALF_WIDTH); mayBrake
+					&& cx <= landing.aimX() + ux + BODY_HALF_WIDTH; cx++) {
+				for (int cz = (int) Math.floor(landing.aimZ() + uz - BODY_HALF_WIDTH); cz <= landing.aimZ() + uz
+						+ BODY_HALF_WIDTH; cz++) {
+					for (int cy = landing.y() - 2; cy <= landing.y() + 1
+							&& (cx != landing.x() || cz != landing.z()); cy++) {
 						var kind = clearance.read(world, cx, cy, cz).kind();
 						if (kind == Kind.FLOOR || kind == Kind.SCAFFOLD || kind == Kind.POST) {
 							mayBrake = false;
@@ -1929,7 +1983,7 @@ public final class PathWalker {
 			}
 			if (mayBrake) {
 				// The rest of the flight, forward held
-				double past = (location.getX() - ax) * ux + (location.getZ() - az) * uz;
+				double past = (location.getX() - landing.aimX()) * ux + (location.getZ() - landing.aimZ()) * uz;
 				double step = (location.getX() - previous.getX()) * ux + (location.getZ() - previous.getZ()) * uz;
 				double kept = previousOnGround ? GROUND_KEPT : AIR_KEPT;
 				double height = location.getY();
@@ -1964,7 +2018,7 @@ public final class PathWalker {
 			// Along the hop's line: aimed at the landing, the heading would turn about as
 			// the body comes level with it, and backward would then drive it off the
 			// edge.
-			yaw = yaw(track.ax()[cursor] - (track.xs()[from] + 0.5), track.az()[cursor] - (track.zs()[from] + 0.5));
+			yaw = yaw(landing.aimX() - (takeOff.x() + 0.5), landing.aimZ() - (takeOff.z() + 0.5));
 		}
 		press(location, yaw, forward, backward, forward && swimsUp(location), holdsSprint(), false);
 	}
@@ -2000,13 +2054,14 @@ public final class PathWalker {
 	 * The measures are ordinary ground's: on ice the body still slides past.
 	 */
 	private void dropOntoPlate(Location location, boolean onGround) {
-		boolean acrossZ = track.alongX()[cursor];
-		double toAim = acrossZ ? track.az()[cursor] - location.getZ() : track.ax()[cursor] - location.getX();
+		var next = track.at(cursor);
+		boolean acrossX = next.plate().acrossX();
+		double toAim = acrossX ? next.aimX() - location.getX() : next.aimZ() - location.getZ();
 		double room = Math.abs(toAim);
 		boolean forward = true;
 		boolean backward = false;
 		if (previous != null) {
-			double step = acrossZ ? location.getZ() - previous.getZ() : location.getX() - previous.getX();
+			double step = acrossX ? location.getX() - previous.getX() : location.getZ() - previous.getZ();
 			double gain = step * Math.signum(toAim);
 			if (!onGround) {
 				backward = gain > 0 && room <= gain * gain / (2 * AIR_PUSH);
@@ -2014,7 +2069,7 @@ public final class PathWalker {
 			} else if (Math.abs(step) >= AT_REST) {
 				// A body at rest always walks on: something beside the drop may hold it up
 				// over the band.
-				double slack = (track.gapHi()[cursor] - track.gapLo()[cursor]) / 2;
+				double slack = (next.band().to() - next.band().from()) / 2;
 				double kept = gain * GROUND_KEPT;
 				forward = kept + GROUND_PUSH <= room + slack;
 				backward = !forward && kept > room;
@@ -2024,7 +2079,7 @@ public final class PathWalker {
 		if (!forward) {
 			// Straight across the plate. Not yaw(0, -1), which gives -180.
 			float acrossZYaw = toAim < 0 ? 180f : 0f;
-			yaw = acrossZ ? acrossZYaw : yaw(Math.signum(toAim), 0);
+			yaw = acrossX ? yaw(Math.signum(toAim), 0) : acrossZYaw;
 		}
 		press(location, yaw, forward, backward, forward && swimsUp(location), false, false);
 	}
@@ -2035,46 +2090,54 @@ public final class PathWalker {
 	 * long enough to come down on, with headroom over it.
 	 */
 	private void walk(Location location, int level, boolean onGround) {
-		var xs = track.xs();
-		var ys = track.ys();
-		var zs = track.zs();
+		var next = track.at(cursor);
 		boolean jump = false;
-		if (onGround && horizontalDistanceTo(cursor, location) <= STEP_REACH && ys[cursor] >= level) {
-			var floor = clearance.read(track.world(), xs[cursor], ys[cursor] - 1, zs[cursor]);
+		if (onGround && next.horizontalDistanceTo(location) <= STEP_REACH && next.y() >= level) {
+			var floor = clearance.read(track.world(), next.x(), next.y() - 1, next.z());
 			double low = floor.kind() == Kind.FLOOR ? floor.low() : 1;
 			double high = floor.kind() == Kind.FLOOR ? floor.high() : 1;
 			double step = body.getStepHeight() + LEVEL_EPSILON;
-			jump = ys[cursor] - 1 + low - location.getY() > step || high - low > step;
+			jump = next.y() - 1 + low - location.getY() > step || high - low > step;
 		}
 
 		// A SPRINT-JUMP
-		int from = Math.max(cursor - 1, 0);
-		int dx = xs[cursor] - xs[from];
-		int dz = zs[cursor] - zs[from];
-		if (!jump && pace == Pace.FASTEST && canSprint() && onGround && ys[from] == level && ys[cursor] == level
+		int first = Math.max(cursor - 1, 0);
+		var behind = track.at(first);
+		int dx = next.x() - behind.x();
+		int dz = next.z() - behind.z();
+		if (!jump && pace == Pace.FASTEST && canSprint() && onGround && behind.y() == level && next.y() == level
 				&& Math.max(Math.abs(dx), Math.abs(dz)) == 1) {
 			int end = cursor;
-			while (end + 1 < track.size() && ys[end + 1] == level && xs[end + 1] - xs[end] == dx
-					&& zs[end + 1] - zs[end] == dz && !track.isGap(end + 1)) {
+			while (end + 1 < track.size()) {
+				var point = track.at(end);
+				var after = track.at(end + 1);
+				if (after.y() != level || after.x() - point.x() != dx || after.z() - point.z() != dz
+						|| after.leap() != null) {
+					break;
+				}
 				end++;
 			}
 			// Off the line from the last point's aim, which a post shifts off its centre
-			double offset = Math
-					.abs((location.getX() - track.ax()[from]) * dz - (location.getZ() - track.az()[from]) * dx)
+			double offset = Math.abs((location.getX() - behind.aimX()) * dz - (location.getZ() - behind.aimZ()) * dx)
 					/ Math.hypot(dx, dz);
-			jump = offset <= LINE_TOLERANCE && horizontalDistanceTo(end, location) >= SPRINT_JUMP_REACH;
-			for (int i = from; jump && i <= end; i++) {
-				if (track.sneaks()[i] || track.climbs()[i] || hasDoor(i)) {
+			jump = offset <= LINE_TOLERANCE && track.at(end).horizontalDistanceTo(location) >= SPRINT_JUMP_REACH;
+			for (int i = first; jump && i <= end; i++) {
+				var point = track.at(i);
+				if (point.sneak() || point.climb() || hasDoor(point)) {
 					end = i - 1;
-					jump = i > cursor && horizontalDistanceTo(end, location) >= SPRINT_JUMP_REACH;
+					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= SPRINT_JUMP_REACH;
 				}
 			}
 			var world = track.world();
 			int head = level + 2;
-			for (int i = from; jump && i <= end; i++) {
-				jump = clearance.passable(world, xs[i], head, zs[i])
-						&& (i == end || dx == 0 || dz == 0 || clearance.passable(world, xs[i + 1], head, zs[i])
-								&& clearance.passable(world, xs[i], head, zs[i + 1]));
+			for (int i = first; jump && i <= end; i++) {
+				var point = track.at(i);
+				jump = clearance.passable(world, point.x(), head, point.z());
+				if (jump && i < end && dx != 0 && dz != 0) {
+					var after = track.at(i + 1);
+					jump = clearance.passable(world, after.x(), head, point.z())
+							&& clearance.passable(world, point.x(), head, after.z());
+				}
 			}
 		}
 		press(location, yawToCursor(location), true, false, jump || swimsUp(location), holdsSprint(), false);
@@ -2087,10 +2150,11 @@ public final class PathWalker {
 	 */
 	private void press(Location location, float yaw, boolean forward, boolean backward, boolean jump, boolean sprint,
 			boolean sneak) {
+		var next = track.at(cursor);
 		boolean gasping = breathless();
 		writeMovement(yaw, forward, jump || gasping, sprint && !gasping, sneak, backward);
-		double dy = track.ys()[cursor] - location.getY();
-		double horizontal = Math.max(horizontalDistanceTo(cursor, location), 1e-6);
+		double dy = next.y() - location.getY();
+		double horizontal = Math.max(next.horizontalDistanceTo(location), 1e-6);
 		controls.setLook(yaw, Math.clamp((float) -Math.toDegrees(Math.atan2(dy, horizontal)) + 0f, -90f, 90f));
 	}
 
@@ -2145,8 +2209,9 @@ public final class PathWalker {
 	}
 
 	private float yawToCursor(Location location) {
-		return horizontalDistanceTo(cursor, location) > 1e-6
-				? yaw(track.ax()[cursor] - location.getX(), track.az()[cursor] - location.getZ())
+		var next = track.at(cursor);
+		return next.horizontalDistanceTo(location) > 1e-6
+				? yaw(next.aimX() - location.getX(), next.aimZ() - location.getZ())
 				: body.getLookYaw();
 	}
 
@@ -2170,16 +2235,16 @@ public final class PathWalker {
 	 * one of the two before.
 	 */
 	private boolean sneaking(Location location, int level) {
-		var sneaks = track.sneaks();
-		if (sneaks[cursor]) {
+		if (track.at(cursor).sneak()) {
 			return true;
 		}
 		double x = location.getX();
 		double z = location.getZ();
 		for (int i = Math.max(0, cursor - 2); i < cursor; i++) {
-			if (sneaks[i] && track.ys()[i] == level && x + BODY_HALF_WIDTH > track.xs()[i]
-					&& x - BODY_HALF_WIDTH < track.xs()[i] + 1 && z + BODY_HALF_WIDTH > track.zs()[i]
-					&& z - BODY_HALF_WIDTH < track.zs()[i] + 1) {
+			var point = track.at(i);
+			if (point.sneak() && point.y() == level && x + BODY_HALF_WIDTH > point.x()
+					&& x - BODY_HALF_WIDTH < point.x() + 1 && z + BODY_HALF_WIDTH > point.z()
+					&& z - BODY_HALF_WIDTH < point.z() + 1) {
 				return true;
 			}
 		}
@@ -2193,33 +2258,34 @@ public final class PathWalker {
 	 * carries the centre over the edge while the body still stands on it.
 	 */
 	private boolean onTakeOff(Location location, int level, boolean onGround) {
-		if (!track.isGap(cursor)) {
+		var landing = track.at(cursor);
+		if (landing.leap() == null) {
 			return false;
 		}
-		int fromX = track.xs()[cursor - 1];
-		int fromY = track.ys()[cursor - 1];
-		int fromZ = track.zs()[cursor - 1];
+		var takeOff = track.at(cursor - 1);
 		if (!onGround) {
-			return track.hops()[cursor] != null && location.getBlockX() == fromX && location.getBlockZ() == fromZ
-					&& level == fromY && clearance.climbable(track.world(), fromX, level, fromZ);
+			return landing.hop() != null && location.getBlockX() == takeOff.x() && location.getBlockZ() == takeOff.z()
+					&& level == takeOff.y() && clearance.climbable(track.world(), takeOff.x(), level, takeOff.z());
 		}
 		// The axis the leap runs along, the further of the two for a hop off both
-		boolean alongX = Math.abs(track.xs()[cursor] - fromX) >= Math.abs(track.zs()[cursor] - fromZ);
-		if (level == fromY && (alongX ? holds(fromX, location.getX()) : holds(fromZ, location.getZ()))) {
+		boolean alongX = Math.abs(landing.x() - takeOff.x()) >= Math.abs(landing.z() - takeOff.z());
+		if (level == takeOff.y()
+				&& (alongX ? holds(takeOff.x(), location.getX()) : holds(takeOff.z(), location.getZ()))) {
 			return true;
 		}
 		// At a straight gap, one tick more: the ground flag is what the body met
 		// before its step moved it off the block, and a jump pressed on that tick
 		// still takes
-		if (before == null || track.isDiagonal(cursor)
-				|| holds(track.xs()[cursor], location.getX()) && holds(track.zs()[cursor], location.getZ())
+		if (before == null || landing.leap().diagonal()
+				|| holds(landing.x(), location.getX()) && holds(landing.z(), location.getZ())
 				|| Math.hypot(location.getX() - before.getX(), location.getZ() - before.getZ()) > STEP_OFF) {
 			return false;
 		}
 		var stood = location.clone();
 		stood.setX(before.getX());
 		stood.setZ(before.getZ());
-		return level(stood, true) == fromY && (alongX ? holds(fromX, before.getX()) : holds(fromZ, before.getZ()));
+		return level(stood, true) == takeOff.y()
+				&& (alongX ? holds(takeOff.x(), before.getX()) : holds(takeOff.z(), before.getZ()));
 	}
 
 	/** Whether the body's box meets that block, along one axis. */
@@ -2239,21 +2305,24 @@ public final class PathWalker {
 	 * landing.
 	 */
 	private boolean midFlight(Location location) {
-		if (track == null || !track.isGap(cursor) && !track.isDrop(cursor)) {
+		if (track == null) {
+			return false;
+		}
+		var next = track.at(cursor);
+		if (next.leap() == null && !next.drop()) {
 			return false;
 		}
 		if (body.isOnGround()) {
 			// On its first tick off an edge, a body still reports the ground its feet
 			// left (ParkourReachIT): it falls once its centre is off the edge's block.
-			if (!track.isDrop(cursor) || location.getY() <= track.ys()[cursor - 1] - 1 + LOWEST_EDGE) {
+			var behind = track.at(cursor - 1);
+			if (!next.drop() || location.getY() <= behind.y() - 1 + LOWEST_EDGE) {
 				return false;
 			}
 			int x = location.getBlockX();
 			int z = location.getBlockZ();
-			int fromX = track.xs()[cursor - 1];
-			int fromZ = track.zs()[cursor - 1];
-			return (x == fromX || x == track.xs()[cursor]) && (z == fromZ || z == track.zs()[cursor])
-					&& (x != fromX || z != fromZ);
+			return (x == behind.x() || x == next.x()) && (z == behind.z() || z == next.z())
+					&& (x != behind.x() || z != behind.z());
 		}
 		return !afloat(location);
 	}
@@ -2263,35 +2332,22 @@ public final class PathWalker {
 	 * band beside a post or on a plate, and landed there after a drop or a leap.
 	 */
 	private boolean reached(int i, Location location, int level, boolean onGround) {
-		if (!inAim(i, location)) {
+		var point = track.at(i);
+		boolean there = point.band() == null
+				? location.getBlockX() == point.x() && location.getBlockZ() == point.z()
+				: point.inBand(location);
+		if (!there) {
 			return false;
 		}
-		if (!track.aimed()[i] && (location.getBlockX() != track.xs()[i] || location.getBlockZ() != track.zs()[i])) {
-			return false;
+		if (point.climb()) {
+			return level == point.y();
 		}
-		if (track.climbs()[i]) {
-			return level == track.ys()[i];
-		}
-		if (level == track.ys()[i]) {
-			return onGround || !track.needsGround(i) || afloat(location) && wetPoint(i);
+		if (level == point.y()) {
+			return onGround || !point.needsGround() || afloat(location) && wetPoint(point);
 		}
 		// Passed over in a sprint-jump, on the flat.
-		return !onGround && level == track.ys()[i] + 1 && i > 0 && track.ys()[i] == track.ys()[i - 1] && !track.isGap(i)
-				&& !track.needsGround(i - 1);
-	}
-
-	/**
-	 * Whether the body is in the band of a point aimed past a post or on a leaf;
-	 * any body is in the aim of another point.
-	 */
-	private boolean inAim(int i, Location location) {
-		if (!track.aimed()[i]) {
-			return true;
-		}
-		double along = track.alongX()[i] ? location.getX() : location.getZ();
-		double lateral = track.alongX()[i] ? location.getZ() : location.getX();
-		return (int) Math.floor(along) == (track.alongX()[i] ? track.xs()[i] : track.zs()[i])
-				&& lateral >= track.gapLo()[i] - BAND_EPSILON && lateral <= track.gapHi()[i] + BAND_EPSILON;
+		return !onGround && level == point.y() + 1 && i > 0 && track.at(i - 1).y() == point.y() && point.leap() == null
+				&& !track.at(i - 1).needsGround();
 	}
 
 	/**
@@ -2323,19 +2379,6 @@ public final class PathWalker {
 		return level;
 	}
 
-	private double distanceTo(int i, Location location) {
-		double dx = track.ax()[i] - location.getX();
-		double dy = track.ys()[i] - location.getY();
-		double dz = track.az()[i] - location.getZ();
-		return Math.sqrt(dx * dx + dy * dy + dz * dz);
-	}
-
-	private double horizontalDistanceTo(int i, Location location) {
-		double dx = track.ax()[i] - location.getX();
-		double dz = track.az()[i] - location.getZ();
-		return Math.sqrt(dx * dx + dz * dz);
-	}
-
 	/**
 	 * How far the body stands, in the round, from the path still to walk: from the
 	 * point before the cursor, or the first point the current lines replaced, to
@@ -2346,14 +2389,15 @@ public final class PathWalker {
 		int anchor = Math.max(line == null ? cursor - 1 : lineStart, 0);
 		int last = track.size() - 1;
 		double distance = Double.POSITIVE_INFINITY;
-		for (int from = anchor; from == anchor || from < last; from++) {
-			int to = Math.min(from + 1, last);
-			double x0 = track.ax()[from];
-			double y0 = track.ys()[from];
-			double z0 = track.az()[from];
-			double ux = track.ax()[to] - x0;
-			double uy = track.ys()[to] - y0;
-			double uz = track.az()[to] - z0;
+		for (int i = anchor; i == anchor || i < last; i++) {
+			var start = track.at(i);
+			var end = track.at(Math.min(i + 1, last));
+			double x0 = start.aimX();
+			double y0 = start.y();
+			double z0 = start.aimZ();
+			double ux = end.aimX() - x0;
+			double uy = end.y() - y0;
+			double uz = end.aimZ() - z0;
 			double length = ux * ux + uy * uy + uz * uz;
 			double along = length == 0
 					? 0
@@ -2404,8 +2448,8 @@ public final class PathWalker {
 		return waterTop(location) - location.getY() >= AFLOAT_DEPTH;
 	}
 
-	private boolean wetPoint(int i) {
-		return clearance.water(track.world(), track.xs()[i], track.ys()[i], track.zs()[i]);
+	private boolean wetPoint(Point point) {
+		return clearance.water(track.world(), point.x(), point.y(), point.z());
 	}
 
 	/**
@@ -2482,7 +2526,7 @@ public final class PathWalker {
 		trackGoal = fromGoal;
 		cursor = afterNearest(location);
 		furthest = cursor;
-		best = distanceTo(cursor, location);
+		best = track.at(cursor).distanceTo(location);
 		line = null;
 		scan = -1;
 		gliding = false;
@@ -2501,7 +2545,7 @@ public final class PathWalker {
 		int nearest = 0;
 		double nearestDistance = Double.POSITIVE_INFINITY;
 		for (int i = 0; i < track.size(); i++) {
-			double d = distanceTo(i, location);
+			double d = track.at(i).distanceTo(location);
 			if (d < nearestDistance) {
 				nearest = i;
 				nearestDistance = d;
@@ -2518,7 +2562,7 @@ public final class PathWalker {
 		carrying = false;
 		offPathPending = false;
 		previous = null;
-		leap = null;
+		pressedLeap = null;
 	}
 
 	/** Drops the searches, and what the walk to a goal counted. */
@@ -2570,80 +2614,60 @@ public final class PathWalker {
 			zs[i] = point.getBlockZ();
 		}
 
-		// SNEAKS, CLIMBS AND PARKOUR HOPS, from the search's hints or the blocks
+		// PARKOUR HOPS, as the path describes them, and LEAPS: more than one block
+		// along one axis, or a parkour hop off both, which only the hint tells from
+		// a diagonal walk
 		var hinted = path instanceof HintedPathResult h ? h : null;
-		var sneaks = new boolean[n];
-		var climbs = new boolean[n];
 		var hops = new Hop[n];
-		var ax = new double[n];
-		var az = new double[n];
-		for (int i = 0; i < n; i++) {
-			ax[i] = xs[i] + 0.5;
-			az[i] = zs[i] + 0.5;
-			var move = hinted == null ? null : hinted.getMove(i);
-			// Only a sneaking body fits under a floor at its head.
-			sneaks[i] = move == PathMove.SNEAK || clearance.read(world, xs[i], ys[i] + 1, zs[i]).kind() == Kind.FLOOR;
-			if (i == 0) {
-				continue;
-			}
-			climbs[i] = move == PathMove.CLIMB
-					|| xs[i] == xs[i - 1] && zs[i] == zs[i - 1] && Math.abs(ys[i] - ys[i - 1]) == 1
-							&& (clearance.climbable(world, xs[i], ys[i], zs[i])
-									|| clearance.climbable(world, xs[i], ys[i - 1], zs[i])
-									|| clearance.scaffolding(world, xs[i], ys[i], zs[i])
-									|| clearance.scaffolding(world, xs[i], ys[i - 1], zs[i])
-									|| clearance.scaffolding(world, xs[i], Math.min(ys[i], ys[i - 1]) - 1, zs[i]));
-			if (move == PathMove.PARKOUR) {
+		var leaps = new boolean[n];
+		for (int i = 1; i < n; i++) {
+			if (hinted != null && hinted.getMove(i) == PathMove.PARKOUR) {
 				hops[i] = hinted.getHop(i);
 				if (hops[i] == null) {
 					throw new UndescribedHop(i);
 				}
 			}
+			int dx = Math.abs(xs[i] - xs[i - 1]);
+			int dz = Math.abs(zs[i] - zs[i - 1]);
+			leaps[i] = (dx == 0) != (dz == 0) && Math.max(dx, dz) > 1 || hops[i] != null && dx != 0 && dz != 0;
 		}
 
 		// POINTS ON A LEAF: the plate of an open trapdoor or iron door is the only
 		// floor of its cell. The body aims at the middle of the band where its box
 		// still overlaps that plate, across the plate's thin axis
 		var blocks = new LineBlocks(world, walkRule);
-		var aimed = new boolean[n];
-		var leaves = new boolean[n];
-		var alongX = new boolean[n];
-		var gapLo = new double[n];
-		var gapHi = new double[n];
-		var plateLo = new double[n];
-		var plateHi = new double[n];
+		var plateBands = new Hop.Band[n];
+		var bands = new Hop.Band[n];
 		for (int i = 0; i < n; i++) {
 			var floor = blocks.shape(xs[i], ys[i] - 1, zs[i]);
 			if (floor.reading().kind() != Kind.EDGE || clearance.climbable(world, xs[i], ys[i] - 1, zs[i])) {
 				continue;
 			}
-			var plate = floor.footprint();
-			double spanX = plate.maxX() - plate.minX();
-			double spanZ = plate.maxZ() - plate.minZ();
+			var panel = floor.footprint();
+			double spanX = panel.maxX() - panel.minX();
+			double spanZ = panel.maxZ() - panel.minZ();
 			if (spanX == spanZ) {
 				continue;
 			}
-			boolean along = spanZ < spanX;
-			aimed[i] = true;
-			leaves[i] = true;
-			alongX[i] = along;
-			plateLo[i] = (along ? zs[i] + plate.minZ() : xs[i] + plate.minX()) - BlockModel.BODY_HALF_WIDTH
-					+ BlockModel.FLOOR_OVERLAP;
-			plateHi[i] = (along ? zs[i] + plate.maxZ() : xs[i] + plate.maxX()) + BlockModel.BODY_HALF_WIDTH
-					- BlockModel.FLOOR_OVERLAP;
+			boolean acrossX = spanX < spanZ;
+			plateBands[i] = new Hop.Band(acrossX,
+					(acrossX ? xs[i] + panel.minX() : zs[i] + panel.minZ()) - BlockModel.BODY_HALF_WIDTH
+							+ BlockModel.FLOOR_OVERLAP,
+					(acrossX ? xs[i] + panel.maxX() : zs[i] + panel.maxZ()) + BlockModel.BODY_HALF_WIDTH
+							- BlockModel.FLOOR_OVERLAP);
 
 			// What stands beside the plate narrows the band: at the body's level, a block
 			// it cannot be lifted onto without leaving that level (a carpet or a half
 			// slab leaves it free); and, above, the ledge a drop walks off with the
 			// floors level with it, which hold the box up until it is clear of them
-			boolean drop = i > 0 && ys[i - 1] > ys[i] && !isLeap(xs, zs, i, hops);
-			double lo = plateLo[i];
-			double hi = plateHi[i];
+			boolean fromAbove = i > 0 && ys[i - 1] > ys[i] && !leaps[i];
+			double lo = plateBands[i].from();
+			double hi = plateBands[i].to();
 			for (int side = -1; side <= 1; side += 2) {
-				int x = along ? xs[i] : xs[i] + side;
-				int z = along ? zs[i] + side : zs[i];
-				boolean ledge = drop && xs[i - 1] == x && zs[i - 1] == z;
-				for (int y = ys[i]; y < (drop ? Math.max(ys[i] + 2, ys[i - 1]) : ys[i] + 2); y++) {
+				int x = acrossX ? xs[i] + side : xs[i];
+				int z = acrossX ? zs[i] : zs[i] + side;
+				boolean ledge = fromAbove && xs[i - 1] == x && zs[i - 1] == z;
+				for (int y = ys[i]; y < (fromAbove ? Math.max(ys[i] + 2, ys[i - 1]) : ys[i] + 2); y++) {
 					var beside = blocks.shape(x, y, z);
 					boolean narrows = switch (beside.reading().kind()) {
 						case BLOCKED, POST -> true;
@@ -2653,47 +2677,39 @@ public final class PathWalker {
 					};
 					var box = beside.footprint();
 					if (narrows && side < 0) {
-						lo = Math.max(lo, (along ? z + box.maxZ() : x + box.maxX()) + BlockModel.BODY_HALF_WIDTH);
+						lo = Math.max(lo, (acrossX ? x + box.maxX() : z + box.maxZ()) + BlockModel.BODY_HALF_WIDTH);
 					} else if (narrows) {
-						hi = Math.min(hi, (along ? z + box.minZ() : x + box.minX()) - BlockModel.BODY_HALF_WIDTH);
+						hi = Math.min(hi, (acrossX ? x + box.minX() : z + box.minZ()) - BlockModel.BODY_HALF_WIDTH);
 					}
 				}
 			}
 			// A stand no body holds, which the search offers all the same, keeps its band.
-			gapLo[i] = hi > lo ? lo : plateLo[i];
-			gapHi[i] = hi > lo ? hi : plateHi[i];
+			bands[i] = hi > lo ? new Hop.Band(acrossX, lo, hi) : plateBands[i];
 		}
-		// A post may take over a plate's aim below: the panel still ends where it ends.
-		var plates = leaves.clone();
-		var platesAlongX = alongX.clone();
 
 		// POINTS PAST A POST: the body aims at the middle of the room beside it,
 		// shared by the points one step before and after it. A path that turns there
 		// is not aimed
 		var bodyAt = body.getLocation();
+		var aimTakenOver = new boolean[n];
 		for (int i = 0; i < n; i++) {
-			boolean hop = hops[i] != null && isLeap(xs, zs, i, hops);
-			var landing = hop ? hops[i].band() : null;
-			if (hop && landing == null) {
+			boolean parkourLeap = hops[i] != null && leaps[i];
+			var landingBand = parkourLeap ? hops[i].band() : null;
+			if (parkourLeap && landingBand == null) {
 				continue;
 			}
 			int in = stepAxis(xs, ys, zs, i, i - 1);
 			int out = stepAxis(xs, ys, zs, i, i + 1);
-			boolean along;
 			// For the point before, this one and the one after; null leaves its aim alone
-			var bands = new double[3][];
-			if (landing != null) {
+			var rooms = new Hop.Band[3];
+			if (landingBand != null) {
 				// The path's, and the part of it that goes on beside the next point: nothing
 				// there sends the body through the landing's posts
-				along = !landing.acrossX();
-				bands[1] = new double[]{landing.from(), landing.to()};
-				int side = Integer.signum(along ? zs[i - 1] - zs[i] : xs[i - 1] - xs[i]);
-				var next = out == (along ? 1 : 0)
-						? besidePosts(blocks, xs[i + 1], ys[i + 1], zs[i + 1], along, side)
-						: null;
-				if (next != null && Math.min(landing.to(), next[1])
-						- Math.max(landing.from(), next[0]) >= BlockModel.POST_SLACK) {
-					bands[2] = new double[]{Math.max(landing.from(), next[0]), Math.min(landing.to(), next[1])};
+				boolean acrossX = landingBand.acrossX();
+				rooms[1] = landingBand;
+				if (out == (acrossX ? 0 : 1)) {
+					int side = Integer.signum(acrossX ? xs[i - 1] - xs[i] : zs[i - 1] - zs[i]);
+					rooms[2] = shared(landingBand, besidePosts(blocks, xs[i + 1], ys[i + 1], zs[i + 1], acrossX, side));
 				}
 			} else {
 				var feet = blocks.shape(xs[i], ys[i], zs[i]);
@@ -2708,147 +2724,161 @@ public final class PathWalker {
 				if (in < 0 && out < 0 || in >= 0 && out >= 0 && in != out) {
 					continue;
 				}
-				along = Math.max(in, out) == 1;
+				boolean acrossX = Math.max(in, out) == 0;
 				// The +1 side first, or -1 for a body that stands there, with this move at it
 				// or a step off: it cannot cross the posts. Further on, where it stands is
 				// stale
 				double postLo = Double.POSITIVE_INFINITY;
 				for (var block : new Shape[]{feet, head}) {
 					if (block.reading().kind() == Kind.POST) {
-						postLo = Math.min(postLo, along ? block.footprint().minZ() : block.footprint().minX());
+						postLo = Math.min(postLo, acrossX ? block.footprint().minX() : block.footprint().minZ());
 					}
 				}
-				boolean onLowSide = along
-						? bodyAt.getZ() < zs[i] + postLo && Math.abs(bodyAt.getX() - xs[i]) <= 2.5
-						: bodyAt.getX() < xs[i] + postLo && Math.abs(bodyAt.getZ() - zs[i]) <= 2.5;
+				boolean onLowSide = acrossX
+						? bodyAt.getX() < xs[i] + postLo && Math.abs(bodyAt.getZ() - zs[i]) <= 2.5
+						: bodyAt.getZ() < zs[i] + postLo && Math.abs(bodyAt.getX() - xs[i]) <= 2.5;
 				int first = onLowSide ? -1 : 1;
-				int from = in < 0 ? i : i - 1;
-				int to = out < 0 ? i : i + 1;
-				double[] band = null;
-				boolean bandFits = false;
+				int firstBeside = in < 0 ? i : i - 1;
+				int lastBeside = out < 0 ? i : i + 1;
+				Hop.Band room = null;
+				boolean roomFits = false;
 				for (int side : new int[]{first, -first}) {
 					double lo = Double.NEGATIVE_INFINITY;
 					double hi = Double.POSITIVE_INFINITY;
 					boolean open = true;
-					for (int e = from; open && e <= to; e++) {
-						var room = besidePosts(blocks, xs[e], ys[e], zs[e], along, side);
-						open &= room != null;
-						lo = room == null ? lo : Math.max(lo, room[0]);
-						hi = room == null ? hi : Math.min(hi, room[1]);
+					for (int e = firstBeside; open && e <= lastBeside; e++) {
+						var beside = besidePosts(blocks, xs[e], ys[e], zs[e], acrossX, side);
+						open &= beside != null;
+						lo = beside == null ? lo : Math.max(lo, beside.from());
+						hi = beside == null ? hi : Math.min(hi, beside.to());
+					}
+					if (!open || hi - lo < BlockModel.POST_SLACK) {
+						continue;
 					}
 					// The side that meets the points aimed already is taken before one that would
 					// move them: a walk along posts stays on its side
+					var found = new Hop.Band(acrossX, lo, hi);
 					boolean fits = true;
-					for (int e = from; e <= to; e++) {
-						fits &= !aimed[e] || alongX[e] != along
-								|| Math.min(gapHi[e], hi) - Math.max(gapLo[e], lo) >= BlockModel.POST_SLACK;
+					for (int e = firstBeside; e <= lastBeside; e++) {
+						fits &= bands[e] == null || bands[e].acrossX() != acrossX || shared(bands[e], found) != null;
 					}
-					if (open && hi - lo >= BlockModel.POST_SLACK && (band == null || !bandFits && fits)) {
-						band = new double[]{lo, hi};
-						bandFits = fits;
+					if (room == null || !roomFits && fits) {
+						room = found;
+						roomFits = fits;
 					}
 				}
-				bands[0] = from < i ? band : null;
-				bands[1] = band;
-				bands[2] = to > i ? band : null;
+				rooms[0] = firstBeside < i ? room : null;
+				rooms[1] = room;
+				rooms[2] = lastBeside > i ? room : null;
 			}
 			for (int e = Math.max(i - 1, 0); e <= Math.min(i + 1, n - 1); e++) {
-				var band = bands[e - i + 1];
-				if (band == null) {
+				var room = rooms[e - i + 1];
+				if (room == null) {
 					continue;
 				}
-				if (aimed[e] && alongX[e] == along
-						&& Math.min(gapHi[e], band[1]) - Math.max(gapLo[e], band[0]) >= BlockModel.POST_SLACK) {
-					gapLo[e] = Math.max(gapLo[e], band[0]);
-					gapHi[e] = Math.min(gapHi[e], band[1]);
-					leaves[e] &= landing == null;
-				} else if (landing != null || hops[e] == null || !isLeap(xs, zs, e, hops)) {
+				var both = shared(bands[e], room);
+				if (both != null) {
+					bands[e] = both;
+					aimTakenOver[e] |= landingBand != null;
+				} else if (landingBand != null || hops[e] == null || !leaps[e]) {
 					// But never the aim of a landing, for the point after it.
-					aimed[e] = true;
-					alongX[e] = along;
-					gapLo[e] = band[0];
-					gapHi[e] = band[1];
-					leaves[e] = false;
+					bands[e] = room;
+					aimTakenOver[e] = true;
 				}
 			}
 		}
+
+		// THE POINTS
+		var read = new ArrayList<Point>(n);
 		for (int i = 0; i < n; i++) {
-			if (aimed[i] && alongX[i]) {
-				az[i] = (gapLo[i] + gapHi[i]) / 2;
-			} else if (aimed[i]) {
-				ax[i] = (gapLo[i] + gapHi[i]) / 2;
+			int x = xs[i];
+			int y = ys[i];
+			int z = zs[i];
+			var behind = i == 0 ? null : read.get(i - 1);
+			var move = hinted == null ? null : hinted.getMove(i);
+			// Only a sneaking body fits under a floor at its head.
+			boolean sneak = move == PathMove.SNEAK || clearance.read(world, x, y + 1, z).kind() == Kind.FLOOR;
+			boolean climb = behind != null && (move == PathMove.CLIMB || x == behind.x() && z == behind.z()
+					&& Math.abs(y - behind.y()) == 1
+					&& (clearance.climbable(world, x, y, z) || clearance.climbable(world, x, behind.y(), z)
+							|| clearance.scaffolding(world, x, y, z) || clearance.scaffolding(world, x, behind.y(), z)
+							|| clearance.scaffolding(world, x, Math.min(y, behind.y()) - 1, z)));
+			boolean drop = behind != null && y < behind.y() && !climb;
+			var plate = plateBands[i] == null
+					? null
+					: new Plate(plateBands[i].acrossX(), plateBands[i].from(), plateBands[i].to(), !aimTakenOver[i]);
+			double aimX = x + 0.5;
+			double aimZ = z + 0.5;
+			if (bands[i] != null && bands[i].acrossX()) {
+				aimX = (bands[i].from() + bands[i].to()) / 2;
+			} else if (bands[i] != null) {
+				aimZ = (bands[i].from() + bands[i].to()) / 2;
 			}
-		}
 
-		// LEAPS, on the line from the take-off block's centre to the landing's aim, so
-		// after the aims
-		var seams = new double[n];
-		var pillars = new Hop.Pillar[n];
-		for (int i = 1; i < n; i++) {
-			if (!isLeap(xs, zs, i, hops)) {
-				continue;
-			}
-			int fromX = xs[i - 1];
-			int fromZ = zs[i - 1];
-			double dx = ax[i] - (fromX + 0.5);
-			double dz = az[i] - (fromZ + 0.5);
-			double length = Math.hypot(dx, dz);
+			// A LEAP, on the line from the take-off block's centre to the landing's aim
+			Leap leap = null;
+			if (leaps[i]) {
+				double dx = aimX - (behind.x() + 0.5);
+				double dz = aimZ - (behind.z() + 0.5);
+				double length = Math.hypot(dx, dz);
 
-			// The seam: a plate nailed to the edge the body comes from ends a stride
-			// before a full block does (ParkourReachIT's W5M runs: take-off centres 0.38
-			// to 0.49 in the cell, where a full block leaves at 1.3)
-			seams[i] = GAP_TAKEOFF;
-			double acrossPlate = platesAlongX[i - 1] ? dz : dx;
-			if (plates[i - 1] && acrossPlate != 0) {
-				int base = platesAlongX[i - 1] ? fromZ : fromX;
-				double min = plateLo[i - 1] - base + BlockModel.BODY_HALF_WIDTH - BlockModel.FLOOR_OVERLAP;
-				double max = plateHi[i - 1] - base - BlockModel.BODY_HALF_WIDTH + BlockModel.FLOOR_OVERLAP;
-				double end = acrossPlate > 0 ? max : 1 - min;
-				seams[i] = Math.min(GAP_TAKEOFF,
-						(end + BlockModel.BODY_HALF_WIDTH - 0.5) * length / Math.abs(acrossPlate) - 0.5);
+				// The seam: a plate nailed to the edge the body comes from ends a stride
+				// before a full block does (ParkourReachIT's W5M runs: take-off centres 0.38
+				// to 0.49 in the cell, where a full block leaves at 1.3)
+				double seam = GAP_TAKEOFF;
+				var takeOffPlate = behind.plate();
+				double acrossPlate = takeOffPlate == null ? 0 : takeOffPlate.acrossX() ? dx : dz;
+				if (acrossPlate != 0) {
+					int base = takeOffPlate.acrossX() ? behind.x() : behind.z();
+					double min = takeOffPlate.low() - base + BlockModel.BODY_HALF_WIDTH - BlockModel.FLOOR_OVERLAP;
+					double max = takeOffPlate.high() - base - BlockModel.BODY_HALF_WIDTH + BlockModel.FLOOR_OVERLAP;
+					double end = acrossPlate > 0 ? max : 1 - min;
+					seam = Math.min(GAP_TAKEOFF,
+							(end + BlockModel.BODY_HALF_WIDTH - 0.5) * length / Math.abs(acrossPlate) - 0.5);
+				}
+
+				// Its pillar, where that line runs into it: the box reaches the pillar before
+				// it leaves the pillar's row, or file. Not into a landing with posts, whose
+				// centre is no aim
+				var pillar = hops[i] == null ? null : hops[i].pillar();
+				if (pillar != null) {
+					double reach = 0.5 + BODY_HALF_WIDTH;
+					double met = pillar.inRow()
+							? (Math.abs(pillar.x() - behind.x()) - reach) / Math.abs(dx)
+							: (Math.abs(pillar.z() - behind.z()) - reach) / Math.abs(dz);
+					boolean meets = met < 1 && met * Math.abs(pillar.inRow() ? dz : dx) < reach;
+					boolean intoPosts = hops[i].band() != null && pillar.openX() == x && pillar.openZ() == z;
+					pillar = meets && !intoPosts ? pillar : null;
+				}
+				leap = new Leap(x != behind.x() && z != behind.z(), seam, pillar);
 			}
-			// Its pillar, where that line runs into it: the box reaches the pillar before
-			// it leaves the pillar's row, or file. Not into a landing with posts, whose
-			// centre is no aim
-			var pillar = hops[i] == null ? null : hops[i].pillar();
-			if (pillar == null || hops[i].band() != null && pillar.openX() == xs[i] && pillar.openZ() == zs[i]) {
-				continue;
-			}
-			double reach = 0.5 + BODY_HALF_WIDTH;
-			double met = pillar.inRow()
-					? (Math.abs(pillar.x() - fromX) - reach) / Math.abs(dx)
-					: (Math.abs(pillar.z() - fromZ) - reach) / Math.abs(dz);
-			if (met < 1 && met * Math.abs(pillar.inRow() ? dz : dx) < reach) {
-				pillars[i] = pillar;
-			}
+			read.add(new Point(x, y, z, aimX, aimZ, bands[i], plate, sneak, climb, drop, hops[i], leap));
 		}
-		return new Track(path, world, xs, ys, zs, sneaks, climbs, hops, pillars, ax, az, aimed, leaves, alongX, gapLo,
-				gapHi, plateLo, plateHi, seams, plates, path.canReachFinalPoint());
+		return new Track(path, world, List.copyOf(read), path.canReachFinalPoint());
 	}
 
 	/**
-	 * Whether point {@code i} leaps from the one before: more than one block along
-	 * one axis, or a parkour hop off both, which only the hint tells from a
-	 * diagonal walk.
+	 * @return the part two bands have in common; {@code null} without one of them,
+	 *         across different axes, or where less than
+	 *         {@link BlockModel#POST_SLACK} is left
 	 */
-	private static boolean isLeap(int[] xs, int[] zs, int i, Hop[] hops) {
-		if (i == 0) {
-			return false;
+	private static Hop.Band shared(Hop.Band a, Hop.Band b) {
+		if (a == null || b == null || a.acrossX() != b.acrossX()) {
+			return null;
 		}
-		int dx = Math.abs(xs[i] - xs[i - 1]);
-		int dz = Math.abs(zs[i] - zs[i - 1]);
-		return (dx == 0) != (dz == 0) && Math.max(dx, dz) > 1 || hops[i] != null && dx != 0 && dz != 0;
+		double from = Math.max(a.from(), b.from());
+		double to = Math.min(a.to(), b.to());
+		return to - from >= BlockModel.POST_SLACK ? new Hop.Band(a.acrossX(), from, to) : null;
 	}
 
 	/**
 	 * @return where the body's centre passes the posts of a cell on one side of
-	 *         them, across the walk, as a range of world coordinates; {@code null}
-	 *         if the column on that side is not open, or holds a post one below,
-	 *         which pokes half a block up
+	 *         them, across the walk; {@code null} if the column on that side is not
+	 *         open, or holds a post one below, which pokes half a block up
 	 */
-	private static double[] besidePosts(LineBlocks blocks, int x, int y, int z, boolean along, int side) {
-		int sideX = along ? x : x + side;
-		int sideZ = along ? z + side : z;
+	private static Hop.Band besidePosts(LineBlocks blocks, int x, int y, int z, boolean acrossX, int side) {
+		int sideX = acrossX ? x + side : x;
+		int sideZ = acrossX ? z : z + side;
 		if (blocks.shape(sideX, y, sideZ).reading().kind() != Kind.OPEN
 				|| blocks.shape(sideX, y + 1, sideZ).reading().kind() != Kind.OPEN
 				|| blocks.shape(sideX, y - 1, sideZ).reading().kind() == Kind.POST || !blocks.allows(sideX, y, sideZ)) {
@@ -2858,9 +2888,9 @@ public final class PathWalker {
 		var head = blocks.shape(x, y + 1, z);
 		var room = BlockModel.postGap(feet.reading().kind() == Kind.POST ? feet.footprint() : null,
 				head.reading().kind() == Kind.POST ? head.footprint() : null, blocks.shape(x, y - 1, z).footprint(),
-				along, side);
-		int across = along ? z : x;
-		return room == null ? null : new double[]{across + room[0], across + room[1]};
+				!acrossX, side);
+		int across = acrossX ? x : z;
+		return room == null ? null : new Hop.Band(acrossX, across + room[0], across + room[1]);
 	}
 
 	/**
@@ -2948,7 +2978,8 @@ public final class PathWalker {
 		@Override
 		public boolean pathPoint(int x, int y, int z) {
 			for (int i = start; i <= end; i++) {
-				if (track.xs()[i] == x && track.ys()[i] == y && track.zs()[i] == z) {
+				var point = track.at(i);
+				if (point.x() == x && point.y() == y && point.z() == z) {
 					return true;
 				}
 			}
