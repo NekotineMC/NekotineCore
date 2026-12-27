@@ -2171,14 +2171,7 @@ public final class PathWalker {
 
 	private void writeMovement(Float heading, boolean forward, boolean jump, boolean sprint, boolean sneak,
 			boolean backward) {
-		controls.setHeading(heading);
-		controls.setForward(forward);
-		controls.setBackward(backward);
-		controls.setLeft(false);
-		controls.setRight(false);
-		controls.setJump(jump);
-		controls.setSneak(sneak);
-		controls.setSprint(sprint);
+		controls.setMovement(new MovementKeys(heading, forward, backward, false, false, jump, sneak, sprint));
 	}
 
 	private void neutral() {

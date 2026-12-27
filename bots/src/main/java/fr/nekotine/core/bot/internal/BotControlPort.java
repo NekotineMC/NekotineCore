@@ -5,6 +5,7 @@ import fr.nekotine.core.navigation.Body;
 import fr.nekotine.core.navigation.BodyControls;
 import fr.nekotine.core.navigation.ControlArbiter;
 import fr.nekotine.core.navigation.ControlPriority;
+import fr.nekotine.core.navigation.MovementKeys;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
@@ -157,43 +158,8 @@ final class BotControlPort implements Body {
 	private final class Sink implements BodyControls {
 
 		@Override
-		public void setForward(boolean forward) {
-			bot.setForward(forward);
-		}
-
-		@Override
-		public void setBackward(boolean backward) {
-			bot.setBackward(backward);
-		}
-
-		@Override
-		public void setLeft(boolean left) {
-			bot.setLeft(left);
-		}
-
-		@Override
-		public void setRight(boolean right) {
-			bot.setRight(right);
-		}
-
-		@Override
-		public void setJump(boolean jump) {
-			bot.setJump(jump);
-		}
-
-		@Override
-		public void setSneak(boolean sneak) {
-			bot.setSneak(sneak);
-		}
-
-		@Override
-		public void setSprint(boolean sprint) {
-			bot.setSprint(sprint);
-		}
-
-		@Override
-		public void setHeading(Float yaw) {
-			bot.setHeading(yaw);
+		public void setMovement(MovementKeys keys) {
+			bot.setMovement(keys);
 		}
 
 		@Override

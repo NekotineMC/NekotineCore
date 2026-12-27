@@ -26,6 +26,7 @@ import fr.nekotine.core.bot.internal.BotBody;
 import fr.nekotine.core.navigation.Body;
 import fr.nekotine.core.navigation.BodyControls;
 import fr.nekotine.core.navigation.ControlPriority;
+import fr.nekotine.core.navigation.MovementKeys;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.List;
 import java.util.Queue;
@@ -184,6 +185,12 @@ class BotControlPortIT {
 		PaperServer.awaitTicks(3);
 	}
 
+	/** The keys the bot holds, as its single getters tell them. */
+	private static MovementKeys held(Bot bot) throws Exception {
+		return PaperServer.onMain(() -> new MovementKeys(bot.getHeading(), bot.isForward(), bot.isBackward(),
+				bot.isLeft(), bot.isRight(), bot.isJump(), bot.isSneak(), bot.isSprint()));
+	}
+
 	private static void assertLook(Bot bot, float yaw, float pitch) throws Exception {
 		PaperServer.onMain(() -> {
 			assertEquals(yaw, bot.getLookYaw(), EPSILON, "bot look yaw");
@@ -266,12 +273,12 @@ class BotControlPortIT {
 			// Direct first, then the port, then the reverse: the port wins both.
 			scene.early().every = b -> {
 				b.setForward(false);
-				port(b, ControlPriority.WALKER).setForward(true);
+				port(b, ControlPriority.WALKER).setMovement(MovementKeys.NONE.withForward(true));
 			};
 			PaperServer.awaitTicks(5);
 			assertTrue(PaperServer.onMain(bot::isForward), "the port's forward did not hold over a prior direct write");
 			scene.early().every = b -> {
-				port(b, ControlPriority.WALKER).setForward(true);
+				port(b, ControlPriority.WALKER).setMovement(MovementKeys.NONE.withForward(true));
 				b.setForward(false);
 			};
 			PaperServer.awaitTicks(5);
@@ -293,20 +300,49 @@ class BotControlPortIT {
 	}
 
 	@Test
-	void higherMovementWriterKeepsTheLowerPersistedKeys() throws Exception {
+	void aMovementWriteReleasesTheKeysItLeavesOut() throws Exception {
 		Scene scene = null;
 		try {
 			scene = scene();
 			var bot = scene.bot();
-			step(scene, b -> port(b, ControlPriority.WALKER).setForward(true), null);
-			// The brain takes the movement group with sneak only: forward persists.
-			step(scene, b -> port(b, ControlPriority.WALKER).setForward(false),
-					b -> port(b, ControlPriority.BRAIN).setSneak(true));
+			var all = new MovementKeys(90f, true, true, true, true, true, true, true);
+			step(scene, b -> port(b, ControlPriority.WALKER).setMovement(all), null);
+			assertEquals(all, held(bot));
+			assertTrue(PaperServer.onMain(() -> bot.player().getCurrentInput().isForward()),
+					"the server does not see forward");
+			// Nothing written since: they stay held.
+			PaperServer.awaitTicks(3);
+			assertEquals(all, held(bot));
+			// The brain takes the movement group with sneak only.
+			var sneak = MovementKeys.NONE.withSneak(true);
+			step(scene, b -> port(b, ControlPriority.WALKER).setMovement(all),
+					b -> port(b, ControlPriority.BRAIN).setMovement(sneak));
+			assertEquals(sneak, held(bot));
+			assertFalse(PaperServer.onMain(() -> bot.player().getCurrentInput().isForward()),
+					"the server still sees forward");
+		} finally {
+			tearDown(scene);
+		}
+	}
+
+	@Test
+	void aDirectSetterChangesOneKeyAndSetMovementAllOfThem() throws Exception {
+		Scene scene = null;
+		try {
+			scene = scene();
+			var bot = scene.bot();
 			PaperServer.onMain(() -> {
-				assertTrue(bot.isForward(), "forward was released by a dropped write");
-				assertTrue(bot.isSneak(), "the brain's sneak did not apply");
+				bot.setMovement(MovementKeys.NONE.withHeading(90f).withForward(true));
+				bot.setSprint(true);
+				bot.setForward(false);
 				return null;
 			});
+			assertEquals(MovementKeys.NONE.withHeading(90f).withSprint(true), held(bot));
+			PaperServer.onMain(() -> {
+				bot.setMovement(MovementKeys.NONE.withJump(true));
+				return null;
+			});
+			assertEquals(MovementKeys.NONE.withJump(true), held(bot));
 		} finally {
 			tearDown(scene);
 		}
@@ -354,12 +390,12 @@ class BotControlPortIT {
 			// Consecutive ticks: jump, then read.
 			var early = scene.early();
 			PaperServer.onMain(() -> {
-				early.steps.add(b -> port(b, ControlPriority.WALKER).setJump(true));
+				early.steps.add(b -> port(b, ControlPriority.WALKER).setMovement(MovementKeys.NONE.withJump(true)));
 				early.steps.add(b -> {
 					// The client state after the jump tick.
 					airborne.add(!b.body().isOnGround());
 					velocities.add(b.body().getVelocity().getY());
-					port(b, ControlPriority.WALKER).setJump(false);
+					port(b, ControlPriority.WALKER).setMovement(MovementKeys.NONE);
 				});
 				return null;
 			});
@@ -389,7 +425,7 @@ class BotControlPortIT {
 			});
 			var otherPig = pig;
 			var walker = PaperServer.onMain(() -> port(bot, ControlPriority.WALKER));
-			assertThrows(IllegalStateException.class, () -> walker.setForward(true));
+			assertThrows(IllegalStateException.class, () -> walker.setMovement(MovementKeys.NONE.withForward(true)));
 			assertThrows(IllegalStateException.class, () -> walker.setLook(0, 0));
 			assertThrows(IllegalStateException.class, () -> walker.setSlot(1));
 			assertThrows(IllegalStateException.class, walker::leftClick);
@@ -404,7 +440,9 @@ class BotControlPortIT {
 				var otherBlock = other.getBlockAt(0, 64, 0);
 				assertThrows(IllegalArgumentException.class, () -> walker.setLook(Float.NaN, 0));
 				assertThrows(IllegalArgumentException.class, () -> walker.setLook(0, Float.POSITIVE_INFINITY));
-				assertThrows(IllegalArgumentException.class, () -> walker.setHeading(Float.NaN));
+				assertThrows(IllegalArgumentException.class, () -> bot.setHeading(Float.NaN));
+				assertThrows(NullPointerException.class, () -> walker.setMovement(null));
+				assertThrows(NullPointerException.class, () -> bot.setMovement(null));
 				assertThrows(IllegalArgumentException.class, () -> walker.setSlot(9));
 				assertThrows(IllegalArgumentException.class, () -> walker.useItem(EquipmentSlot.HEAD));
 				assertThrows(IllegalArgumentException.class,
@@ -443,7 +481,8 @@ class BotControlPortIT {
 				assertDoesNotThrow(() -> port(bot, ControlPriority.BRAIN).setSlot(6));
 				assertDoesNotThrow(() -> port(bot, ControlPriority.BRAIN).leftClick());
 				roster.remove(bot);
-				assertDoesNotThrow(() -> port(bot, ControlPriority.WALKER).setForward(true));
+				assertDoesNotThrow(
+						() -> port(bot, ControlPriority.WALKER).setMovement(MovementKeys.NONE.withForward(true)));
 				assertDoesNotThrow(() -> port(bot, ControlPriority.WALKER).leftClick());
 				return null;
 			});

@@ -31,48 +31,16 @@ import org.bukkit.inventory.EquipmentSlot;
  */
 abstract class PathWalkerFixture {
 
-	/** Records every control call it gets, in order. */
+	/** Holds the movement keys as a bot does, and records every other call. */
 	static final class Recorder implements BodyControls {
+		MovementKeys keys = MovementKeys.NONE;
 		final List<String> calls = new ArrayList<>();
+		boolean keysWritten;
 
 		@Override
-		public void setForward(boolean forward) {
-			calls.add("forward " + forward);
-		}
-
-		@Override
-		public void setBackward(boolean backward) {
-			calls.add("backward " + backward);
-		}
-
-		@Override
-		public void setLeft(boolean left) {
-			calls.add("left " + left);
-		}
-
-		@Override
-		public void setRight(boolean right) {
-			calls.add("right " + right);
-		}
-
-		@Override
-		public void setJump(boolean jump) {
-			calls.add("jump " + jump);
-		}
-
-		@Override
-		public void setSneak(boolean sneak) {
-			calls.add("sneak " + sneak);
-		}
-
-		@Override
-		public void setSprint(boolean sprint) {
-			calls.add("sprint " + sprint);
-		}
-
-		@Override
-		public void setHeading(Float yaw) {
-			calls.add("heading " + yaw);
+		public void setMovement(MovementKeys held) {
+			keys = held;
+			keysWritten = true;
 		}
 
 		@Override
@@ -125,6 +93,7 @@ abstract class PathWalkerFixture {
 	static final class FakeBody implements Body {
 		World world;
 		final ControlArbiter arbiter;
+		final Recorder recorder = new Recorder();
 		double x;
 		double y;
 		double z;
@@ -154,11 +123,25 @@ abstract class PathWalkerFixture {
 			return this;
 		}
 
-		/** @return the writes that won since the last call, in replay order */
+		/**
+		 * Replays the writes that won since the last call.
+		 *
+		 * @return every movement key as it is held now, if one was written, then the
+		 *         other calls in replay order
+		 */
 		List<String> applied() {
-			var recorder = new Recorder();
+			recorder.keysWritten = false;
+			recorder.calls.clear();
 			arbiter.applyTo(recorder);
-			return recorder.calls;
+			var applied = new ArrayList<String>();
+			if (recorder.keysWritten) {
+				var keys = recorder.keys;
+				applied.addAll(List.of("heading " + keys.heading(), "forward " + keys.forward(),
+						"backward " + keys.backward(), "left " + keys.left(), "right " + keys.right(),
+						"jump " + keys.jump(), "sneak " + keys.sneak(), "sprint " + keys.sprint()));
+			}
+			applied.addAll(recorder.calls);
+			return applied;
 		}
 
 		@Override
@@ -538,12 +521,12 @@ abstract class PathWalkerFixture {
 		}, rule, pace, new Location(world, fromX, fromY, fromZ), new Location(world, toX, toY, toZ));
 	}
 
-	/** The movement writes of a walking tick heading at {@code yaw}. */
+	/** The keys held after a walking tick heading at {@code yaw}. */
 	static List<String> walking(float yaw, boolean jump) {
 		return walking(yaw, jump, false);
 	}
 
-	/** The movement writes of a walking tick heading at {@code yaw}, at a pace. */
+	/** The keys held after a walking tick heading at {@code yaw}, at a pace. */
 	static List<String> walking(float yaw, boolean jump, boolean sprint) {
 		return List.of("heading " + yaw, "forward true", "backward false", "left false", "right false", "jump " + jump,
 				"sneak false", "sprint " + sprint);
@@ -691,7 +674,7 @@ abstract class PathWalkerFixture {
 		}
 	}
 
-	/** The movement writes of a sneaking tick heading at {@code yaw}. */
+	/** The keys held after a sneaking tick heading at {@code yaw}. */
 	static List<String> sneaking(float yaw) {
 		return List.of("heading " + yaw, "forward true", "backward false", "left false", "right false", "jump false",
 				"sneak true", "sprint false");

@@ -27,14 +27,15 @@ import org.bukkit.util.Vector;
  * Any writer may write any group. Per control group (movement, aim, hands) and
  * per tick, the highest {@link ControlPriority} that wrote anything in that
  * group wins: only its writes in that group apply, in call order; lower writes
- * in that group are dropped. Controls the winner did not set keep their
- * persisted value, and a tick with no write in a group leaves that group as it
- * is. No write fails for a priority reason: there is no claim, release or
- * ownership. A losing write is dropped without notice, so a strategy that
- * writes only on change can fall out of sync (e.g. its release of forward, lost
- * to a brain's movement write that tick, leaves forward held): strategies
- * should write their whole group state every tick they drive that group. Writes
- * to a body that no longer ticks (e.g. a failed or removed bot) are dropped.
+ * in that group are dropped. A movement write sets every key, so those the
+ * winner leaves out are released; a tick with no write in a group leaves that
+ * group as it is. No write fails for a priority reason: there is no claim,
+ * release or ownership. A losing write is dropped without notice, so a strategy
+ * that writes only on change can fall out of sync (e.g. its one release, lost
+ * to a brain's movement write that tick, leaves the brain's keys held once the
+ * brain stops writing): strategies should write their whole group state every
+ * tick they drive that group. Writes to a body that no longer ticks (e.g. a
+ * failed or removed bot) are dropped.
  *
  * <p>
  * Main thread only.

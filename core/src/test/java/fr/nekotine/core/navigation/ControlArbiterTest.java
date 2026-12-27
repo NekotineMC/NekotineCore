@@ -25,43 +25,8 @@ class ControlArbiterTest {
 		final List<String> calls = new ArrayList<>();
 
 		@Override
-		public void setForward(boolean forward) {
-			calls.add("forward " + forward);
-		}
-
-		@Override
-		public void setBackward(boolean backward) {
-			calls.add("backward " + backward);
-		}
-
-		@Override
-		public void setLeft(boolean left) {
-			calls.add("left " + left);
-		}
-
-		@Override
-		public void setRight(boolean right) {
-			calls.add("right " + right);
-		}
-
-		@Override
-		public void setJump(boolean jump) {
-			calls.add("jump " + jump);
-		}
-
-		@Override
-		public void setSneak(boolean sneak) {
-			calls.add("sneak " + sneak);
-		}
-
-		@Override
-		public void setSprint(boolean sprint) {
-			calls.add("sprint " + sprint);
-		}
-
-		@Override
-		public void setHeading(Float yaw) {
-			calls.add("heading " + yaw);
+		public void setMovement(MovementKeys keys) {
+			calls.add(keys.toString());
 		}
 
 		@Override
@@ -109,6 +74,10 @@ class ControlArbiterTest {
 			calls.add("swapHands");
 		}
 	}
+
+	private static final MovementKeys FORWARD = MovementKeys.NONE.withForward(true);
+
+	private static final MovementKeys JUMP = MovementKeys.NONE.withJump(true);
 
 	private static final World WORLD = world("world");
 
@@ -212,26 +181,44 @@ class ControlArbiterTest {
 
 	@Test
 	void groupsArbitrateIndependently() {
-		walker().setForward(true);
+		walker().setMovement(FORWARD);
 		walker().setLook(10, 0);
 		melee().setLook(20, 0);
 		brain().swapHands();
 		walker().leftClick();
-		assertEquals(List.of("forward true", "look 20.0 0.0", "swapHands"), apply());
+		assertEquals(List.of(FORWARD.toString(), "look 20.0 0.0", "swapHands"), apply());
 	}
 
 	@Test
-	void higherWriterSettingOneKeyDropsLowerMovementWrites() {
-		walker().setForward(true);
-		walker().setHeading(90f);
-		brain().setSneak(true);
-		assertEquals(List.of("sneak true"), apply());
+	void higherMovementWriteDropsTheLowerOne() {
+		var sneak = MovementKeys.NONE.withSneak(true);
+		walker().setMovement(FORWARD.withHeading(90f));
+		brain().setMovement(sneak);
+		assertEquals(List.of(sneak.toString()), apply());
+		brain().setMovement(sneak);
+		walker().setMovement(FORWARD);
+		assertEquals(List.of(sneak.toString()), apply());
+	}
+
+	@Test
+	void aMovementWriteReleasesTheKeysItLeavesOut() {
+		var held = new PathWalkerFixture.Recorder();
+		walker().setMovement(new MovementKeys(90f, true, true, true, true, true, true, true));
+		arbiter.applyTo(held);
+		walker().setMovement(JUMP);
+		arbiter.applyTo(held);
+		assertEquals(new MovementKeys(null, false, false, false, false, true, false, false), held.keys);
+		// Two whole writes of one priority do not add up either
+		walker().setMovement(FORWARD);
+		walker().setMovement(JUMP);
+		arbiter.applyTo(held);
+		assertEquals(JUMP, held.keys);
 	}
 
 	@Test
 	void nothingWrittenReplaysNothing() {
 		assertEquals(List.of(), apply());
-		walker().setJump(true);
+		walker().setMovement(JUMP);
 		apply();
 		assertEquals(List.of(), apply());
 	}
@@ -239,14 +226,14 @@ class ControlArbiterTest {
 	@Test
 	void writesWhileNotLiveAreDropped() {
 		live = false;
-		walker().setForward(true);
+		walker().setMovement(FORWARD);
 		live = true;
 		assertEquals(List.of(), apply());
 	}
 
 	@Test
 	void clearForgetsPendingWrites() {
-		walker().setForward(true);
+		walker().setMovement(FORWARD);
 		melee().setLook(1, 1);
 		arbiter.clear();
 		assertEquals(List.of(), apply());
@@ -258,17 +245,11 @@ class ControlArbiterTest {
 	}
 
 	@Test
-	void nullHeadingFollowsLook() {
-		walker().setHeading(null);
-		assertEquals(List.of("heading null"), apply());
-	}
-
-	@Test
 	void badArgumentsAreRejectedAtCall() {
 		var w = walker();
 		assertThrows(IllegalArgumentException.class, () -> w.setLook(Float.NaN, 0));
 		assertThrows(IllegalArgumentException.class, () -> w.setLook(0, Float.POSITIVE_INFINITY));
-		assertThrows(IllegalArgumentException.class, () -> w.setHeading(Float.NEGATIVE_INFINITY));
+		assertThrows(NullPointerException.class, () -> w.setMovement(null));
 		assertThrows(IllegalArgumentException.class, () -> w.setSlot(9));
 		assertThrows(IllegalArgumentException.class, () -> w.setSlot(-1));
 		assertThrows(IllegalArgumentException.class, () -> w.useItem(EquipmentSlot.HEAD));
@@ -302,7 +283,7 @@ class ControlArbiterTest {
 	@Test
 	void writesOffTheMainThreadAreRejected() {
 		onMain = false;
-		assertThrows(IllegalStateException.class, () -> walker().setForward(true));
+		assertThrows(IllegalStateException.class, () -> walker().setMovement(FORWARD));
 		assertThrows(IllegalStateException.class, () -> melee().setLook(0, 0));
 		assertThrows(IllegalStateException.class, () -> brain().leftClick());
 		assertThrows(IllegalStateException.class, () -> brain().setSlot(99));
@@ -312,16 +293,16 @@ class ControlArbiterTest {
 
 	@Test
 	void writesDuringReplayWaitForTheNextReplay() {
-		walker().setForward(true);
+		walker().setMovement(FORWARD);
 		var sink = new Recorder() {
 			@Override
-			public void setForward(boolean forward) {
-				super.setForward(forward);
-				walker().setJump(true);
+			public void setMovement(MovementKeys keys) {
+				super.setMovement(keys);
+				walker().setMovement(JUMP);
 			}
 		};
 		arbiter.applyTo(sink);
-		assertEquals(List.of("forward true"), sink.calls);
-		assertEquals(List.of("jump true"), apply());
+		assertEquals(List.of(FORWARD.toString()), sink.calls);
+		assertEquals(List.of(JUMP.toString()), apply());
 	}
 }

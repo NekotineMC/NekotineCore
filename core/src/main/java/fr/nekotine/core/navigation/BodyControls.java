@@ -8,9 +8,7 @@ import org.bukkit.inventory.EquipmentSlot;
 /**
  * The controls of a {@link Body}, in three groups:
  * <ul>
- * <li>movement: {@link #setForward}, {@link #setBackward}, {@link #setLeft},
- * {@link #setRight}, {@link #setJump}, {@link #setSneak}, {@link #setSprint},
- * {@link #setHeading};</li>
+ * <li>movement: {@link #setMovement};</li>
  * <li>aim: {@link #setLook};</li>
  * <li>hands: {@link #setSlot}, {@link #useItem}, {@link #useItemOn},
  * {@link #leftClick}, {@link #startBreaking}, {@link #attack},
@@ -18,7 +16,7 @@ import org.bukkit.inventory.EquipmentSlot;
  * </ul>
  *
  * <p>
- * Keys, heading, look and slot persist until changed; hand actions other than
+ * Movement keys, look and slot persist until changed; hand actions other than
  * {@link #setSlot} are one-shots. Through {@link Body#controls}, a write never
  * fails for a priority reason: it may only be dropped by a higher
  * {@link ControlPriority} writing the same group in the same tick.
@@ -29,37 +27,11 @@ import org.bukkit.inventory.EquipmentSlot;
  */
 public interface BodyControls {
 
-	/** Holds or releases the forward key. Movement group. */
-	void setForward(boolean forward);
-
-	/** Holds or releases the backward key. Movement group. */
-	void setBackward(boolean backward);
-
-	/** Holds or releases the strafe-left key. Movement group. */
-	void setLeft(boolean left);
-
-	/** Holds or releases the strafe-right key. Movement group. */
-	void setRight(boolean right);
-
-	/** Holds or releases the jump key. Movement group. */
-	void setJump(boolean jump);
-
-	/** Holds or releases the sneak key. Movement group. */
-	void setSneak(boolean sneak);
-
-	/** Holds or releases the sprint key. Movement group. */
-	void setSprint(boolean sprint);
-
 	/**
-	 * Sets the yaw, in degrees (Minecraft convention), the movement keys move the
-	 * body along, independently of where it looks. Movement group.
-	 *
-	 * @param yaw
-	 *            the movement yaw, or {@code null} to follow the look yaw
-	 * @throws IllegalArgumentException
-	 *             if {@code yaw} is not finite
+	 * Holds the movement keys of {@code keys} and releases every other one.
+	 * Movement group.
 	 */
-	void setHeading(Float yaw);
+	void setMovement(MovementKeys keys);
 
 	/**
 	 * Sets where the body looks, in degrees (Minecraft convention). Aim group.

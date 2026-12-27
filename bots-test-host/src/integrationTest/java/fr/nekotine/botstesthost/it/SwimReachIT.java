@@ -1,6 +1,5 @@
 package fr.nekotine.botstesthost.it;
 
-import static fr.nekotine.botstesthost.it.BotLifecycleIT.register;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.clear;
@@ -11,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
-import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
@@ -850,18 +848,18 @@ class SwimReachIT {
 		var events = new MoveEvents(NAME);
 		var setup = setup(row, structure, round);
 		var live = new ArrayList<Live>();
-		Bot bot = null;
 		PathWalkerIT.Walk walk = null;
 		try {
 			PaperServer.onMain(() -> {
 				setup.build().accept(structure);
 				return null;
 			});
-			var spawned = PaperServer.onMain(() -> botRoster.spawn(NAME, setup.spawn()));
-			bot = spawned;
-			register(events);
 			var path = new SwimPath(setup.points(), true);
+			// In the task that spawns the body: one that stands under water loses air on
+			// every tick before the listener counts them.
 			walk = PaperServer.onMain(() -> {
+				var spawned = botRoster.spawn(NAME, setup.spawn());
+				Bukkit.getPluginManager().registerEvents(events, PaperServer.plugin());
 				// A bank row walks on the shipped stall budget: the run then proves the
 				// dip-and-rise completes on a production walker, not only on the long
 				// watch M1b needed to see a never-arriving body float. Only the two rows
@@ -915,11 +913,11 @@ class SwimReachIT {
 					+ count(result, Sample::swimming) + "t, fails " + result.fails());
 			return result;
 		} finally {
-			var runner = bot;
+			var driven = walk;
 			PaperServer.onMain(() -> {
 				HandlerList.unregisterAll(events);
-				if (runner != null) {
-					botRoster.remove(runner);
+				if (driven != null) {
+					botRoster.remove(driven.bot);
 				}
 				return null;
 			});
