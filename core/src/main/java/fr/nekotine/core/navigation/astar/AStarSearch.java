@@ -1249,10 +1249,9 @@ final class AStarSearch {
 			if (!ParkourReach.comesDownUnder(rise, ceiling, raised) || apex <= 0) {
 				continue;
 			}
-			// With the 0.70 a slab at the landing's head level leaves the jump to rise, 0
-			// of
-			// 440 bots landed three blocks out and 1/16 to 1/4 up, beside posts or not.
-			// With the 1.0125 of a closed trapdoor there, some did
+			// A slab at the landing's head level leaves the jump 0.70 to rise: 0 of 440
+			// starts landed three blocks out and 1/16 to 1/4 up, beside posts or not. A
+			// closed trapdoor there leaves 1.0125, and some land
 			if (n == 2 && raised > EPSILON && rise <= 0.7 + EPSILON) {
 				continue;
 			}

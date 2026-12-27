@@ -9,6 +9,7 @@ import fr.nekotine.core.navigation.Hop;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.Passage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -438,6 +439,9 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		var far = new Point(4, 1, 2);
 		var wide = search(diagonalGap(3, 1).solid(2, 1, 1, 2, 2, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM, far);
 		assertEquals(3.1622776602, wide.hops()[1].charged(), 1e-9, points(wide).toString());
+		// Nothing over the pillar caps the arc: the body goes round it
+		var tall = search(neoRow().solid(2, 3, 1, 2, 3, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(1.25, tall.hops()[1].apex(), 1e-9, points(tall).toString());
 	}
 
 	@Test
@@ -693,6 +697,42 @@ class AStarSearchHopTest extends AStarSearchFixture {
 			grid.post(0, 2, landing.z(), PANE_EW).post(0, 3, landing.z(), PANE_EW);
 		}
 		return search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing);
+	}
+
+	@Test
+	void aCeilingOverAnyColumnOfAHopCapsItAndARungDoesNot() {
+		var corner = new Point(2, 1, 2);
+		for (int x = 1; x <= 2; x++) {
+			for (int z = 1; z <= 2; z++) {
+				var grid = diagonalGap(1, 1).solid(x, 3, z, x, 3, z);
+				var hop = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, corner).hops()[1];
+				assertEquals(0.2, hop.apex(), 1e-9, "under a ceiling at " + x + ", " + z);
+				assertEquals(List.of(), parkourJumps(search(grid, PathRule.ANY, Pace.WALK, DIAGONAL_FROM, corner)),
+						"at a walk under a ceiling at " + x + ", " + z);
+			}
+		}
+		var landing = new Point(0, 1, 4);
+		for (int z = 2; z <= 4; z++) {
+			var grid = gapCorridor(1).solid(0, 3, z, 0, 3, z);
+			assertEquals(0.2, search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing).hops()[1].apex(), 1e-9,
+					"under a ceiling at " + z);
+			assertFalse(hops(grid, PathRule.ANY, Pace.WALK, TAKE_OFF, landing), "at a walk under a ceiling at " + z);
+		}
+		var rung = search(gapCorridor(1).ladder(0, 3, 3, 3, BlockModel.WEST), PathRule.ANY, Pace.WALK, TAKE_OFF,
+				landing);
+		assertEquals(List.of(1), parkourJumps(rung), points(rung).toString());
+		assertEquals(1.25, rung.hops()[1].apex(), 1e-9, "under a rung");
+	}
+
+	@Test
+	void aCeilingOverALeapOffRungsCapsIt() {
+		var from = new Point(0, 1, 2);
+		var landing = new Point(0, 1, 4);
+		var slab = vineTakeOff().shape(BlockModelTest.TOP_SLAB, 0, 3, 3);
+		assertEquals(0.7, search(slab, PathRule.ANY, Pace.FASTEST, from, landing).hops()[1].apex(), 1e-9);
+		assertFalse(hops(slab, PathRule.ANY, Pace.WALK, from, landing), "leapt at a walk under a slab");
+		var block = vineTakeOff().solid(0, 3, 3, 0, 3, 3);
+		assertFalse(hops(block, PathRule.ANY, Pace.FASTEST, from, landing), "leapt under a block");
 	}
 
 	@Test
@@ -2342,6 +2382,17 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		assertNoNeo(diagonalGap(2, 1).shape(BlockModelTest.BOTTOM_SLAB, 2, 1, 1).solid(2, 2, 1, 2, 2, 1),
 				"a course of slabs");
 		assertNoNeo(neoFile(), "a pillar in the run's own file");
+		assertNoNeo(neoRow().solid(3, 1, 1, 3, 2, 1), "two pillars in the row");
+		assertNoNeo(neoRow().solid(2, 2, 2, 2, 2, 2), "a pillar whose open column has a block at the head");
+		assertNoNeo(
+				diagonalGap(2, 1).shape(BlockModelTest.DOOR_NORTH, 2, 1, 1).shape(BlockModelTest.DOOR_NORTH, 2, 2, 1),
+				"a leaf");
+		assertNoNeo(diagonalGap(2, 1).post(2, 1, 1, FENCE).post(2, 2, 1, FENCE), "a post");
+		assertNoNeo(diagonalGap(2, 1).door(BlockModelTest.DOOR_NORTH, 2, 1, 1), "a door");
+		var opened = passages(Map.of(new Point(2, 1, 1), Passage.OPEN, new Point(2, 2, 1), Passage.OPEN));
+		var through = search(neoRow(), covering(7, 7), opened, NEO_FROM, NEO_LANDING);
+		assertEquals(List.of(NEO_FROM, NEO_LANDING), points(through), "a wall the rule opens");
+		assertNull(through.hops()[1].pillar(), "a wall the rule opens");
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
 			var result = search(neoRow(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
 			var message = "the neo's full wall was not swung at " + pace + ": " + points(result) + " "
