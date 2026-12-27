@@ -45,6 +45,12 @@ paperJunitServer {
             .orElse(1000f)
 }
 
+// Gradle finds the staged server up to date on some runs, and the last run's
+// world then stays, with any block it was left with.
+tasks.named("preparePaperTestServer") {
+    outputs.upToDateWhen { false }
+}
+
 // The measurements of Minecraft's physics only run with -Pnekotine.measurePhysics:
 // ParkourReachIT (jumps, about 4 minutes), SneakHopIT's table (sneaking hops,
 // about 2) and SwimReachIT's (swimming, a few seconds).
