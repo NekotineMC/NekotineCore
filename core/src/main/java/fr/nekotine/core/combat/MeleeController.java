@@ -7,6 +7,7 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
+import fr.nekotine.core.util.MathUtil;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import org.bukkit.Bukkit;
@@ -272,10 +273,8 @@ public final class MeleeController {
 		double dy = box.getCenterY() - eye.getY();
 		double dz = box.getCenterZ() - eye.getZ();
 		double horizontal = Math.sqrt(dx * dx + dz * dz);
-		// + 0f turns -0.0 into 0.0.
-		float yaw = horizontal > 1e-6 ? (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f : body.getLookYaw();
-		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
-		controls.setLook(yaw, Math.clamp(pitch, -90f, 90f));
+		float yaw = horizontal > 1e-6 ? MathUtil.yaw(dx, dz) : body.getLookYaw();
+		controls.setLook(yaw, MathUtil.pitch(dy, horizontal));
 	}
 
 	/**

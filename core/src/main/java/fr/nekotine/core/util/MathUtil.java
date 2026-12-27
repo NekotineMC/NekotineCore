@@ -8,6 +8,31 @@ import org.joml.Vector3f;
 
 public class MathUtil {
 
+	/**
+	 * The yaw that faces a direction, in degrees as Minecraft counts them: 0 to the
+	 * south ({@code +z}), 90 to the west, -90 to the east. Straight north is -180.
+	 *
+	 * @param dx
+	 *            how far the direction goes along x, with {@code dz}, in any unit
+	 */
+	public static float yaw(double dx, double dz) {
+		// + 0f turns -0.0 into 0.0
+		return (float) Math.toDegrees(Math.atan2(-dx, dz)) + 0f;
+	}
+
+	/**
+	 * The pitch that looks along a direction, in degrees as Minecraft counts them:
+	 * 0 is level, 90 straight down.
+	 *
+	 * @param dy
+	 *            how far the direction goes up
+	 * @param horizontal
+	 *            how far it goes over the ground, 0 or more
+	 */
+	public static float pitch(double dy, double horizontal) {
+		return (float) -Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1e-6))) + 0f;
+	}
+
 	public static Vector GetTrajectory2d(Entity from, Entity to) {
 		return GetTrajectory2d(from.getLocation().toVector(), to.getLocation().toVector());
 	}
