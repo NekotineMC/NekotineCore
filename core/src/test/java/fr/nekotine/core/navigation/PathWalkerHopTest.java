@@ -1923,6 +1923,61 @@ class PathWalkerHopTest extends PathWalkerFixture {
 		assertTrue(brakesOnALandingAt(2), "a floor too low to step back from");
 	}
 
+	/** One tick of a flight, from the last place of the body to this one. */
+	private boolean brakes(HintedPathResult path, double fromX, double fromY, double fromZ, double x, double y,
+			double z) {
+		var walker = hopWalker(Pace.FASTEST, path);
+		var takeOff = path.getPoints().get(path.getPoints().size() - 2);
+		body.onGround = true;
+		body.at(takeOff.getX() + 0.5, 0, takeOff.getZ() + 0.5);
+		step(walker);
+		body.onGround = false;
+		body.at(fromX, fromY, fromZ);
+		step(walker);
+		body.at(x, y, z);
+		assertEquals(WalkStatus.WALKING, step(walker));
+		return movement(body.applied()).contains("backward true");
+	}
+
+	@Test
+	void aHopBesidePostsBrakesOnlyWhereItWouldFlyWellPastThem() {
+		// Forward, it comes down at z 3.58, and with no posts coasts on to 4.06
+		floor(0, 0, 0, 0);
+		floor(0, 3, 0, 3);
+		assertTrue(brakes(searched(Pace.FASTEST, 0, 0, 0, 0, 0, 3), 0.5, 1.166, 1.8, 0.5, 1.249, 2));
+		posts.put("0 0 3", PANE_EW);
+		posts.put("0 1 3", PANE_EW);
+		var besideThePane = searched(Pace.FASTEST, 0, 0, 0, 0, 0, 3);
+		assertNotNull(besideThePane.getHop(1).band());
+		assertFalse(brakes(besideThePane, 0.5, 1.166, 1.8, 0.5, 1.249, 2));
+		assertTrue(brakes(besideThePane, 0.5, 1.166, 2, 0.5, 1.249, 2.3), "so fast that it would turn back");
+	}
+
+	@Test
+	void aHopBesidePostsBrakesTheSameTowardMinusZ() {
+		floor(0, 0, 0, 0);
+		floor(0, -3, 0, -3);
+		posts.put("0 0 -3", PANE_EW);
+		posts.put("0 1 -3", PANE_EW);
+		var path = searched(Pace.FASTEST, 0, 0, 0, 0, 0, -3);
+		assertNotNull(path.getHop(1).band());
+		assertFalse(brakes(path, 0.5, 1.166, -0.8, 0.5, 1.249, -1));
+		assertTrue(brakes(path, 0.5, 1.166, -1, 0.5, 1.249, -1.3), "so fast that it would turn back");
+	}
+
+	@Test
+	void aBodyAPillarHoldsIsNotBrakedForThePostsBehindIt() {
+		// It slides along the pillar at a sprint, and not at all toward the pane
+		floor(0, 0, 0, 2);
+		solid.addAll(List.of("1 0 2", "1 1 2", "1 -1 3"));
+		posts.put("1 0 3", PANE_NS);
+		posts.put("1 1 3", PANE_NS);
+		var path = searched(Pace.FASTEST, 0, 0, 0, 1, 0, 3);
+		assertEquals(PathMove.PARKOUR, path.getMove(3));
+		assertNotNull(path.getHop(3).band());
+		assertFalse(brakes(path, 0.7, 0.42, 3.27, 0.7, 0.753, 3.54));
+	}
+
 	@Test
 	void aHopThatComesDownShortOfTheLandingsCentreIsNotBraked() {
 		floor(0, 0, 0, 0);
