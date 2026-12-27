@@ -264,8 +264,7 @@ public final class BlockModel {
 		var waterlogged = data instanceof Waterlogged logged && logged.isWaterlogged();
 		// The material and its own state answer water, the water plants, the hazards,
 		// the open blocks and scaffolding, so read asks them before it touches a tag
-		// or a collision shape: nothing here needs a running server (Story 7.16's
-		// review T25 unit seam, see classifyMaterial).
+		// or a collision shape: nothing here needs a running server.
 		var reading = classifyMaterial(material, waterlogged,
 				data instanceof Scaffolding scaffolding && !scaffolding.isBottom());
 		if (reading != null) {
@@ -292,9 +291,9 @@ public final class BlockModel {
 	/**
 	 * What the block at a position is to the body, with a carpet read with the
 	 * block under it: open over a floor only, where a body on that floor is lifted
-	 * onto it by its step height (Story 7.29). On a scaffolding block or an open
-	 * trapdoor, which hold a body, the two are one {@link Reading#FULL_FLOOR}, that
-	 * very constant; on anything else the carpet blocks.
+	 * onto it by its step height. On a scaffolding block or an open trapdoor, which
+	 * hold a body, the two are one {@link Reading#FULL_FLOOR}, that very constant;
+	 * on anything else the carpet blocks.
 	 *
 	 * @param read
 	 *            reads one block by itself, as {@link #read(BlockData, World)}; it
@@ -326,7 +325,7 @@ public final class BlockModel {
 	/**
 	 * The reading {@link #read} takes from a block's material and own state, before
 	 * it touches a Bukkit tag or a collision shape: what no running server is
-	 * needed to know, so a plain unit test covers it (Story 7.16's review T25).
+	 * needed to know, so a plain unit test covers it.
 	 *
 	 * @param material
 	 *            the block's material
@@ -358,8 +357,7 @@ public final class BlockModel {
 	 * The reading {@link #read} takes from the tags a block is in and whether it
 	 * holds water, once {@link #classifyMaterial} has declined. The tag facts are
 	 * passed in because {@code org.bukkit.Tag} cannot initialise without a running
-	 * server, so this is the seam a plain unit test covers (Story 7.16's review
-	 * T25).
+	 * server, so this is the seam a plain unit test covers.
 	 *
 	 * @param waterlogged
 	 *            whether the block holds water

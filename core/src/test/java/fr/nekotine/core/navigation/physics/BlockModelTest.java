@@ -14,23 +14,18 @@ import org.bukkit.util.BoundingBox;
 import org.junit.jupiter.api.Test;
 
 /**
- * Story 7.8: blocks read by their collision shape, from hand-built boxes (the
- * vanilla shapes, in block coordinates), with no server. Story 7.18: the
- * horizontal footprint of those boxes, and the gap left past a post. Story
- * 7.15: scaffolding read by its block states, which no shape tells. Story 7.16
- * (Posts 2): the shapes copper bars, lightning rods and chains keep on the
- * server, from the same boxes. Story 7.17 (package S1): water plants read as
- * water, through the {@link BlockModel#classifyMaterial classify} seam that
- * closes Story 7.16's review T25 — the material, tag and shape decision, with
- * no server.
+ * Blocks read by their material, their tags, their own state and their
+ * collision shape, from hand-built boxes (the vanilla shapes, in block
+ * coordinates), with no server; the horizontal footprint of those boxes, and
+ * the gap left past a post.
  */
 public class BlockModelTest {
 
 	@Test
 	void scaffoldingIsReadByItsBottomAndItsWater() {
-		// Story 7.15: a hanging scaffolding block (bottom=false) is the kind a body
+		// A hanging scaffolding block (bottom=false) is the kind a body
 		// hangs in, a full-height floor to the cell above; the bottom block of a
-		// column, or water in a hanging one, reads as it did before.
+		// column, or water in a hanging one, does not.
 		assertEquals(Reading.SCAFFOLD, BlockModel.read(scaffold(false, false), null));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.read(scaffold(true, false), null));
 		assertEquals(Reading.BLOCKED, BlockModel.read(scaffold(false, true), null));
@@ -39,9 +34,8 @@ public class BlockModelTest {
 
 	@Test
 	void waterPlantsReadLiquidAndHazardsBlocked() {
-		// Story 7.17 package S1: a body swims through water plants as through water, so
-		// seagrass and kelp now read LIQUID, while lava and a bubble column stay
-		// hazards.
+		// A body swims through water plants as through water, so seagrass and kelp read
+		// LIQUID, while lava and a bubble column are hazards.
 		// classifyMaterial is the seam (no server), and read reaches the answer through
 		// it before it ever touches a tag or a world.
 		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.WATER, false, false));
@@ -211,7 +205,7 @@ public class BlockModelTest {
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(CHAIN));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(PANE_POST));
 		assertEquals(new Reading(Kind.FLOOR, 7 / 16.0, 9 / 16.0, 0), BlockModel.ofShape(STANDING_LANTERN));
-		// Posts 2: read catches these materials as posts before their shape is ever
+		// read catches these materials as posts before their shape is ever
 		// consulted; ofShape alone keeps them the floors the body cannot be in.
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(COPPER_BARS));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(LIGHTNING_ROD));
@@ -267,7 +261,7 @@ public class BlockModelTest {
 		assertEquals(BlockModel.WEST, BlockModel.face(-1, 0));
 	}
 
-	// Story 7.18: collision footprints and the gap past a post.
+	// Collision footprints and the gap past a post.
 
 	@Test
 	void footprintsCoverTheirBoxesOnThePlane() {
@@ -284,7 +278,7 @@ public class BlockModelTest {
 				BlockModel.footprint(List.of(box(0, 0, 0, 1, 0, 1), box(0, 0, 0, 1, 1, 0.5))));
 		assertNull(BlockModel.footprint(List.of(box(0.5, 0, 0, 0.5, 1, 1))));
 		assertNull(BlockModel.footprint(List.of()));
-		// Posts 2: the chain's column, and its band lying along x (the z footprint is
+		// The chain's column, and its band lying along x (the z footprint is
 		// what decides the orientation of both).
 		assertEquals(new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 6.5 / 16, 9.5 / 16), BlockModel.footprint(CHAIN));
 		assertEquals(new BlockModel.Footprint(0, 1, 6.5 / 16, 9.5 / 16), BlockModel.footprint(CHAIN_EAST));
@@ -333,7 +327,7 @@ public class BlockModelTest {
 				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, 1));
 		assertArrayEquals(new double[]{-0.25, 0.075},
 				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, -1), 1e-9);
-		// Posts 2: a copper bar column leaves a gap on either side of its 2/16 square,
+		// A copper bar column leaves a gap on either side of its 2/16 square,
 		// a chain column of its wider one.
 		var bar = BlockModel.footprint(COPPER_BARS);
 		assertArrayEquals(new double[]{0.8625, 1.25}, BlockModel.postGap(bar, bar, BlockModel.Footprint.FULL, true, 1),
