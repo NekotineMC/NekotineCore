@@ -130,11 +130,10 @@ class LandingCeilingIT {
 			return;
 		}
 		offered.add(course);
-		for (var drive : runner.walk(paths, course.pace, 0, (lane, back) -> runner.at(lane, back, course.from, 0))) {
-			if (drive.walker.getStatus() != WalkStatus.ARRIVED
-					|| drive.lowest() < Math.min(course.from, course.to) - 0.01) {
-				failures.add(course + ", start " + drive.start + ": " + drive.walker.getStatus() + drive.track());
-			}
+		for (var failure : runner.walk(paths, course.pace, 0, (lane, back) -> runner.at(lane, back, course.from, 0),
+				drive -> drive.walker.getStatus() == WalkStatus.ARRIVED
+						&& drive.lowest() >= Math.min(course.from, course.to) - 0.01)) {
+			failures.add(course + ", " + failure);
 		}
 	}
 

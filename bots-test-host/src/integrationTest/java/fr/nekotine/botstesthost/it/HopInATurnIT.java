@@ -139,12 +139,11 @@ class HopInATurnIT {
 				return;
 			}
 		}
-		for (var drive : runner.walk(paths, course.pace, 0,
-				(lane, back) -> runner.at(lane, back * course.dx, startY, back * course.dz))) {
-			if (drive.walker.getStatus() != WalkStatus.ARRIVED
-					|| drive.lowest() < Math.min(startY, course.rise) - 0.01) {
-				failures.add(course + ", start " + drive.start + ": " + drive.walker.getStatus() + drive.track());
-			}
+		for (var failure : runner.walk(paths, course.pace, 0,
+				(lane, back) -> runner.at(lane, back * course.dx, startY, back * course.dz),
+				drive -> drive.walker.getStatus() == WalkStatus.ARRIVED
+						&& drive.lowest() >= Math.min(startY, course.rise) - 0.01)) {
+			failures.add(course + ", " + failure);
 		}
 	}
 }

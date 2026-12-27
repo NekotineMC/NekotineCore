@@ -24,6 +24,7 @@ import fr.nekotine.core.bot.internal.BotBody;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import io.papermc.paper.event.player.PlayerFailMoveEvent;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
@@ -72,6 +73,13 @@ class BotMovementIT {
 	private static final int RADIUS = 10;
 
 	private static final double EPSILON = 0.01;
+
+	/** The tests build from 182 up to 311. */
+	private static final int LOWEST_Y = 176;
+	private static final int HIGHEST_Y = 319;
+
+	/** The last test {@link #structure} gave the area to. */
+	private static String lastTest = "no test";
 
 	/** Ticks a structure's chunks may take to start entity ticking. */
 	private static final int CHUNK_LOAD_TICKS = 10_000;
@@ -134,11 +142,54 @@ class BotMovementIT {
 			return new Location(world, cx + 0.5, y, cz + 0.5, 0, 0);
 		}
 
+		/**
+		 * @return the blocks of its chunks that it did not place, and those it placed
+		 *         that are gone
+		 */
+		List<Block> strangeBlocks() {
+			var strange = new ArrayList<Block>();
+			forEachChunk((x, z) -> {
+				var chunk = world.getChunkAt(x, z);
+				var blocks = chunk.getChunkSnapshot(false, false, false);
+				for (int y = LOWEST_Y; y <= HIGHEST_Y; y++) {
+					// Counted from the world's bottom, though the Javadoc says it is by height
+					if (blocks.isSectionEmpty(y - world.getMinHeight() >> 4)) {
+						continue;
+					}
+					for (int inX = 0; inX < 16; inX++) {
+						for (int inZ = 0; inZ < 16; inZ++) {
+							if (!blocks.getBlockType(inX, y, inZ).isAir()) {
+								strange.add(chunk.getBlock(inX, y, inZ));
+							}
+						}
+					}
+				}
+			});
+			strange.removeAll(new HashSet<>(placed));
+			placed.stream().distinct().filter(Block::isEmpty).forEach(strange::add);
+			return strange;
+		}
+
+		private static List<String> named(List<Block> blocks) {
+			return blocks.stream()
+					.map(block -> block.getType() + " " + block.getX() + " " + block.getY() + " " + block.getZ())
+					.toList();
+		}
+
+		/** Takes its blocks away, and keeps its chunks. */
+		void wipe() {
+			placed.forEach(block -> block.setType(Material.AIR, false));
+			var left = placed.stream().distinct().filter(block -> !block.isEmpty()).toList();
+			assertEquals(List.of(), named(left), "still there after the clean-up");
+			placed.clear();
+		}
+
 		void clear() {
-			for (var block : placed) {
-				block.setType(Material.AIR, false);
+			try {
+				wipe();
+			} finally {
+				forEachChunk((x, z) -> world.removePluginChunkTicket(x, z, PaperServer.plugin()));
 			}
-			forEachChunk((x, z) -> world.removePluginChunkTicket(x, z, PaperServer.plugin()));
 		}
 	}
 
@@ -260,10 +311,15 @@ class BotMovementIT {
 	}
 
 	/**
+	 * Fails if the test before left a block behind, and leaves it there.
+	 *
 	 * @return a structure at the spawn whose chunks entity tick, however long
 	 *         loading them takes
 	 */
 	static Structure structure() throws Exception {
+		var tests = BotMovementIT.class.getPackageName();
+		var test = StackWalker.getInstance().walk(frames -> frames.filter(f -> f.getClassName().startsWith(tests))
+				.reduce((inner, outer) -> outer).orElseThrow());
 		var structure = new Structure(spawnLocation());
 		PaperServer.onMain(() -> {
 			// A vine spreads within seconds at 1000 TPS, onto blocks no test knows to clear
@@ -272,6 +328,12 @@ class BotMovementIT {
 			return null;
 		});
 		PaperServer.awaitUntil(structure::entityTicking, CHUNK_LOAD_TICKS);
+		PaperServer.onMain(() -> {
+			assertEquals(List.of(), Structure.named(structure.strangeBlocks()),
+					"blocks left behind, by " + lastTest + " or since");
+			lastTest = test.getClassName() + "." + test.getMethodName();
+			return null;
+		});
 		return structure;
 	}
 

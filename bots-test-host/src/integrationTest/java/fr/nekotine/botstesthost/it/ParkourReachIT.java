@@ -889,7 +889,7 @@ class ParkourReachIT {
 		// The plate cell is a void with only the trapdoor top; a run-up stands a deck
 		// of full blocks behind it along the approach.
 		PaperServer.onMain(() -> {
-			wipe(structure);
+			structure.wipe();
 			box(structure, -12, PIT_Y, -12, 12, PIT_Y, 12, PIT);
 			if (runup) {
 				leafRunup(structure, diag);
@@ -1056,7 +1056,7 @@ class ParkourReachIT {
 	private static void dumpLeafStrips(Structure structure) throws Exception {
 		for (var face : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
 			PaperServer.onMain(() -> {
-				wipe(structure);
+				structure.wipe();
 				leafPlate(structure, face);
 				var b = structure.world.getBlockAt(structure.cx, FLOOR_Y, structure.cz);
 				var sb = new StringBuilder("LEAFSTRIP " + face + ":");
@@ -1453,7 +1453,7 @@ class ParkourReachIT {
 		NearDrive drive = null;
 		try {
 			var from = PaperServer.onMain(() -> {
-				wipe(structure);
+				structure.wipe();
 				nearPlateCourse(structure, aCase);
 				return new Location(structure.world, structure.cx + takeOff + 4.5 + aCase.offset(),
 						aCase.carpet() ? NEAR_PLATE_Y + 0.0625 : NEAR_PLATE_Y, structure.cz + z + 0.5);
@@ -2128,13 +2128,6 @@ class ParkourReachIT {
 		});
 	}
 
-	/** Takes the last case's blocks away, and keeps its chunks. */
-	private static void wipe(Structure structure) {
-		// The blocks only: Structure.clear() also lets go of the chunks.
-		structure.placed.forEach(b -> b.setType(Material.AIR, false));
-		structure.placed.clear();
-	}
-
 	/** Sets a lane's bot down at rest for its next run. */
 	private static void setDown(Bot bot, MoveEvents events, Location at, double stepHeight) {
 		var player = bot.player();
@@ -2244,7 +2237,7 @@ class ParkourReachIT {
 			int round) throws Exception {
 		var drives = new ArrayList<FarDrive>();
 		PaperServer.onMain(() -> {
-			wipe(structure);
+			structure.wipe();
 			for (int phase = 0; phase < FAR_PHASES; phase++) {
 				var lane = new FarLane(structure, FAR_LANES[phase][0], FAR_LANES[phase][1]);
 				farCourse(lane, aCase);
@@ -2770,7 +2763,7 @@ class ParkourReachIT {
 			int round) throws Exception {
 		var drives = new ArrayList<DropDrive>();
 		PaperServer.onMain(() -> {
-			wipe(structure);
+			structure.wipe();
 			dropCourse(structure, aCase);
 			var stride = (aCase.pace() == Pace.WALK ? FAR_WALK_STRIDE : FAR_SPRINT_STRIDE)
 					/ Math.hypot(1, aCase.way().runL);
@@ -3361,7 +3354,7 @@ class ParkourReachIT {
 		var drives = new ArrayList<UpsetDrive>();
 		PaperServer.onMain(() -> {
 			if (build) {
-				wipe(structure);
+				structure.wipe();
 			}
 			var stride = aCase.pace() == Pace.WALK ? FAR_WALK_STRIDE : FAR_SPRINT_STRIDE;
 			for (int phase = 0; phase < FAR_PHASES; phase++) {
@@ -3853,7 +3846,7 @@ class ParkourReachIT {
 		Drive watched = null;
 		try {
 			PaperServer.onMain(() -> {
-				wipe(structure);
+				structure.wipe();
 				build(structure, aCase);
 				return null;
 			});
