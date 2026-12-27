@@ -33,7 +33,7 @@ final class InstantFinder {
 	}
 
 	/** @return {@code real}, but for the methods whose name begins as given */
-	private static <T> T instead(Class<T> type, T real, String method, Function<Object[], Object> answer) {
+	static <T> T instead(Class<T> type, T real, String method, Function<Object[], Object> answer) {
 		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (self, called,
 				args) -> called.getName().startsWith(method) ? answer.apply(args) : called.invoke(real, args)));
 	}

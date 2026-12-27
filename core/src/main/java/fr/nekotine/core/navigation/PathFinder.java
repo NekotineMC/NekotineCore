@@ -40,6 +40,9 @@ import org.bukkit.Location;
 public interface PathFinder {
 
 	/**
+	 * Finds a path between two places, both read before this returns: the caller
+	 * may change its locations afterwards.
+	 *
 	 * @param from
 	 *            where the body stands
 	 * @param to
