@@ -2003,10 +2003,9 @@ public final class PathWalker {
 					kept = AIR_KEPT;
 				}
 				// The coast is ordinary ground's: on ice the body still slides off. Its first
-				// tick after the touch-down still slides as in the air. Posts stop the coast,
-				// but
-				// a body that would come down a whole width past them meets them too early, and
-				// turns back off the landing.
+				// tick after the touch-down still slides as in the air.
+				// Posts stop it, but a body that would come down its own width past them meets
+				// them high in the air, turns round for the aim and runs off the landing.
 				backward = band == null
 						? past + step * AIR_KEPT / (1 - GROUND_KEPT) > ARRIVAL_RADIUS
 						: past > 2 * BODY_HALF_WIDTH;
