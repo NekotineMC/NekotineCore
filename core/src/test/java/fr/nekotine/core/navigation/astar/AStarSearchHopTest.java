@@ -677,31 +677,49 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	}
 
 	@Test
-	void noHopThreeOutAndUpUnderASlabOntoALandingWithNothingBehindIt() {
-		var slab = BlockModelTest.TOP_SLAB;
+	void aHopThreeOutAndUpUnderASlabNeedsALowRiseAndSomethingBehindItsLanding() {
+		var low = 3 / 16.0;
 		for (var pane : new boolean[]{false, true}) {
-			assertEquals(List.of(), parkourJumps(hopUpUnder(slab, 2, pane, false)), "beside a pane: " + pane);
-			assertEquals(List.of(1), parkourJumps(hopUpUnder(slab, 1, pane, false)), "two out");
-			assertEquals(List.of(1), parkourJumps(hopUpUnder(CLOSED_TOP_TRAPDOOR, 2, pane, false)), "more to rise");
-			assertEquals(List.of(1), parkourJumps(hopUpUnder(slab, 2, pane, true)), "a floor behind");
+			var floor = upUnder(BlockModelTest.TOP_SLAB, 2, low, pane).solid(0, 0, 6, 0, 0, 6);
+			assertEquals(List.of(1), parkourJumps(acrossTo(floor, 5)), "3/16 up, a floor behind, pane " + pane);
+			var high = upUnder(BlockModelTest.TOP_SLAB, 2, 0.25, pane).solid(0, 0, 6, 0, 0, 6);
+			assertEquals(List.of(), parkourJumps(acrossTo(high, 5)), "1/4 up, a floor behind, pane " + pane);
+			assertEquals(List.of(), parkourJumps(acrossTo(upUnder(BlockModelTest.TOP_SLAB, 2, low, pane), 5)),
+					"air behind, pane " + pane);
+			// Neither short nor with more room to rise
+			for (double rise : new double[]{low, 0.25}) {
+				assertEquals(List.of(1), parkourJumps(acrossTo(upUnder(BlockModelTest.TOP_SLAB, 1, rise, pane), 4)));
+				assertEquals(List.of(1), parkourJumps(acrossTo(upUnder(CLOSED_TOP_TRAPDOOR, 2, rise, pane), 5)));
+			}
+		}
+	}
+
+	@Test
+	void whatCatchesABodyBehindALandingIsTheSameForTheSearchAndTheWalker() {
+		for (int level = 0; level <= 3; level++) {
+			for (var catches : List.of(Cell.SOLID, Cell.SCAFFOLD, Cell.POST)) {
+				var grid = upUnder(BlockModelTest.TOP_SLAB, 2, 3 / 16.0, false).set(catches, 0, level, 6, 0, level, 6);
+				assertEquals(List.of(1), parkourJumps(acrossTo(grid, 5)), catches + " at " + level);
+			}
+			for (var none : List.of(Cell.LIQUID, Cell.DOOR, Cell.EDGE, Cell.BLOCKED)) {
+				var grid = upUnder(BlockModelTest.TOP_SLAB, 2, 3 / 16.0, false).set(none, 0, level, 6, 0, level, 6);
+				assertEquals(List.of(), parkourJumps(acrossTo(grid, 5)), none + " at " + level);
+			}
 		}
 	}
 
 	private static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(new BoundingBox(0, 13 / 16.0, 0, 1, 1, 1));
 
-	/** Over {@code gap} columns, onto a closed trapdoor 3/16 up. */
-	private static AStarSearch.Result hopUpUnder(List<BoundingBox> ceiling, int gap, boolean besidePane,
-			boolean floorBehind) {
-		var landing = new Point(0, 2, 3 + gap);
-		var trapdoor = List.of(new BoundingBox(0, 0, 0, 1, 3 / 16.0, 1));
-		var grid = headHitter(gap, 2, ceiling).shape(trapdoor, 0, 1, landing.z());
-		if (!floorBehind) {
-			grid.set(Cell.OPEN, 0, 0, landing.z() + 1, 0, 0, landing.z() + 1);
-		}
-		if (besidePane) {
-			grid.post(0, 2, landing.z(), PANE_EW).post(0, 3, landing.z(), PANE_EW);
-		}
-		return search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing);
+	/** Over {@code gap} columns, onto a landing {@code up} with air behind it. */
+	private static Grid upUnder(List<BoundingBox> ceiling, int gap, double up, boolean besidePane) {
+		int z = 3 + gap;
+		var grid = headHitter(gap, 2, ceiling).shape(List.of(new BoundingBox(0, 0, 0, 1, up, 1)), 0, 1, z)
+				.set(Cell.OPEN, 0, 0, z + 1, 0, 0, z + 1);
+		return besidePane ? grid.post(0, 2, z, PANE_EW).post(0, 3, z, PANE_EW) : grid;
+	}
+
+	private static AStarSearch.Result acrossTo(Grid grid, int z) {
+		return search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 2, z));
 	}
 
 	@Test

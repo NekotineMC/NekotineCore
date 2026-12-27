@@ -1249,12 +1249,20 @@ final class AStarSearch {
 			if (!ParkourReach.comesDownUnder(rise, ceiling, raised) || apex <= 0) {
 				continue;
 			}
-			// A slab at the landing's head level leaves the jump 0.70 to rise. Three blocks
-			// out and 1/16 to 1/4 up, with nothing behind the landing, 0 of 495 starts
-			// landed, beside posts or not. With a floor behind it some do, and under a
-			// closed trapdoor, which leaves 1.0125
-			if (n == 2 && raised > EPSILON && rise <= 0.7 + EPSILON && columnOpen(lx + dx, lz + dz, ly - 2, ly + 1)) {
-				continue;
+			// A slab at the landing's head level leaves the jump 0.70 to rise, too little
+			// for three blocks out and up. Measured, from 1/16 to 1/4 up: no start landed
+			// where the walker brakes in the air, since no floor, wall or post behind the
+			// landing catches the body, nor any at 1/4. Where one does, 22 of 27 straight
+			// starts landed up to 3/16
+			if (n == 2 && raised > EPSILON && rise <= 0.7 + EPSILON) {
+				boolean caught = false;
+				for (int level = ly - 2; level <= ly + 1; level++) {
+					var behind = grid.cell(lx + dx, level, lz + dz);
+					caught |= behind == Cell.SOLID || behind == Cell.SCAFFOLD || behind == Cell.POST;
+				}
+				if (!caught || raised > 3 / 16.0 + EPSILON) {
+					continue;
+				}
 			}
 			int highest = rise < ParkourReach.APEX - EPSILON ? y + 1 : y + 2;
 			if (meetsBesideAPanel(x, y, z, dx, dz, n, y, highest)

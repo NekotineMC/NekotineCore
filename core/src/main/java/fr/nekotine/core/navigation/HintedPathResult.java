@@ -25,7 +25,10 @@ public interface HintedPathResult extends PathResult {
 	 *         not reached by a parkour hop. A path that names a
 	 *         {@link PathMove#PARKOUR} hop describes it: {@link PathWalker} refuses
 	 *         one that does not. A path that wraps another one must forward this
-	 *         method, or its hops are refused
+	 *         method, or its hops are refused. Build each {@link Hop} when the path
+	 *         is made, not in here: an {@link IllegalArgumentException} of its
+	 *         constructor, thrown while the walker reads the path, is taken for no
+	 *         path, and nothing is logged
 	 */
 	default Hop getHop(int index) {
 		return null;
