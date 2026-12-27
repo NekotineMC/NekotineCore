@@ -2028,7 +2028,7 @@ public final class PathWalker {
 		if (!jump && pace == Pace.FASTEST && canSprint() && onGround && line.onLevel(level, along)
 				&& line.offset(x, z) <= LINE_TOLERANCE) {
 			double stop = line.stretchEnd(level);
-			jump = stop - along >= ParkourReach.SPRINT_JUMP_REACH;
+			jump = stop - along >= ParkourReach.SPRINT_JUMP_STRETCH;
 			for (int i = 0; jump && i < line.columns(); i++) {
 				// A column past a walked rise stands higher than the body
 				int head = Math.max(level, line.columnLevel(i)) + 2;
@@ -2113,12 +2113,12 @@ public final class PathWalker {
 			double offset = Math.abs((location.getX() - behind.aimX()) * dz - (location.getZ() - behind.aimZ()) * dx)
 					/ Math.hypot(dx, dz);
 			jump = offset <= LINE_TOLERANCE
-					&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_REACH;
+					&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
 			for (int i = first; jump && i <= end; i++) {
 				var point = track.at(i);
 				if (point.sneak() || point.climb() || hasDoor(point)) {
 					end = i - 1;
-					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_REACH;
+					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
 				}
 			}
 			var world = track.world();

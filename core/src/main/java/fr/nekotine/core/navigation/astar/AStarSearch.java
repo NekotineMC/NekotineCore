@@ -1921,7 +1921,7 @@ final class AStarSearch {
 
 	/**
 	 * Whether {@link PathWalker} would chain sprint-jumps along (dx, dz) from
-	 * there: open, level ground for {@link ParkourReach#SPRINT_JUMP_REACH} blocks,
+	 * there: open, level ground for {@link ParkourReach#SPRINT_JUMP_STRETCH} blocks,
 	 * the sides of a diagonal included. Read from the ground, not from the route
 	 * that led there.
 	 */
@@ -1929,7 +1929,7 @@ final class AStarSearch {
 		if (!chains) {
 			return false;
 		}
-		int steps = (int) Math.ceil(ParkourReach.SPRINT_JUMP_REACH);
+		int steps = (int) Math.ceil(ParkourReach.SPRINT_JUMP_STRETCH);
 		for (int s = 0; s < steps; s++) {
 			int nx = x + dx * s;
 			int nz = z + dz * s;

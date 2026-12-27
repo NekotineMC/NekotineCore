@@ -101,7 +101,7 @@ public final class ParkourReach {
 	 * {@link fr.nekotine.core.navigation.PathWalker} jumps while this much is left,
 	 * and the search costs a stretch as sprint-jumped from the same length on.
 	 */
-	public static final double SPRINT_JUMP_REACH = 5.0;
+	public static final double SPRINT_JUMP_STRETCH = 5.0;
 
 	/**
 	 * How far a capped apex brings the feet below the ceiling that caps it, in
