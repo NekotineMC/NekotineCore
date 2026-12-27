@@ -26,7 +26,7 @@ public final class SearchedPath {
 	}
 
 	/** Between two feet blocks. */
-	public static HintedPathResult find(Blocks blocks, Pace pace, Location from, Location to) {
+	public static HintedPathResult find(Blocks blocks, PathRule rule, Pace pace, Location from, Location to) {
 		var grid = new CellGrid() {
 			@Override
 			public Cell cell(int x, int y, int z) {
@@ -69,8 +69,7 @@ public final class SearchedPath {
 			}
 		};
 		return new AStarPath(from.getWorld(),
-				AStarSearch.search(grid, AStarSearchFixture.NO_BLOCKS, PathRule.ANY, pace, from.getBlockX(),
-						from.getBlockY(), from.getBlockZ(), to.getBlockX(), to.getBlockY(), to.getBlockZ(),
-						AStarSearchFixture.BUDGET));
+				AStarSearch.search(grid, AStarSearchFixture.NO_BLOCKS, rule, pace, from.getBlockX(), from.getBlockY(),
+						from.getBlockZ(), to.getBlockX(), to.getBlockY(), to.getBlockZ(), AStarSearchFixture.BUDGET));
 	}
 }

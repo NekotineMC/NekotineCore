@@ -22,7 +22,9 @@ public interface HintedPathResult extends PathResult {
 	 * @param index
 	 *            index of a point in {@link #getPoints()}
 	 * @return the hop that reaches that point, or {@code null} where the point is
-	 *         not reached by a parkour hop or the path's maker does not say
+	 *         not reached by a parkour hop. A path that names a
+	 *         {@link PathMove#PARKOUR} hop describes it: {@link PathWalker} refuses
+	 *         one that does not
 	 */
 	default Hop getHop(int index) {
 		return null;

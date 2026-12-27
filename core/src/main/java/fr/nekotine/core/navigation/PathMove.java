@@ -67,7 +67,8 @@ public enum PathMove {
 	 * and the landing is a standable floor at the take-off's level, one above it,
 	 * or up to 3 blocks lower. Unlike one, the take-off may be a climbable cell and
 	 * the arc may pass under a low ceiling. A hop needs sprint only when the pace's
-	 * measured reach does not carry the body to its landing.
+	 * measured reach does not carry the body to its landing. A path that names one
+	 * says how it goes, in {@link HintedPathResult#getHop}.
 	 */
 	PARKOUR,
 
