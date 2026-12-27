@@ -826,6 +826,14 @@ public final class PathWalker {
 	 */
 	private boolean landed;
 
+	/** A path that names a parkour hop and does not say how it goes. */
+	private static final class UndescribedHop extends IllegalStateException {
+
+		UndescribedHop(int point) {
+			super("path point " + point + " is a PARKOUR hop with no description");
+		}
+	}
+
 	private record Landed(PathResult path, Throwable error, Location goal) {
 	}
 
@@ -1085,7 +1093,7 @@ public final class PathWalker {
 						found = readTrack(result.path(), location.getWorld(), rule);
 					} catch (IllegalArgumentException e) {
 						// An empty path, or the body changed world since the search.
-					} catch (IllegalStateException e) {
+					} catch (UndescribedHop e) {
 						if (needed) {
 							finish(WalkStatus.STUCK);
 						}
@@ -2581,8 +2589,7 @@ public final class PathWalker {
 			if (move == PathMove.PARKOUR) {
 				hops[i] = hinted.getHop(i);
 				if (hops[i] == null) {
-					// Not an IllegalArgumentException: tick drops those without a word
-					throw new IllegalStateException("path point " + i + " is a PARKOUR hop with no description");
+					throw new UndescribedHop(i);
 				}
 			}
 		}
