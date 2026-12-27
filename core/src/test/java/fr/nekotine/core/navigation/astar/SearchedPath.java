@@ -3,6 +3,7 @@ package fr.nekotine.core.navigation.astar;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.physics.BlockModel;
 import org.bukkit.Location;
 
 /**
@@ -69,7 +70,8 @@ public final class SearchedPath {
 			}
 		};
 		return new AStarPath(from.getWorld(),
-				AStarSearch.search(grid, AStarSearchFixture.NO_BLOCKS, rule, pace, from.getBlockX(), from.getBlockY(),
-						from.getBlockZ(), to.getBlockX(), to.getBlockY(), to.getBlockZ(), AStarSearchFixture.BUDGET));
+				AStarSearchFixture.search(grid, rule, pace,
+						new AStarSearchFixture.Point(from.getBlockX(), from.getBlockY(), from.getBlockZ()),
+						new AStarSearchFixture.Point(to.getBlockX(), to.getBlockY(), to.getBlockZ())));
 	}
 }

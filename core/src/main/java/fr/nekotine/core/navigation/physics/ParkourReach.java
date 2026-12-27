@@ -1,33 +1,31 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 /**
- * How far a body's parkour hop carries, and where its arc may come down (Story
- * 7.16). One law, read twice: {@code AStarSearch} asks it of the landing it is
- * offered, and {@link fr.nekotine.core.navigation.PathWalker} asks it of the
- * same hop at the pace its body walks now, from what the search recorded of it.
- * The search and the walk are then the same question at two speeds, which is
- * what keeps a walker from flying a leap it was told to refuse, or refusing one
- * it was searched to make.
+ * How far a body's parkour hop carries, and where its arc may come down. One
+ * law, read twice: {@code AStarSearch} asks it of the landing it is offered,
+ * and {@link fr.nekotine.core.navigation.PathWalker} asks it of the same hop at
+ * the pace its body walks now, from what the search recorded of it. The search
+ * and the walk are then the same question at two speeds, which is what keeps a
+ * walker from flying a leap it was told to refuse, or refusing one it was
+ * searched to make.
  *
  * <p>
  * A jump's arc is its rise to the apex and its fall from it to the landing's
  * lip, both of them square-root ticks, so the flight covers {@link #REACH}
  * scaled by {@code (√apex + √(apex - shelf)) / (2√APEX)}: a lower apex carries
  * less, and a landing raised over the floor the jump leaves takes its rise off
- * the fall (Story 7.16's "R" refit, measured by {@code ParkourReachIT}). A
- * body's box has its own half-width in the take-off's block and half a block of
- * the cell to cross before it lands, so the hop is charged {@link #TOUCH} less
- * than the distance between the two cells' centres — unless its line rubs an
- * obstacle's face, which costs the offset entire (see {@link #charged}). A leap
- * whose take-off is a climbable column is judged apart: no floor springs it,
- * and its own carry is {@link #CLIMB_EXIT_REACH} rather than {@link #REACH},
- * with what it falls past the rung credited back the way
- * {@link #climbExitCarry} reads it.
+ * the fall (measured by {@code ParkourReachIT}). A body's box has its own
+ * half-width in the take-off's block and half a block of the cell to cross
+ * before it lands, so the hop is charged {@link #TOUCH} less than the distance
+ * between the two cells' centres — unless its line rubs an obstacle's face,
+ * which costs the offset entire (see {@link #charged}). A leap whose take-off
+ * is a climbable column is judged apart: no floor springs it, and its own carry
+ * is {@link #CLIMB_EXIT_REACH} rather than {@link #REACH}, with what it falls
+ * past the rung credited back the way {@link #climbExitCarry} reads it.
  *
  * <p>
- * The numbers are measured on a real bot, not modelled: see Story 7.16's
- * {@code measure-7-16-move-times.md} and the {@code ParkourReachIT} rows that
- * re-measure them.
+ * The numbers are measured on a real bot, not modelled: the
+ * {@code ParkourReachIT} rows re-measure them.
  */
 public final class ParkourReach {
 
@@ -56,15 +54,15 @@ public final class ParkourReach {
 
 	/**
 	 * How far a leap taken off a hung rung carries at the sprinting paces, in the
-	 * same blocks from the take-off column's centre as {@link #REACH}: Story 7.16's
-	 * CLM suite ({@code ParkourReachIT}'s {@code hang-*} rows) drove the climb jump
-	 * the way {@code PathWalker} takes it — hanging on the rung, the jump pressed
-	 * with no run at all behind it — and read the flight off the arc: 1.59 of these
-	 * blocks on a ladder and 1.68 on a vine (a vine's bot hangs 0.2 proud of the
-	 * centre, so it reads a hair past the ladder's), where the free jump the same
-	 * suite measures carries {@link #REACH}. The clamp a climbable block puts on
-	 * the speed before the press costs a hung leap about half of it, and the
-	 * constant has no room elsewhere: those rows landed a gap of 1 (which charges
+	 * same blocks from the take-off column's centre as {@link #REACH}:
+	 * {@code ParkourReachIT}'s {@code hang-*} rows drove the climb jump the way
+	 * {@code PathWalker} takes it — hanging on the rung, the jump pressed with no
+	 * run at all behind it — and read the flight off the arc: 1.59 of these blocks
+	 * on a ladder and 1.68 on a vine (a vine's bot hangs 0.2 proud of the centre,
+	 * so it reads a hair past the ladder's), where the free jump the same suite
+	 * measures carries {@link #REACH}. The clamp a climbable block puts on the
+	 * speed before the press costs a hung leap about half of it, and the constant
+	 * has no room elsewhere: those rows landed a gap of 1 (which charges
 	 * {@link #charged}) at the rung's own height and lower, and their gap of 2
 	 * landed only two blocks down — so the reach must exceed the 1.68 that 2.2
 	 * needs of {@link #climbExitCarry}'s deepest credit, and stay under the 1.88
@@ -95,6 +93,15 @@ public final class ParkourReach {
 	 * whatever the drop under them.
 	 */
 	public static final double CLIMB_EXIT_MAX_DROP = 2;
+
+	/**
+	 * How much of a straight stretch has to be left to sprint-jump along it, in
+	 * blocks: one sprint-jump (about 3.7 to 4 blocks, measured on a bot in
+	 * {@code PathWalkerIT}) plus a stride to settle.
+	 * {@link fr.nekotine.core.navigation.PathWalker} jumps while this much is left,
+	 * and the search costs a stretch as sprint-jumped from the same length on.
+	 */
+	public static final double SPRINT_JUMP_STRETCH = 5.0;
 
 	/**
 	 * How far a capped apex brings the feet below the ceiling that caps it, in
@@ -130,8 +137,8 @@ public final class ParkourReach {
 	/**
 	 * How thick the plate of an open trapdoor or iron door stands against its
 	 * cell's face, in blocks: 3/16 of the cell ({@code BlockModel}'s
-	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by {@code ParkourReachIT}'s
-	 * W5M collision reads).
+	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by the shapes
+	 * {@code ParkourReachIT.measureLeafTakeoffs} reads).
 	 */
 	public static final double PLATE = 0.1875;
 
@@ -140,11 +147,10 @@ public final class ParkourReach {
 	 * leaving point back from where a full block leaves it, in blocks: a full block
 	 * carries the box to {@link #EDGE} past its far face, a near-edge plate only to
 	 * its panel's far side plus that margin, {@code 1 - PLATE} earlier
-	 * ({@code ParkourReachIT}'s W5M runs: near take-off centres 0.38 to 0.49 in the
-	 * cell, full blocks and far plates 1.23 to 1.3, the far plate's tenth inside
-	 * the law's margin and so kept whole). A far or side plate therefore charge
-	 * nothing more and shift the walker's seam no earlier (Story 7.16's review,
-	 * W5).
+	 * ({@code ParkourReachIT.measureLeafTakeoffs}: near take-off centres 0.38 to
+	 * 0.49 in the cell, full blocks and far plates 1.23 to 1.3, the far plate's
+	 * tenth inside the law's margin and so kept whole). A far or side plate
+	 * therefore charge nothing more and shift the walker's seam no earlier.
 	 */
 	public static final double NEAR_TAKE_OFF_BACK = 1 - PLATE;
 
@@ -176,43 +182,43 @@ public final class ParkourReach {
 	/**
 	 * How far past the far edge of its band the brake of a FASTEST hop onto a plate
 	 * nailed near carries any tick of the flight and its settle, at most, in
-	 * blocks: Story 7.23's M1 rows (the {@code near-*} suite of
-	 * {@code ParkourReachIT}: diagonal and straight-gap hops onto a west-facing
-	 * trapdoor panel whose band runs 0.5625..1.25 about its aim 0.90625, capped and
-	 * open, off a full block and a moss carpet, the phases swept as far as this
-	 * course drives the press, three rounds each). It is the deepest come-down
-	 * measured with an aligned run-up at which the body still stood: 0.0471 past
-	 * the band's far edge, rounded here — all four diagonal families reach the same
-	 * tick, 0.5154, in their deepest phase, and there the body's box overlaps the
-	 * panel's edge by 0.0029: the panel spans 0.8125..1 of the cell and the server
-	 * holds a box that merely touches it, whatever {@code BlockModel}'s grip
-	 * demands, and a thousandth further west it would stand on nothing. The line-up
-	 * then walked it back east onto the plate. No tick of no flight rode past this
-	 * bound, and none of the 420 hops fell: the brake, not the arc, ended every
-	 * flight on the panel, never on the floor.
+	 * blocks: the {@code near-*} rows of {@code ParkourReachIT} (diagonal and
+	 * straight-gap hops onto a west-facing trapdoor panel whose band runs
+	 * 0.5625..1.25 about its aim 0.90625, capped and open, off a full block and a
+	 * moss carpet, the phases swept as far as this course drives the press, three
+	 * rounds each). It is the deepest come-down measured with an aligned run-up at
+	 * which the body still stood: 0.0471 past the band's far edge, rounded here —
+	 * all four diagonal families reach the same tick, 0.5154, in their deepest
+	 * phase, and there the body's box overlaps the panel's edge by 0.0029: the
+	 * panel spans 0.8125..1 of the cell and the server holds a box that merely
+	 * touches it, whatever {@code BlockModel}'s grip demands, and a thousandth
+	 * further west it would stand on nothing. The line-up then walked it back east
+	 * onto the plate. No tick of no flight rode past this bound, and none of the
+	 * 420 hops fell: the brake, not the arc, ended every flight on the panel, never
+	 * on the floor.
 	 *
 	 * <p>
 	 * These rows ran their approach along the hop's own line, and the law holds of
 	 * that alignment only: a body entering across the plate's thin axis carries
-	 * further. Story 7.23's W1 hedge trace is that case: the body reaches the
-	 * carpet moving west from its previous step (ticks 8-10 move (−0.238, −0.116),
-	 * (−0.241, −0.126), (−0.230, −0.149) a tick, about 27° off west) while the
-	 * hop's line to the aim (185.906, 102.5) runs about 59° off west, so it crosses
-	 * the plate's thin axis at ~0.23 a tick, nearly twice an aligned run-up's. The
-	 * brake presses backward along the line to the aim (yaw 149.3 at tick 11), so
-	 * only about half of it works across the plate: x bleeds −0.123, −0.099,
-	 * −0.077, and the body comes down 0.074 past the band.
+	 * further. A walk over a hedge of trapdoor leaves was traced doing so: the body
+	 * reaches the carpet moving west from its previous step (ticks 8-10 move
+	 * (−0.238, −0.116), (−0.241, −0.126), (−0.230, −0.149) a tick, about 27° off
+	 * west) while the hop's line to the aim (185.906, 102.5) runs about 59° off
+	 * west, so it crosses the plate's thin axis at ~0.23 a tick, nearly twice an
+	 * aligned run-up's. The brake presses backward along the line to the aim (yaw
+	 * 149.3 at tick 11), so only about half of it works across the plate: x bleeds
+	 * −0.123, −0.099, −0.077, and the body comes down 0.074 past the band.
 	 */
 	public static final double NEAR_LAND_CARRY = 0.05;
 
 	/**
-	 * How far short of its aim that hop can come down, in blocks: M1 measured
-	 * 0.03375 (the open straight off a block, whose come-down rides the band's near
-	 * side at up to 0.94), rounded here. Note what the rows say of a hedge roof
-	 * like the capped ones: it clipped the arc — apex feet pinned at 0.95/1.0125 of
-	 * room against the open rows' free 1.25 — and moved the come-down only a
-	 * hundredth on the diagonal, up to 0.03 on the straight; no hop it capped fell
-	 * off its plate either. A roof is not what drops a near hop.
+	 * How far short of its aim that hop can come down, in blocks: the same rows
+	 * measured 0.03375 (the open straight off a block, whose come-down rides the
+	 * band's near side at up to 0.94), rounded here. Note what the rows say of a
+	 * hedge roof like the capped ones: it clipped the arc — apex feet pinned at
+	 * 0.95/1.0125 of room against the open rows' free 1.25 — and moved the
+	 * come-down only a hundredth on the diagonal, up to 0.03 on the straight; no
+	 * hop it capped fell off its plate either. A roof is not what drops a near hop.
 	 */
 	public static final double NEAR_LAND_SHORT = 0.05;
 
@@ -286,34 +292,36 @@ public final class ParkourReach {
 	 *            {@link #TAKE_OFF_SIDE_PLATE}
 	 * @return how much more the flight must carry, and so how much earlier the
 	 *         walker must leave, because the body stood on a leaf's plate: the near
-	 *         plate's {@link #NEAR_TAKE_OFF_BACK}, nothing for the others (Story
-	 *         7.16's review, W5)
+	 *         plate's {@link #NEAR_TAKE_OFF_BACK}, nothing for the others
 	 */
 	public static double takeOffBack(int takeOff) {
 		return takeOff == TAKE_OFF_NEAR_PLATE ? NEAR_TAKE_OFF_BACK : 0;
 	}
 
 	/**
+	 * How much of the arc's fall a raised landing takes off: the body meets it
+	 * before the arc is done falling.
+	 *
+	 * @param apex
+	 *            how far above the floor it leaves the arc rises, in blocks
 	 * @param lip
 	 *            the world y of the top of the landing's floor
 	 * @param floor
 	 *            the world y of the top of the floor the jump leaves
-	 * @return how far of its fall to the apex the landing takes back off the
-	 *         flight: a landing raised over the floor is reached before the arc is
-	 *         done falling, and one below it, or an apex a ceiling cut shorter than
-	 *         the rise, has nothing to take off
+	 * @return how far the landing stands above the floor left, in blocks, at most
+	 *         {@code apex}; 0 for a landing level with it or lower
 	 */
-	static double shelf(double apex, double lip, double floor) {
+	public static double shelf(double apex, double lip, double floor) {
 		return Math.min(apex, Math.max(0, lip - floor));
 	}
 
 	/**
 	 * Whether a body flying past a ceiling that hangs over the landing only gets
-	 * under it onto a higher floor (Story 8.4). The ceiling's side stops the body
-	 * until a tick of its fall has the feet over the floor and the head under the
-	 * ceiling. {@code SneakHopIT}: with 2 blocks of room a jump comes down onto a
-	 * floor one block up, by its tick at 1.02, and past one half a block up, from
-	 * 0.80 to 0.495. A hop short enough to get under on its way up is refused too.
+	 * under it onto a higher floor. The ceiling's side stops the body until a tick
+	 * of its fall has the feet over the floor and the head under the ceiling.
+	 * {@code SneakHopIT}: with 2 blocks of room a jump comes down onto a floor one
+	 * block up, by its tick at 1.02, and past one half a block up, from 0.80 to
+	 * 0.495. A hop short enough to get under on its way up is refused too.
 	 *
 	 * @param apex
 	 *            how far above the floor it leaves the arc rises before the landing
@@ -322,8 +330,10 @@ public final class ParkourReach {
 	 *            ceiling
 	 * @param rise
 	 *            how far above that floor the landing's top is
+	 * @return whether a tick of the arc brings the body down onto the landing,
+	 *         under its ceiling
 	 */
-	static boolean comesDownUnder(double apex, double ceiling, double rise) {
+	public static boolean comesDownUnder(double apex, double ceiling, double rise) {
 		if (rise <= EPSILON || ceiling + EPSILON >= apex) {
 			return true;
 		}
@@ -467,9 +477,9 @@ public final class ParkourReach {
 	/**
 	 * Whether a capped arc, judged from the walker's press seam, still reaches the
 	 * landing. A full apex is no head-hitter and needs no second word:
-	 * {@link #reaches} already carries it. Below the free apex, the arc spends its
-	 * ticks, and only {@link #seamCarry} of them are left to the flight once the
-	 * body has run the seam out past its cell's centre.
+	 * {@link #reaches} already carries it. Below the free apex, the body is in the
+	 * air for fewer ticks, so it flies less far, and it has already run
+	 * {@link #GAP_TAKEOFF} of the way on the take-off's ground.
 	 *
 	 * @param paceReach
 	 *            the pace's carry at its full apex, {@link #REACH} or
@@ -483,7 +493,7 @@ public final class ParkourReach {
 	 *            the distance the body must fly, {@link #charged}
 	 * @return whether the seam leaves the capped arc far enough to land
 	 */
-	static boolean seamReaches(double paceReach, double apex, double shelf, double charged) {
+	public static boolean seamReaches(double paceReach, double apex, double shelf, double charged) {
 		if (!capped(apex)) {
 			return true;
 		}
@@ -492,22 +502,21 @@ public final class ParkourReach {
 
 	/**
 	 * Whether a capped arc is still above a raised landing when its box reaches the
-	 * landing's lip (Story 7.16's SEAM). A full apex or a landing at the floor it
-	 * leaves has no lip to clear, so the seam's {@link #seamReaches} alone judges
-	 * it; but a body whose arc a ceiling cut short meets a lip half a block over
-	 * its take-off as it is already falling back, and the question is not how far
-	 * the arc carries but how high it is at the moment the box touches the column.
+	 * landing's lip. A full apex or a landing at the floor it leaves has no lip to
+	 * clear, so the seam's {@link #seamReaches} alone judges it; but a body whose
+	 * arc a ceiling cut short meets a lip half a block over its take-off as it is
+	 * already falling back, and the question is not how far the arc carries but how
+	 * high it is at the moment the box touches the column.
 	 *
 	 * <p>
 	 * The box leaves the ground at the press seam, {@link #GAP_TAKEOFF} past its
 	 * cell's centre, and runs the rest of {@code charged} along the line at the
-	 * pace's airborne rate (the free arc's {@code paceReach} over its
-	 * {@link #SEAM_MAX} ticks). The arc returns to the landing's top
-	 * {@link #riseTicks} ticks up and {@link #fallTicks} down from its capped apex.
-	 * If the lip arrives after the arc has dropped below it, the body grazes the
-	 * column's face and falls - the Secretariat's (2,-1) window corner, which the
-	 * {@code win-25} rows measured missing its ledge by three hundredths of a
-	 * block.
+	 * pace's airborne rate (the free arc's {@code paceReach} over the ticks of that
+	 * arc). The arc is back at the landing's top once it has risen to its capped
+	 * apex and fallen from there. If the lip arrives after the arc has dropped
+	 * below it, the body grazes the column's face and falls - the Secretariat's
+	 * (2,-1) window corner, which the {@code win-25} rows measured missing its
+	 * ledge by three hundredths of a block.
 	 * </p>
 	 *
 	 * @param paceReach
@@ -523,7 +532,7 @@ public final class ParkourReach {
 	 *            {@link #charged}
 	 * @return whether the arc is still high enough at the lip to land on it
 	 */
-	static boolean arcCoversLip(double paceReach, double apex, double shelf, double charged) {
+	public static boolean arcCoversLip(double paceReach, double apex, double shelf, double charged) {
 		if (!capped(apex) || shelf <= EPSILON) {
 			return true;
 		}
@@ -577,7 +586,7 @@ public final class ParkourReach {
 	 * @return whether the landing's top stays {@link #LANDING_MARGIN} below the
 	 *         apex
 	 */
-	static boolean lands(double apex, double lip, double floor) {
+	public static boolean lands(double apex, double lip, double floor) {
 		return lip <= floor + apex - LANDING_MARGIN + EPSILON;
 	}
 }

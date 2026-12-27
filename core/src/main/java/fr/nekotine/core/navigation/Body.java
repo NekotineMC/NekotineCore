@@ -1,6 +1,6 @@
 package fr.nekotine.core.navigation;
 
-import fr.nekotine.core.navigation.astar.SwimReach;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Entity;

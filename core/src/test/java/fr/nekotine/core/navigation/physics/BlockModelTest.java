@@ -1,11 +1,11 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import org.bukkit.Material;
@@ -14,23 +14,18 @@ import org.bukkit.util.BoundingBox;
 import org.junit.jupiter.api.Test;
 
 /**
- * Story 7.8: blocks read by their collision shape, from hand-built boxes (the
- * vanilla shapes, in block coordinates), with no server. Story 7.18: the
- * horizontal footprint of those boxes, and the gap left past a post. Story
- * 7.15: scaffolding read by its block states, which no shape tells. Story 7.16
- * (Posts 2): the shapes copper bars, lightning rods and chains keep on the
- * server, from the same boxes. Story 7.17 (package S1): water plants read as
- * water, through the {@link BlockModel#classifyMaterial classify} seam that
- * closes Story 7.16's review T25 — the material, tag and shape decision, with
- * no server.
+ * Blocks read by their material, their tags, their own state and their
+ * collision shape, from hand-built boxes (the vanilla shapes, in block
+ * coordinates), with no server; the horizontal footprint of those boxes, and
+ * the gap left past a post.
  */
-class BlockModelTest {
+public class BlockModelTest {
 
 	@Test
 	void scaffoldingIsReadByItsBottomAndItsWater() {
-		// Story 7.15: a hanging scaffolding block (bottom=false) is the kind a body
+		// A hanging scaffolding block (bottom=false) is the kind a body
 		// hangs in, a full-height floor to the cell above; the bottom block of a
-		// column, or water in a hanging one, reads as it did before.
+		// column, or water in a hanging one, does not.
 		assertEquals(Reading.SCAFFOLD, BlockModel.read(scaffold(false, false), null));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.read(scaffold(true, false), null));
 		assertEquals(Reading.BLOCKED, BlockModel.read(scaffold(false, true), null));
@@ -39,9 +34,8 @@ class BlockModelTest {
 
 	@Test
 	void waterPlantsReadLiquidAndHazardsBlocked() {
-		// Story 7.17 package S1: a body swims through water plants as through water, so
-		// seagrass and kelp now read LIQUID, while lava and a bubble column stay
-		// hazards.
+		// A body swims through water plants as through water, so seagrass and kelp read
+		// LIQUID, while lava and a bubble column are hazards.
 		// classifyMaterial is the seam (no server), and read reaches the answer through
 		// it before it ever touches a tag or a world.
 		assertEquals(Reading.LIQUID, BlockModel.classifyMaterial(Material.WATER, false, false));
@@ -134,26 +128,27 @@ class BlockModelTest {
 		return box(x1 / 16.0, y1 / 16.0, z1 / 16.0, x2 / 16.0, y2 / 16.0, z2 / 16.0);
 	}
 
-	static final List<BoundingBox> FULL = List.of(box(0, 0, 0, 1, 1, 1));
+	public static final List<BoundingBox> FULL = List.of(box(0, 0, 0, 1, 1, 1));
 
-	static final List<BoundingBox> BOTTOM_SLAB = List.of(box(0, 0, 0, 1, 0.5, 1));
+	public static final List<BoundingBox> BOTTOM_SLAB = List.of(box(0, 0, 0, 1, 0.5, 1));
 
 	/** Stairs facing north: the bottom half, and the upper half on the north. */
 	static final List<BoundingBox> STAIRS = List.of(box(0, 0, 0, 1, 0.5, 1), box(0, 0.5, 0, 1, 1, 0.5));
 
-	static final List<BoundingBox> CLOSED_BOTTOM_TRAPDOOR = List.of(sixteenths(0, 0, 0, 16, 3, 16));
+	public static final List<BoundingBox> CLOSED_BOTTOM_TRAPDOOR = List.of(sixteenths(0, 0, 0, 16, 3, 16));
 
 	/** An open trapdoor hinged on the block's west face. */
-	static final List<BoundingBox> OPEN_TRAPDOOR_WEST = List.of(sixteenths(0, 0, 0, 3, 16, 16));
+	public static final List<BoundingBox> OPEN_TRAPDOOR_WEST = List.of(sixteenths(0, 0, 0, 3, 16, 16));
 
-	static final List<BoundingBox> END_ROD = List.of(sixteenths(6, 0, 6, 10, 16, 10));
+	public static final List<BoundingBox> END_ROD = List.of(sixteenths(6, 0, 6, 10, 16, 10));
 
-	static final List<BoundingBox> CHAIN = List.of(sixteenths(6, 0, 6, 10, 16, 10).expand(-0.5 / 16, 0, -0.5 / 16));
+	public static final List<BoundingBox> CHAIN = List
+			.of(sixteenths(6, 0, 6, 10, 16, 10).expand(-0.5 / 16, 0, -0.5 / 16));
 
-	static final List<BoundingBox> STANDING_LANTERN = List.of(sixteenths(5, 0, 5, 11, 7, 11),
+	public static final List<BoundingBox> STANDING_LANTERN = List.of(sixteenths(5, 0, 5, 11, 7, 11),
 			sixteenths(6, 7, 6, 10, 9, 10));
 
-	static final List<BoundingBox> PANE_POST = List.of(sixteenths(7, 0, 7, 9, 16, 9));
+	public static final List<BoundingBox> PANE_POST = List.of(sixteenths(7, 0, 7, 9, 16, 9));
 
 	/** An unconnected copper bar: the pane post's 2/16 square, full height. */
 	static final List<BoundingBox> COPPER_BARS = List.of(sixteenths(7, 0, 7, 9, 16, 9));
@@ -168,21 +163,21 @@ class BlockModelTest {
 	static final List<BoundingBox> ROD_EAST = List.of(sixteenths(0, 6, 6, 16, 10, 10));
 
 	/** A closed door's leaf, on the block's north face. */
-	static final List<BoundingBox> DOOR_NORTH = List.of(sixteenths(0, 0, 0, 16, 16, 3));
+	public static final List<BoundingBox> DOOR_NORTH = List.of(sixteenths(0, 0, 0, 16, 16, 3));
 
 	/** An open door's leaf, on the block's east face. */
-	static final List<BoundingBox> DOOR_EAST = List.of(sixteenths(13, 0, 0, 16, 16, 16));
+	public static final List<BoundingBox> DOOR_EAST = List.of(sixteenths(13, 0, 0, 16, 16, 16));
 
 	/** A cauldron: a bottom 4 pixels high, and 2-pixel rims up to the top. */
 	static final List<BoundingBox> CAULDRON = List.of(sixteenths(0, 0, 0, 16, 4, 16), sixteenths(0, 4, 0, 2, 16, 16),
 			sixteenths(14, 4, 0, 16, 16, 16), sixteenths(2, 4, 0, 14, 16, 2), sixteenths(2, 4, 14, 14, 16, 16));
 
-	static final List<BoundingBox> TOP_SLAB = List.of(box(0, 0.5, 0, 1, 1, 1));
+	public static final List<BoundingBox> TOP_SLAB = List.of(box(0, 0.5, 0, 1, 1, 1));
 
-	static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(sixteenths(0, 13, 0, 16, 16, 16));
+	public static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(sixteenths(0, 13, 0, 16, 16, 16));
 
 	/** A box 0.4 above the block's bottom: 1.4 blocks of room over a full floor. */
-	static final List<BoundingBox> LOW_CEILING = List.of(box(0, 0.4, 0, 1, 1, 1));
+	public static final List<BoundingBox> LOW_CEILING = List.of(box(0, 0.4, 0, 1, 1, 1));
 
 	static final List<BoundingBox> FENCE_POST = List.of(sixteenths(6, 0, 6, 10, 24, 10));
 
@@ -210,7 +205,7 @@ class BlockModelTest {
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(CHAIN));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(PANE_POST));
 		assertEquals(new Reading(Kind.FLOOR, 7 / 16.0, 9 / 16.0, 0), BlockModel.ofShape(STANDING_LANTERN));
-		// Posts 2: read catches these materials as posts before their shape is ever
+		// read catches these materials as posts before their shape is ever
 		// consulted; ofShape alone keeps them the floors the body cannot be in.
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(COPPER_BARS));
 		assertEquals(Reading.FULL_FLOOR, BlockModel.ofShape(LIGHTNING_ROD));
@@ -266,7 +261,7 @@ class BlockModelTest {
 		assertEquals(BlockModel.WEST, BlockModel.face(-1, 0));
 	}
 
-	// Story 7.18: collision footprints and the gap past a post.
+	// Collision footprints and the gap past a post.
 
 	@Test
 	void footprintsCoverTheirBoxesOnThePlane() {
@@ -283,7 +278,7 @@ class BlockModelTest {
 				BlockModel.footprint(List.of(box(0, 0, 0, 1, 0, 1), box(0, 0, 0, 1, 1, 0.5))));
 		assertNull(BlockModel.footprint(List.of(box(0.5, 0, 0, 0.5, 1, 1))));
 		assertNull(BlockModel.footprint(List.of()));
-		// Posts 2: the chain's column, and its band lying along x (the z footprint is
+		// The chain's column, and its band lying along x (the z footprint is
 		// what decides the orientation of both).
 		assertEquals(new BlockModel.Footprint(6.5 / 16, 9.5 / 16, 6.5 / 16, 9.5 / 16), BlockModel.footprint(CHAIN));
 		assertEquals(new BlockModel.Footprint(0, 1, 6.5 / 16, 9.5 / 16), BlockModel.footprint(CHAIN_EAST));
@@ -332,7 +327,7 @@ class BlockModelTest {
 				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, 1));
 		assertArrayEquals(new double[]{-0.25, 0.075},
 				BlockModel.postGap(fence, fence, BlockModel.Footprint.FULL, false, -1), 1e-9);
-		// Posts 2: a copper bar column leaves a gap on either side of its 2/16 square,
+		// A copper bar column leaves a gap on either side of its 2/16 square,
 		// a chain column of its wider one.
 		var bar = BlockModel.footprint(COPPER_BARS);
 		assertArrayEquals(new double[]{0.8625, 1.25}, BlockModel.postGap(bar, bar, BlockModel.Footprint.FULL, true, 1),

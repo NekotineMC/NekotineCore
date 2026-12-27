@@ -31,7 +31,7 @@ import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
-import fr.nekotine.core.navigation.astar.ParkourReach;
+import fr.nekotine.core.navigation.physics.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -850,7 +850,7 @@ class PathWalkerIT {
 		// The last jump lands a stride before the end, and none starts within reach.
 		assertTrue(fastest.lastLandingToEnd() >= 1, "landed within a stride of the end: " + fastest.describeJumps());
 		for (var jump : fastest.jumps()) {
-			assertTrue(jump[0] >= PathWalker.SPRINT_JUMP_REACH - 0.5,
+			assertTrue(jump[0] >= ParkourReach.SPRINT_JUMP_STRETCH - 0.5,
 					"jumped within reach of the end: " + fastest.describeJumps());
 		}
 		assertTrue(fastest.sprinting().contains(true), "the server never had the bot sprinting");
@@ -900,7 +900,7 @@ class PathWalkerIT {
 		var structure = structure();
 		double doorZ = structure.cz + DOOR_AT + 0.5;
 		for (var from : run.jumpedFrom()) {
-			assertTrue(doorZ - from.getZ() >= PathWalker.SPRINT_JUMP_REACH,
+			assertTrue(doorZ - from.getZ() >= ParkourReach.SPRINT_JUMP_STRETCH,
 					"held jump " + (doorZ - from.getZ()) + " blocks from the door: " + from);
 		}
 	}

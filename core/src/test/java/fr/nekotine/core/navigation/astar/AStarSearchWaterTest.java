@@ -8,6 +8,8 @@ import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.physics.BlockModelTest;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -680,6 +682,12 @@ class AStarSearchWaterTest extends AStarSearchFixture {
 	private static Grid shaft(int depth) {
 		return new Grid(0, 0, 0, 4, 2, depth + 3).set(Cell.LIQUID, 2, 1, 1, 2, depth, 1).solid(1, 1, 1, 1, depth, 1)
 				.solid(3, 1, 1, 3, depth - 1, 1).solid(2, 1, 0, 2, depth, 0).solid(2, 1, 2, 2, depth, 2);
+	}
+
+	@Test
+	void aDefaultSearchSeesTheSurfaceOfTheDeepestRise() {
+		// The head of a body at the surface is one block above its feet
+		assertTrue(SwimReach.MAX_RISE + 1 <= AStarPathFinder.DEFAULT_MARGIN);
 	}
 
 	@Test

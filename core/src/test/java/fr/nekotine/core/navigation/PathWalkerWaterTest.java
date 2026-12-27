@@ -6,8 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import fr.nekotine.core.navigation.astar.BlockModel;
-import fr.nekotine.core.navigation.astar.SwimReach;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;

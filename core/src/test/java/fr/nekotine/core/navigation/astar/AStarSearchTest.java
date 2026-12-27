@@ -8,13 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.Pace;
+import fr.nekotine.core.navigation.Passage;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
-import fr.nekotine.core.navigation.Passage;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModelTest;
+import fr.nekotine.core.navigation.physics.ParkourReach;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -1099,8 +1103,6 @@ class AStarSearchTest extends AStarSearchFixture {
 		}
 		assertEquals(3 + AStarSearch.STEP_UP_COST, vanilla.cost(), 1e-9);
 		assertEquals(4, tall.cost(), 1e-9, "not costed as a walk");
-		// The old overloads use the vanilla step height.
-		assertEquals(vanilla.cost(), search(grid, PathRule.ANY, from, to).cost(), 1e-9);
 	}
 
 	@Test
@@ -1640,9 +1642,9 @@ class AStarSearchTest extends AStarSearchFixture {
 				assertEquals(up <= bound ? floor : air, points(start).getFirst(), message);
 				var goal = search(grid, PathRule.ANY, Pace.WALK, bound, new Point(2, 1, 0), air);
 				assertEquals(up <= AStarSearch.MAX_DROP, goal.reached(), message + ": " + points(goal));
-				// And from exact positions, the finder's own overload.
-				var exact = AStarSearch.search(grid, NO_BLOCKS, PathRule.ANY, Pace.WALK,
-						AStarPathFinder.VANILLA_STEP_HEIGHT, bound, 0.5, 1.4 + up, 0.5, 2.5, 1.0, 0.5, BUDGET);
+				// And from an exact position, not on a block's bottom.
+				var exact = new Search(grid).maxDrop(bound).between(new Vector(0.5, 1.4 + up, 0.5),
+						new Vector(2.5, 1, 0.5));
 				assertEquals(up <= bound ? floor : air, points(exact).getFirst(), message + ", exact");
 			}
 		}
@@ -1745,8 +1747,7 @@ class AStarSearchTest extends AStarSearchFixture {
 
 	/** The hatch's search as the finder runs it, at the default weight. */
 	private static AStarSearch.Result throughTheHatch(Pace pace, Point from, Point to) {
-		return AStarSearch.search(roofHatch(), NO_BLOCKS, PathRule.ANY, pace, AStarPathFinder.VANILLA_STEP_HEIGHT,
-				AStarSearch.WEIGHT, DEEP, from.x(), from.y(), from.z(), to.x(), to.y(), to.z(), BUDGET);
+		return new Search(roofHatch()).pace(pace).maxDrop(DEEP).between(from, to);
 	}
 
 	@Test

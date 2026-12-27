@@ -1,4 +1,4 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 import fr.nekotine.core.navigation.BlockView;
 import java.util.Collection;
@@ -17,7 +17,7 @@ import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.util.BoundingBox;
 
 /**
- * What one block is to a player-sized body, as {@link AStarPathFinder} reads
+ * What one block is to a player-sized body, as {@code AStarPathFinder} reads
  * it: the same model for other navigation code (the
  * {@link fr.nekotine.core.navigation.PathWalker} checks its straight lines with
  * it), so both agree on what a floor is. Thread-safe.
@@ -125,7 +125,7 @@ public final class BlockModel {
 		/**
 		 * The body passes through, but only through its free faces (an open trapdoor, a
 		 * ladder, an iron door); no floor of its own, though the top edge of a plate a
-		 * body stands beside holds one (see {@link AStarSearch}).
+		 * body stands beside holds one (see {@code AStarSearch}).
 		 */
 		EDGE,
 
@@ -154,7 +154,7 @@ public final class BlockModel {
 		 * neither a floor nor passable, but a column a jump may pass over, since a body
 		 * flies through it and lands on the far side; a bot never lands in it. Lava, a
 		 * bubble column and the other hazards stay {@link #BLOCKED}: a body does not
-		 * survive the crossing. Kept last: {@link Cell} and {@link AStarSearch}'s
+		 * survive the crossing. Kept last: {@code Cell} and {@code AStarSearch}'s
 		 * packed cell hold eight values, the grid reads eight kinds.
 		 */
 		LIQUID
@@ -264,8 +264,7 @@ public final class BlockModel {
 		var waterlogged = data instanceof Waterlogged logged && logged.isWaterlogged();
 		// The material and its own state answer water, the water plants, the hazards,
 		// the open blocks and scaffolding, so read asks them before it touches a tag
-		// or a collision shape: nothing here needs a running server (Story 7.16's
-		// review T25 unit seam, see classifyMaterial).
+		// or a collision shape: nothing here needs a running server.
 		var reading = classifyMaterial(material, waterlogged,
 				data instanceof Scaffolding scaffolding && !scaffolding.isBottom());
 		if (reading != null) {
@@ -292,9 +291,9 @@ public final class BlockModel {
 	/**
 	 * What the block at a position is to the body, with a carpet read with the
 	 * block under it: open over a floor only, where a body on that floor is lifted
-	 * onto it by its step height (Story 7.29). On a scaffolding block or an open
-	 * trapdoor, which hold a body, the two are one {@link Reading#FULL_FLOOR}, that
-	 * very constant; on anything else the carpet blocks.
+	 * onto it by its step height. On a scaffolding block or an open trapdoor, which
+	 * hold a body, the two are one {@link Reading#FULL_FLOOR}, that very constant;
+	 * on anything else the carpet blocks.
 	 *
 	 * @param read
 	 *            reads one block by itself, as {@link #read(BlockData, World)}; it
@@ -326,7 +325,7 @@ public final class BlockModel {
 	/**
 	 * The reading {@link #read} takes from a block's material and own state, before
 	 * it touches a Bukkit tag or a collision shape: what no running server is
-	 * needed to know, so a plain unit test covers it (Story 7.16's review T25).
+	 * needed to know, so a plain unit test covers it.
 	 *
 	 * @param material
 	 *            the block's material
@@ -358,8 +357,7 @@ public final class BlockModel {
 	 * The reading {@link #read} takes from the tags a block is in and whether it
 	 * holds water, once {@link #classifyMaterial} has declined. The tag facts are
 	 * passed in because {@code org.bukkit.Tag} cannot initialise without a running
-	 * server, so this is the seam a plain unit test covers (Story 7.16's review
-	 * T25).
+	 * server, so this is the seam a plain unit test covers.
 	 *
 	 * @param waterlogged
 	 *            whether the block holds water
@@ -555,7 +553,7 @@ public final class BlockModel {
 	 * The faces a body in a climbable block can press into to climb it: it climbs
 	 * while it holds forward toward one of them, and stands on nothing else.
 	 * Scaffolding presses none (a body there only descends while sneaking, see
-	 * {@link CellGrid#climbable}), and a vine hanging with no horizontal face has
+	 * {@code CellGrid.climbable}), and a vine hanging with no horizontal face has
 	 * none to press.
 	 *
 	 * @param data

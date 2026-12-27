@@ -1,5 +1,7 @@
 package fr.nekotine.core.navigation.astar;
 
+import fr.nekotine.core.navigation.physics.BlockModel;
+
 /**
  * The blocks of a search, classified: what {@link AStarSearch} walks on.
  * Injectable so the search runs without a server.

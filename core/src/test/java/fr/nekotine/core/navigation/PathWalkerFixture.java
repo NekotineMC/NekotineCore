@@ -5,10 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
-import fr.nekotine.core.navigation.astar.BlockModel;
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
 import fr.nekotine.core.navigation.astar.SearchedPath;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;

@@ -5,6 +5,8 @@ import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
@@ -213,6 +215,9 @@ public final class AStarPathFinder implements PathFinder {
 		var view = SnapshotView.take(world, Math.min(fx, tx) - margin, Math.min(fy, ty) - Math.max(margin, maxDrop + 1),
 				Math.min(fz, tz) - margin, Math.max(fx, tx) + margin, Math.max(fy, ty) + Math.max(margin, 2),
 				Math.max(fz, tz) + margin);
+		// The caller may change its locations before the task runs
+		var start = from.toVector();
+		var goal = to.toVector();
 		var future = new CompletableFuture<PathResult>();
 		var scheduler = plugin.getServer().getScheduler();
 		Runnable search = () -> {
@@ -220,7 +225,7 @@ public final class AStarPathFinder implements PathFinder {
 			Throwable error = null;
 			try {
 				result = new AStarPath(world, AStarSearch.search(view, view, rule, pace, stepHeight, maxDrop,
-						from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), nodeBudget));
+						AStarSearch.WEIGHT, start, goal, nodeBudget));
 			} catch (Throwable t) {
 				error = t;
 				plugin.getLogger().log(Level.WARNING, "path search from " + fx + " " + fy + " " + fz + " to " + tx + " "

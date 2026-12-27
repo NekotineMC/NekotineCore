@@ -1,11 +1,11 @@
 package fr.nekotine.core.navigation;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
-import fr.nekotine.core.navigation.astar.BlockModel;
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
-import fr.nekotine.core.navigation.astar.ParkourReach;
-import fr.nekotine.core.navigation.astar.SwimReach;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
+import fr.nekotine.core.navigation.physics.ParkourReach;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -158,14 +158,6 @@ public final class PathWalker {
 
 	/** How far, horizontally, from a step the body jumps, in blocks. */
 	public static final double STEP_REACH = 1.2;
-
-	/**
-	 * How far, horizontally, from a stretch's last point the body must stand to
-	 * sprint-jump, in blocks: one sprint-jump (about 3.7 to 4 blocks, measured on a
-	 * bot in {@code PathWalkerIT}) plus a stride to settle. The search costs a
-	 * stretch as sprint-jumped from the same length on.
-	 */
-	public static final double SPRINT_JUMP_REACH = 5.0;
 
 	/**
 	 * How far from a stretch's line the body may stand to sprint-jump, in blocks:
@@ -2036,7 +2028,7 @@ public final class PathWalker {
 		if (!jump && pace == Pace.FASTEST && canSprint() && onGround && line.onLevel(level, along)
 				&& line.offset(x, z) <= LINE_TOLERANCE) {
 			double stop = line.stretchEnd(level);
-			jump = stop - along >= SPRINT_JUMP_REACH;
+			jump = stop - along >= ParkourReach.SPRINT_JUMP_STRETCH;
 			for (int i = 0; jump && i < line.columns(); i++) {
 				// A column past a walked rise stands higher than the body
 				int head = Math.max(level, line.columnLevel(i)) + 2;
@@ -2120,12 +2112,14 @@ public final class PathWalker {
 			// Off the line from the last point's aim, which a post shifts off its centre
 			double offset = Math.abs((location.getX() - behind.aimX()) * dz - (location.getZ() - behind.aimZ()) * dx)
 					/ Math.hypot(dx, dz);
-			jump = offset <= LINE_TOLERANCE && track.at(end).horizontalDistanceTo(location) >= SPRINT_JUMP_REACH;
+			jump = offset <= LINE_TOLERANCE
+					&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
 			for (int i = first; jump && i <= end; i++) {
 				var point = track.at(i);
 				if (point.sneak() || point.climb() || hasDoor(point)) {
 					end = i - 1;
-					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= SPRINT_JUMP_REACH;
+					jump = i > cursor
+							&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
 				}
 			}
 			var world = track.world();
@@ -2614,22 +2608,39 @@ public final class PathWalker {
 			zs[i] = point.getBlockZ();
 		}
 
-		// PARKOUR HOPS, as the path describes them, and LEAPS: more than one block
-		// along one axis, or a parkour hop off both, which only the hint tells from
-		// a diagonal walk
+		// THE MOVES. A hinted path names them, and only this section asks it. A plain
+		// path, like a vanilla mob's, is its points alone: its leaps, sneaks and climbs
+		// are found from the points and the blocks, on a hinted path too. A parkour hop
+		// is not: without a hint, a point off both axes is a diagonal walk
 		var hinted = path instanceof HintedPathResult h ? h : null;
 		var hops = new Hop[n];
 		var leaps = new boolean[n];
-		for (int i = 1; i < n; i++) {
-			if (hinted != null && hinted.getMove(i) == PathMove.PARKOUR) {
+		var sneaks = new boolean[n];
+		var climbs = new boolean[n];
+		for (int i = 0; i < n; i++) {
+			int x = xs[i];
+			int y = ys[i];
+			int z = zs[i];
+			var move = hinted == null ? null : hinted.getMove(i);
+			// Only a sneaking body fits under a floor at its head.
+			sneaks[i] = move == PathMove.SNEAK || clearance.read(world, x, y + 1, z).kind() == Kind.FLOOR;
+			if (i == 0) {
+				continue;
+			}
+			if (move == PathMove.PARKOUR) {
 				hops[i] = hinted.getHop(i);
 				if (hops[i] == null) {
 					throw new UndescribedHop(i);
 				}
 			}
-			int dx = Math.abs(xs[i] - xs[i - 1]);
-			int dz = Math.abs(zs[i] - zs[i - 1]);
+			int dx = Math.abs(x - xs[i - 1]);
+			int dz = Math.abs(z - zs[i - 1]);
 			leaps[i] = (dx == 0) != (dz == 0) && Math.max(dx, dz) > 1 || hops[i] != null && dx != 0 && dz != 0;
+			int from = ys[i - 1];
+			climbs[i] = move == PathMove.CLIMB || dx == 0 && dz == 0 && Math.abs(y - from) == 1
+					&& (clearance.climbable(world, x, y, z) || clearance.climbable(world, x, from, z)
+							|| clearance.scaffolding(world, x, y, z) || clearance.scaffolding(world, x, from, z)
+							|| clearance.scaffolding(world, x, Math.min(y, from) - 1, z));
 		}
 
 		// POINTS ON A LEAF: the plate of an open trapdoor or iron door is the only
@@ -2795,15 +2806,7 @@ public final class PathWalker {
 			int y = ys[i];
 			int z = zs[i];
 			var behind = i == 0 ? null : read.get(i - 1);
-			var move = hinted == null ? null : hinted.getMove(i);
-			// Only a sneaking body fits under a floor at its head.
-			boolean sneak = move == PathMove.SNEAK || clearance.read(world, x, y + 1, z).kind() == Kind.FLOOR;
-			boolean climb = behind != null && (move == PathMove.CLIMB || x == behind.x() && z == behind.z()
-					&& Math.abs(y - behind.y()) == 1
-					&& (clearance.climbable(world, x, y, z) || clearance.climbable(world, x, behind.y(), z)
-							|| clearance.scaffolding(world, x, y, z) || clearance.scaffolding(world, x, behind.y(), z)
-							|| clearance.scaffolding(world, x, Math.min(y, behind.y()) - 1, z)));
-			boolean drop = behind != null && y < behind.y() && !climb;
+			boolean drop = behind != null && y < behind.y() && !climbs[i];
 			var plate = plateBands[i] == null
 					? null
 					: new Plate(plateBands[i].acrossX(), plateBands[i].from(), plateBands[i].to(), !aimTakenOver[i]);
@@ -2823,8 +2826,8 @@ public final class PathWalker {
 				double length = Math.hypot(dx, dz);
 
 				// The seam: a plate nailed to the edge the body comes from ends a stride
-				// before a full block does (ParkourReachIT's W5M runs: take-off centres 0.38
-				// to 0.49 in the cell, where a full block leaves at 1.3)
+				// before a full block does (ParkourReachIT.measureLeafTakeoffs: take-off
+				// centres 0.38 to 0.49 in the cell, where a full block leaves at 1.3)
 				double seam = GAP_TAKEOFF;
 				var takeOffPlate = behind.plate();
 				double acrossPlate = takeOffPlate == null ? 0 : takeOffPlate.acrossX() ? dx : dz;
@@ -2852,7 +2855,7 @@ public final class PathWalker {
 				}
 				leap = new Leap(x != behind.x() && z != behind.z(), seam, pillar);
 			}
-			read.add(new Point(x, y, z, aimX, aimZ, bands[i], plate, sneak, climb, drop, hops[i], leap));
+			read.add(new Point(x, y, z, aimX, aimZ, bands[i], plate, sneaks[i], climbs[i], drop, hops[i], leap));
 		}
 		return new Track(path, world, List.copyOf(read), path.canReachFinalPoint());
 	}

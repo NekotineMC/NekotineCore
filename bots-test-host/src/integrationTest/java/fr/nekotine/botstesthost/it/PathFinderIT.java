@@ -20,7 +20,7 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
-import fr.nekotine.core.navigation.astar.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -38,6 +38,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Bisected;
@@ -53,6 +54,8 @@ import org.bukkit.block.data.type.MossyCarpet;
 import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitScheduler;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -420,6 +423,52 @@ class PathFinderIT {
 		} finally {
 			clear(structure);
 		}
+	}
+
+	@Test
+	void theEndsAreReadWhenThePathIsAskedFor() throws Exception {
+		var structure = structure();
+		try {
+			var path = PaperServer.onMain(() -> {
+				structure.platform();
+				var held = new ArrayList<Runnable>();
+				var finder = new AStarPathFinder(holdingAsyncTasks(held));
+				var from = at(structure, 0, FEET_Y, -5);
+				var to = at(structure, 0, FEET_Y, 5);
+				var future = finder.find(from, to, PathRule.ANY);
+				from.add(-4, 0, 2);
+				to.add(4, 0, -2);
+				assertEquals(1, held.size(), "the search's task was not held");
+				assertFalse(future.isDone(), "searched before the ends changed");
+				held.getFirst().run();
+				return future.getNow(null);
+			});
+			assertNotNull(path, "the search did not complete");
+			assertEquals(point(structure, 0, FEET_Y, -5), points(path).getFirst(), "the start: " + points(path));
+			assertEquals(point(structure, 0, FEET_Y, 5), points(path).getLast(), "the goal: " + points(path));
+			assertTrue(path.canReachFinalPoint(), "goal not reached: " + points(path));
+		} finally {
+			clear(structure);
+		}
+	}
+
+	/**
+	 * The test plugin, on a scheduler that keeps its async tasks in {@code held}
+	 * and runs its main-thread ones at once.
+	 */
+	private static Plugin holdingAsyncTasks(List<Runnable> held) {
+		var plugin = PaperServer.plugin();
+		var atOnce = InstantFinder.instead(BukkitScheduler.class, plugin.getServer().getScheduler(), "runTask",
+				args -> {
+					((Runnable) args[1]).run();
+					return null;
+				});
+		var scheduler = InstantFinder.instead(BukkitScheduler.class, atOnce, "runTaskAsynchronously", args -> {
+			held.add((Runnable) args[1]);
+			return null;
+		});
+		var server = InstantFinder.instead(Server.class, plugin.getServer(), "getScheduler", args -> scheduler);
+		return InstantFinder.instead(Plugin.class, plugin, "getServer", args -> server);
 	}
 
 	@Test
