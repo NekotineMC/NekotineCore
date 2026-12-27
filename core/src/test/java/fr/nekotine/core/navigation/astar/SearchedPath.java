@@ -3,6 +3,7 @@ package fr.nekotine.core.navigation.astar;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.physics.BlockModel;
 import org.bukkit.Location;
 
 /**

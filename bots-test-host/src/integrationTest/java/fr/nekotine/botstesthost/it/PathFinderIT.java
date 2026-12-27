@@ -20,7 +20,7 @@ import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
-import fr.nekotine.core.navigation.astar.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.Collections;

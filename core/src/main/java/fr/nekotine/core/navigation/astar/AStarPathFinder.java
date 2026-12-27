@@ -5,6 +5,8 @@ import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;

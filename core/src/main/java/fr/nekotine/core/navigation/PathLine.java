@@ -1,8 +1,8 @@
 package fr.nekotine.core.navigation;
 
-import fr.nekotine.core.navigation.astar.BlockModel;
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
 import java.util.Arrays;
 
 /**

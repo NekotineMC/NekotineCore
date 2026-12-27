@@ -39,7 +39,7 @@ import org.junit.jupiter.api.Test;
  * body is then asked of the library: a path searched from its spawn cell
  * settles to the column's foot exactly when the server slid it there, and
  * leaves it in the cell it started in exactly when the server held it. {@code
- * fr.nekotine.core.navigation.astar.BlockModel}'s {@code climbable}, the
+ * fr.nekotine.core.navigation.physics.BlockModel}'s {@code climbable}, the
  * search's settle and the walker's descent all follow this one rule, so the
  * answer is pinned here, per block, on the server that runs them.
  */

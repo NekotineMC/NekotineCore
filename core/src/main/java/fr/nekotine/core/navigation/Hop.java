@@ -7,16 +7,16 @@ package fr.nekotine.core.navigation;
  *
  * <p>
  * Another maker of paths fills it in with
- * {@link fr.nekotine.core.navigation.astar.ParkourReach}, whose law
+ * {@link fr.nekotine.core.navigation.physics.ParkourReach}, whose law
  * {@link PathWalker} judges it by.
  *
  * @param charged
  *            how far the body's box must fly, in blocks, to compare with the
  *            reach of a jump off a floor in
- *            {@link fr.nekotine.core.navigation.astar.ParkourReach}: the whole
- *            distance between the two cells where its line rubs on a wall or on
- *            the ground beside it, and off rungs the same share of that reach
- *            as the leap takes of a rung's shorter one; more than 0
+ *            {@link fr.nekotine.core.navigation.physics.ParkourReach}: the
+ *            whole distance between the two cells where its line rubs on a wall
+ *            or on the ground beside it, and off rungs the same share of that
+ *            reach as the leap takes of a rung's shorter one; more than 0
  * @param apex
  *            how high above the floor it leaves the arc rises, in blocks: less
  *            than {@code ParkourReach.APEX} under a ceiling, and more than 0

@@ -1,11 +1,11 @@
 package fr.nekotine.core.navigation;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
-import fr.nekotine.core.navigation.astar.BlockModel;
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
-import fr.nekotine.core.navigation.astar.ParkourReach;
-import fr.nekotine.core.navigation.astar.SwimReach;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
+import fr.nekotine.core.navigation.physics.ParkourReach;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

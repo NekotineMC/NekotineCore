@@ -1,4 +1,4 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 /**
  * What a body driven by the real {@link fr.nekotine.core.navigation.PathWalker}

@@ -3,7 +3,7 @@ package fr.nekotine.core.navigation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-import fr.nekotine.core.navigation.astar.SwimReach;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.util.Vector;

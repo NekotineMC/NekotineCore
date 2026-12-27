@@ -1,11 +1,11 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import org.bukkit.Material;

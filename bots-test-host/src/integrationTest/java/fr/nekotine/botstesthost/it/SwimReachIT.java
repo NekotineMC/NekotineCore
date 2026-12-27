@@ -15,7 +15,7 @@ import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
-import fr.nekotine.core.navigation.astar.SwimReach;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.io.IOException;
 import java.nio.file.Files;

@@ -31,7 +31,7 @@ import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
-import fr.nekotine.core.navigation.astar.ParkourReach;
+import fr.nekotine.core.navigation.physics.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
 import java.util.List;

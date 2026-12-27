@@ -1,4 +1,4 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 import fr.nekotine.core.navigation.BlockView;
 import java.util.Collection;

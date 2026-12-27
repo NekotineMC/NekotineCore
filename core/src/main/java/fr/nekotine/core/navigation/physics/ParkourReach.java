@@ -1,4 +1,4 @@
-package fr.nekotine.core.navigation.astar;
+package fr.nekotine.core.navigation.physics;
 
 /**
  * How far a body's parkour hop carries, and where its arc may come down (Story

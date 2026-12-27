@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.Pace;
+import fr.nekotine.core.navigation.Passage;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
-import fr.nekotine.core.navigation.Passage;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModelTest;
+import fr.nekotine.core.navigation.physics.ParkourReach;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;

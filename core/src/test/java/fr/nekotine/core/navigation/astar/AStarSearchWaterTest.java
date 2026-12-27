@@ -8,6 +8,8 @@ import fr.nekotine.core.navigation.BlockView;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.physics.BlockModelTest;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

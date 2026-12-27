@@ -6,6 +6,9 @@ import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.ParkourReach;
+import fr.nekotine.core.navigation.physics.SwimReach;
 import java.util.Arrays;
 import org.bukkit.util.Vector;
 

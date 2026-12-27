@@ -1,8 +1,9 @@
 package fr.nekotine.core.navigation.astar;
 
 import fr.nekotine.core.navigation.BlockView;
-import fr.nekotine.core.navigation.astar.BlockModel.Kind;
-import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.physics.BlockModel;
+import fr.nekotine.core.navigation.physics.BlockModel.Kind;
+import fr.nekotine.core.navigation.physics.BlockModel.Reading;
 import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
