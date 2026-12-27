@@ -1,12 +1,14 @@
 package fr.nekotine.core.navigation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.core.navigation.astar.BlockModel;
 import fr.nekotine.core.navigation.astar.BlockModel.Kind;
 import fr.nekotine.core.navigation.astar.BlockModel.Reading;
+import fr.nekotine.core.navigation.astar.SearchedPath;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -367,6 +369,9 @@ abstract class PathWalkerFixture {
 	/** World reads of the line checks: kind and view reads. */
 	int lineReads;
 
+	/** Blocks a test must not have read, by "x y z". */
+	final Set<String> unread = new HashSet<>();
+
 	/** Block data the fake world's view returns everywhere. */
 	static final BlockData ANY_DATA = (BlockData) Proxy.newProxyInstance(BlockData.class.getClassLoader(),
 			new Class<?>[]{BlockData.class}, (proxy, method, args) -> switch (method.getName()) {
@@ -422,6 +427,7 @@ abstract class PathWalkerFixture {
 		public Reading read(World w, int x, int y, int z) {
 			lineReads++;
 			var key = x + " " + y + " " + z;
+			assertFalse(unread.contains(key), "read the block at " + key);
 			if (posts.containsKey(key)) {
 				return new Reading(Kind.POST, 1, 1, 0);
 			}
@@ -440,6 +446,7 @@ abstract class PathWalkerFixture {
 
 		@Override
 		public BlockModel.Footprint footprint(World w, int x, int y, int z) {
+			assertFalse(unread.contains(x + " " + y + " " + z), "read the shape at " + x + " " + y + " " + z);
 			var leaf = leaves.get(x + " " + y + " " + z);
 			if (leaf != null) {
 				return plate(leaf);
@@ -500,6 +507,35 @@ abstract class PathWalkerFixture {
 
 	Path path(int... xyz) {
 		return path(true, xyz);
+	}
+
+	/** The search's own path over the fake world, which it reads without water. */
+	HintedPathResult searched(Pace pace, int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return searched(PathRule.ANY, pace, fromX, fromY, fromZ, toX, toY, toZ);
+	}
+
+	HintedPathResult searched(PathRule rule, Pace pace, int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return SearchedPath.find(new SearchedPath.Blocks() {
+			@Override
+			public Reading read(int x, int y, int z) {
+				return clearance.read(world, x, y, z);
+			}
+
+			@Override
+			public BlockModel.Footprint footprint(int x, int y, int z) {
+				return clearance.footprint(world, x, y, z);
+			}
+
+			@Override
+			public boolean climbable(int x, int y, int z) {
+				return clearance.climbable(world, x, y, z);
+			}
+
+			@Override
+			public int climbFaces(int x, int y, int z) {
+				return clearance.climbFaces(world, x, y, z);
+			}
+		}, rule, pace, new Location(world, fromX, fromY, fromZ), new Location(world, toX, toY, toZ));
 	}
 
 	/** The movement writes of a walking tick heading at {@code yaw}. */

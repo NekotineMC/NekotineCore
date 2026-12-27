@@ -2,11 +2,14 @@ package fr.nekotine.core.navigation.astar;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import fr.nekotine.core.navigation.Hop;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
 import fr.nekotine.core.navigation.PathRule;
+import fr.nekotine.core.navigation.Passage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -192,9 +195,9 @@ class AStarSearchHopTest extends AStarSearchFixture {
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(capped.moves()), message);
 			// The kept stride records a capped arc the walk can replay: an apex under the
 			// free one (the slab's word), and a positive charge the seam still reaches.
-			assertTrue(capped.hopApex()[1] < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + message);
-			assertTrue(ParkourReach.seamReaches(ParkourReach.REACH, capped.hopApex()[1], 0, capped.hopCharged()[1]),
-					"the seam refused a hop it kept: " + message);
+			assertTrue(capped.hops()[1].apex() < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + message);
+			assertTrue(ParkourReach.seamReaches(ParkourReach.REACH, capped.hops()[1].apex(), 0,
+					capped.hops()[1].charged()), "the seam refused a hop it kept: " + message);
 			// The same corner under open sky at a full apex is still a hop: the map and the
 			// reach allow it, only a cap's seam could take it, and this one leaves room.
 			var sky = search(diagonalGap(ab[0], ab[1]), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
@@ -404,24 +407,110 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		var stride = search(diagonalGap(2, 1), PathRule.ANY, Pace.WALK, DIAGONAL_FROM, landing);
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR), List.of(stride.moves()),
 				"not a parkour stride: " + points(stride));
-		assertEquals(ParkourReach.charged(Math.hypot(2, 1), false), stride.hopCharged()[1], 1e-9,
+		assertEquals(ParkourReach.charged(Math.hypot(2, 1), false), stride.hops()[1].charged(), 1e-9,
 				"the record's charge: " + points(stride));
-		assertEquals(ParkourReach.APEX, stride.hopApex()[1], 1e-9, "the record's apex: " + points(stride));
+		assertEquals(ParkourReach.APEX, stride.hops()[1].apex(), 1e-9, "the record's apex: " + points(stride));
 		// A head-hitter's arc is capped, and the record says so: an apex under the free
 		// one, which is how a walk refuses a leap no walking body cleared.
 		var capped = search(headHitter(1, 2, null), PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 1, 4));
 		assertTrue(capped.reached(), "not hopped: " + points(capped));
-		assertTrue(capped.hopApex()[1] < ParkourReach.APEX - 1e-6, "the cap was not recorded: " + capped.hopApex()[1]);
-		assertTrue(capped.hopCharged()[1] > 0, "no charge was recorded: " + points(capped));
+		assertEquals(0.2, capped.hops()[1].apex(), 1e-9, "the room under a block: " + points(capped));
+		assertEquals(1.2, capped.hops()[1].charged(), 1e-9, "the charge under a block: " + points(capped));
+		var slab = search(headHitter(2, 2, BlockModelTest.TOP_SLAB), PathRule.ANY, Pace.FASTEST, TAKE_OFF,
+				new Point(0, 1, 5));
+		assertEquals(0.7, slab.hops()[1].apex(), 1e-9, "the room under a top slab: " + points(slab));
+		assertEquals(2.2, slab.hops()[1].charged(), 1e-9, "the charge under a top slab: " + points(slab));
 		// The hop survives the moves built on it, and they record nothing of their own:
 		// a walk out of a landing keeps the take-off's cell free of a stale record.
 		var along = search(windowJamb(), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 1));
 		assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK), List.of(along.moves()),
 				"wrong moves: " + List.of(along.moves()));
-		assertTrue(along.hopCharged()[1] > 0, "the hop's charge was lost on the walk: " + points(along));
-		assertTrue(along.hopApex()[1] > 0, "the hop's apex was lost on the walk: " + points(along));
-		assertEquals(0, along.hopCharged()[2], 1e-9, "a walk recorded a hop");
-		assertEquals(0, along.hopCharged()[0], 1e-9, "the start recorded a hop");
+		assertTrue(along.hops()[1].charged() > 0, "the hop's charge was lost on the walk: " + points(along));
+		assertTrue(along.hops()[1].apex() > 0, "the hop's apex was lost on the walk: " + points(along));
+		assertNull(along.hops()[2], "a walk recorded a hop");
+		assertNull(along.hops()[0], "the start recorded a hop");
+	}
+
+	@Test
+	void aHopRoundAPillarRecordsItsWholeOffset() {
+		var beside = search(neoRow(), PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(2.2360679775, beside.hops()[1].charged(), 1e-9, points(beside).toString());
+		assertEquals(1.25, beside.hops()[1].apex(), 1e-9, points(beside).toString());
+		var far = new Point(4, 1, 2);
+		var wide = search(diagonalGap(3, 1).solid(2, 1, 1, 2, 2, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM, far);
+		assertEquals(3.1622776602, wide.hops()[1].charged(), 1e-9, points(wide).toString());
+		// Nothing over the pillar caps the arc: the body goes round it
+		var tall = search(neoRow().solid(2, 3, 1, 2, 3, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(1.25, tall.hops()[1].apex(), 1e-9, points(tall).toString());
+	}
+
+	@Test
+	void aHopBesideAPostRecordsTheWayToItsBand() {
+		// The body's centre comes 0.25 short of the pane's cell; a sill holds it 0.25
+		// inside the cell at the nearest.
+		var edge = new Point(3, 2, 2);
+		var straight = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		assertEquals(1.25, straight.hops()[1].charged(), 1e-9, points(straight).toString());
+		assertEquals(0.7, straight.hops()[1].apex(), 1e-9, points(straight).toString());
+		var sill = search(sillWindow(1), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge);
+		assertEquals(1.75, sill.hops()[1].charged(), 1e-9, points(sill).toString());
+		var landing = new Point(3, 1, 2);
+		var pane = diagonalGap(2, 1).post(3, 1, 2, PANE_NS).post(3, 2, 2, PANE_NS);
+		var diagonal = search(pane, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
+		assertEquals(1.4860679775, diagonal.hops()[1].charged(), 1e-9, points(diagonal).toString());
+		// Along a strip of panes it rubs, and is charged its whole offset
+		var open = windowPane(PANE_NS).set(Cell.OPEN, 1, 4, 2, 2, 4, 2);
+		var along = search(open, PathRule.ANY, Pace.FASTEST, WINDOW_FROM, new Point(3, 2, 0));
+		assertEquals(2.8284271247, along.hops()[1].charged(), 1e-9, points(along).toString());
+	}
+
+	@Test
+	void aHopRecordsItsPillarAndTheOpenColumnBesideIt() {
+		var first = search(neoRow(), PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING);
+		assertEquals(new Hop.Pillar(2, 1, 2, 2), first.hops()[1].pillar());
+		assertNull(first.hops()[1].band());
+		// Beside the landing, which is then the open column
+		var second = search(diagonalGap(2, 1).solid(3, 1, 1, 3, 2, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM,
+				NEO_LANDING);
+		assertEquals(new Hop.Pillar(3, 1, 3, 2), second.hops()[1].pillar());
+		// The other way, toward -x and -z
+		var back = search(diagonalGap(2, 1).solid(2, 1, 2, 2, 2, 2), PathRule.ANY, Pace.FASTEST, NEO_LANDING, NEO_FROM);
+		assertEquals(new Hop.Pillar(2, 2, 2, 1), back.hops()[1].pillar());
+		assertNull(search(diagonalGap(2, 1), PathRule.ANY, Pace.FASTEST, NEO_FROM, NEO_LANDING).hops()[1].pillar());
+	}
+
+	@Test
+	void aHopRecordsTheBandItLandsInOnItsTakeOffsSide() {
+		var edge = new Point(3, 2, 2);
+		var straight = search(windowPane(PANE_NS), PathRule.ANY, Pace.FASTEST, WINDOW_FROM, edge).hops()[1];
+		assertBand(true, 2.75, 3.1375, straight);
+		assertNull(straight.pillar());
+		var alongX = diagonalGap(2, 1).post(3, 1, 2, PANE_NS).post(3, 2, 2, PANE_NS);
+		assertBand(true, 2.75, 3.1375,
+				search(alongX, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, new Point(3, 1, 2)).hops()[1]);
+		var alongZ = diagonalGap(1, 2).post(2, 1, 3, PANE_EW).post(2, 2, 3, PANE_EW);
+		assertBand(false, 2.75, 3.1375,
+				search(alongZ, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, new Point(2, 1, 3)).hops()[1]);
+		// As far along both axes: across x
+		var corner = diagonalGap(2, 2).post(3, 1, 3, FENCE).post(3, 2, 3, FENCE);
+		assertBand(true, 2.75, 3.075,
+				search(corner, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, new Point(3, 1, 3)).hops()[1]);
+		// Toward -x and -z: the pane's high side
+		var back = diagonalGap(2, 1).post(1, 1, 1, PANE_NS).post(1, 2, 1, PANE_NS);
+		assertBand(true, 1.8625, 2.25,
+				search(back, PathRule.ANY, Pace.FASTEST, new Point(3, 1, 2), new Point(1, 1, 1)).hops()[1]);
+		var backAlongZ = diagonalGap(1, 2).post(1, 1, 1, PANE_EW).post(1, 2, 1, PANE_EW);
+		assertBand(false, 1.8625, 2.25,
+				search(backAlongZ, PathRule.ANY, Pace.FASTEST, new Point(2, 1, 3), new Point(1, 1, 1)).hops()[1]);
+		var straightBack = gapCorridor(1).post(0, 1, 2, PANE_EW).post(0, 2, 2, PANE_EW);
+		assertBand(false, 2.8625, 3.25,
+				search(straightBack, PathRule.ANY, Pace.FASTEST, new Point(0, 1, 4), TAKE_OFF).hops()[1]);
+	}
+
+	private static void assertBand(boolean acrossX, double from, double to, Hop hop) {
+		assertEquals(acrossX, hop.band().acrossX(), hop.toString());
+		assertEquals(from, hop.band().from(), 1e-9, hop.toString());
+		assertEquals(to, hop.band().to(), 1e-9, hop.toString());
 	}
 
 	// Story 7.16's review W5: the plate of the leaf a hop leaves from. A panel
@@ -492,19 +581,16 @@ class AStarSearchHopTest extends AStarSearchFixture {
 			assertEquals(List.of(PathMove.START, PathMove.PARKOUR, PathMove.WALK, PathMove.WALK, PathMove.WALK),
 					List.of(result.moves()),
 					"wrong moves off " + plate.getKey() + ": " + List.of(result.moves()) + " via " + points(result));
-			assertEquals(plate.getValue(), result.hopPlate()[1], "wrong plate recorded: " + points(result));
+			assertEquals(plate.getValue(), result.hops()[1].takeOff(), "wrong plate recorded: " + points(result));
 			var back = ParkourReach.takeOffBack(plate.getValue());
-			assertEquals(ParkourReach.charged(3 + back, false), result.hopCharged()[1], 1e-9,
-					"wrong charge off " + plate.getKey() + ": " + result.hopCharged()[1]);
+			assertEquals(ParkourReach.charged(3 + back, false), result.hops()[1].charged(), 1e-9,
+					"wrong charge off " + plate.getKey() + ": " + result.hops()[1].charged());
 			assertEquals(wide, points(result).get(1), "wrong landing off " + plate.getKey() + ": " + points(result));
 		}
-		// The plain block records no plate and the block's own charge, and the
-		// points a hop did not reach keep 0 like W1's records.
+		// The plain block records no plate and the block's own charge.
 		var block = search(leafGap(2, 1, null), PathRule.ANY, Pace.FASTEST, LEAF_FROM, new Point(0, 2, 0));
-		assertEquals(ParkourReach.TAKE_OFF_BLOCK, block.hopPlate()[1], "the block recorded a plate");
-		assertEquals(ParkourReach.charged(3, false), block.hopCharged()[1], 1e-9, "the block's charge moved");
-		assertEquals(0, block.hopPlate()[0], "the start recorded a plate");
-		assertEquals(0, block.hopPlate()[3], "a walk recorded a plate");
+		assertEquals(ParkourReach.TAKE_OFF_BLOCK, block.hops()[1].takeOff(), "the block recorded a plate");
+		assertEquals(ParkourReach.charged(3, false), block.hops()[1].charged(), 1e-9, "the block's charge moved");
 	}
 
 	@Test
@@ -519,7 +605,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 			var result = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, landing);
 			assertTrue(hops(result, DIAGONAL_FROM, landing),
 					"the (3,2) diagonal refused its " + leaf + " far plate: " + points(result));
-			assertEquals(ParkourReach.TAKE_OFF_FAR_PLATE, result.hopPlate()[1], "wrong plate for " + leaf);
+			assertEquals(ParkourReach.TAKE_OFF_FAR_PLATE, result.hops()[1].takeOff(), "wrong plate for " + leaf);
 		}
 		for (var leaf : List.of(LEAF_WEST, LEAF_NORTH)) {
 			var grid = diagonalGap(3, 2).shape(leaf, 1, 0, 1);
@@ -588,6 +674,88 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		var crossedMessage = "the flat 3-cell lip was not hopped: " + points(crossed) + " " + List.of(crossed.moves());
 		assertEquals(List.of(from, landing), points(crossed), crossedMessage);
 		assertEquals(cappedCost(), crossed.cost(), 1e-9, "wrong cost: " + crossedMessage);
+	}
+
+	@Test
+	void aHopThreeOutAndUpUnderASlabNeedsALowRiseAndSomethingBehindItsLanding() {
+		var low = 3 / 16.0;
+		for (var pane : new boolean[]{false, true}) {
+			var floor = upUnder(BlockModelTest.TOP_SLAB, 2, low, pane).solid(0, 0, 6, 0, 0, 6);
+			assertEquals(List.of(1), parkourJumps(acrossTo(floor, 5)), "3/16 up, a floor behind, pane " + pane);
+			var high = upUnder(BlockModelTest.TOP_SLAB, 2, 0.25, pane).solid(0, 0, 6, 0, 0, 6);
+			assertEquals(List.of(), parkourJumps(acrossTo(high, 5)), "1/4 up, a floor behind, pane " + pane);
+			assertEquals(List.of(), parkourJumps(acrossTo(upUnder(BlockModelTest.TOP_SLAB, 2, low, pane), 5)),
+					"air behind, pane " + pane);
+			// Neither short nor with more room to rise
+			for (double rise : new double[]{low, 0.25}) {
+				assertEquals(List.of(1), parkourJumps(acrossTo(upUnder(BlockModelTest.TOP_SLAB, 1, rise, pane), 4)));
+				assertEquals(List.of(1), parkourJumps(acrossTo(upUnder(CLOSED_TOP_TRAPDOOR, 2, rise, pane), 5)));
+			}
+		}
+	}
+
+	@Test
+	void whatCatchesABodyBehindALandingIsTheSameForTheSearchAndTheWalker() {
+		for (int level = 0; level <= 3; level++) {
+			for (var catches : List.of(Cell.SOLID, Cell.SCAFFOLD, Cell.POST)) {
+				var grid = upUnder(BlockModelTest.TOP_SLAB, 2, 3 / 16.0, false).set(catches, 0, level, 6, 0, level, 6);
+				assertEquals(List.of(1), parkourJumps(acrossTo(grid, 5)), catches + " at " + level);
+			}
+			for (var none : List.of(Cell.LIQUID, Cell.DOOR, Cell.EDGE, Cell.BLOCKED)) {
+				var grid = upUnder(BlockModelTest.TOP_SLAB, 2, 3 / 16.0, false).set(none, 0, level, 6, 0, level, 6);
+				assertEquals(List.of(), parkourJumps(acrossTo(grid, 5)), none + " at " + level);
+			}
+		}
+	}
+
+	private static final List<BoundingBox> CLOSED_TOP_TRAPDOOR = List.of(new BoundingBox(0, 13 / 16.0, 0, 1, 1, 1));
+
+	/** Over {@code gap} columns, onto a landing {@code up} with air behind it. */
+	private static Grid upUnder(List<BoundingBox> ceiling, int gap, double up, boolean besidePane) {
+		int z = 3 + gap;
+		var grid = headHitter(gap, 2, ceiling).shape(List.of(new BoundingBox(0, 0, 0, 1, up, 1)), 0, 1, z)
+				.set(Cell.OPEN, 0, 0, z + 1, 0, 0, z + 1);
+		return besidePane ? grid.post(0, 2, z, PANE_EW).post(0, 3, z, PANE_EW) : grid;
+	}
+
+	private static AStarSearch.Result acrossTo(Grid grid, int z) {
+		return search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, new Point(0, 2, z));
+	}
+
+	@Test
+	void aCeilingOverAnyColumnOfAHopCapsItAndARungDoesNot() {
+		var corner = new Point(2, 1, 2);
+		for (int x = 1; x <= 2; x++) {
+			for (int z = 1; z <= 2; z++) {
+				var grid = diagonalGap(1, 1).solid(x, 3, z, x, 3, z);
+				var hop = search(grid, PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, corner).hops()[1];
+				assertEquals(0.2, hop.apex(), 1e-9, "under a ceiling at " + x + ", " + z);
+				assertEquals(List.of(), parkourJumps(search(grid, PathRule.ANY, Pace.WALK, DIAGONAL_FROM, corner)),
+						"at a walk under a ceiling at " + x + ", " + z);
+			}
+		}
+		var landing = new Point(0, 1, 4);
+		for (int z = 2; z <= 4; z++) {
+			var grid = gapCorridor(1).solid(0, 3, z, 0, 3, z);
+			assertEquals(0.2, search(grid, PathRule.ANY, Pace.FASTEST, TAKE_OFF, landing).hops()[1].apex(), 1e-9,
+					"under a ceiling at " + z);
+			assertFalse(hops(grid, PathRule.ANY, Pace.WALK, TAKE_OFF, landing), "at a walk under a ceiling at " + z);
+		}
+		var rung = search(gapCorridor(1).ladder(0, 3, 3, 3, BlockModel.WEST), PathRule.ANY, Pace.WALK, TAKE_OFF,
+				landing);
+		assertEquals(List.of(1), parkourJumps(rung), points(rung).toString());
+		assertEquals(1.25, rung.hops()[1].apex(), 1e-9, "under a rung");
+	}
+
+	@Test
+	void aCeilingOverALeapOffRungsCapsIt() {
+		var from = new Point(0, 1, 2);
+		var landing = new Point(0, 1, 4);
+		var slab = vineTakeOff().shape(BlockModelTest.TOP_SLAB, 0, 3, 3);
+		assertEquals(0.7, search(slab, PathRule.ANY, Pace.FASTEST, from, landing).hops()[1].apex(), 1e-9);
+		assertFalse(hops(slab, PathRule.ANY, Pace.WALK, from, landing), "leapt at a walk under a slab");
+		var block = vineTakeOff().solid(0, 3, 3, 0, 3, 3);
+		assertFalse(hops(block, PathRule.ANY, Pace.FASTEST, from, landing), "leapt under a block");
 	}
 
 	@Test
@@ -1312,9 +1480,9 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		var to = new Point(0, 5, 2);
 		var far = search(plateOverShaft(1, 0, LEAF_SOUTH, true), PathRule.ANY, Pace.WALK, PLATE_FROM, to);
 		assertEquals(PathMove.PARKOUR, far.moves()[1]);
-		assertEquals(ParkourReach.charged(2 + ParkourReach.FAR_LAND, false), far.hopCharged()[1], 1e-9);
+		assertEquals(ParkourReach.charged(2 + ParkourReach.FAR_LAND, false), far.hops()[1].charged(), 1e-9);
 		var side = search(plateOverShaft(1, 0, LEAF_EAST, true), PathRule.ANY, Pace.WALK, PLATE_FROM, to);
-		assertEquals(ParkourReach.charged(2, false), side.hopCharged()[1], 1e-9);
+		assertEquals(ParkourReach.charged(2, false), side.hops()[1].charged(), 1e-9);
 	}
 
 	@Test
@@ -1976,8 +2144,8 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	 */
 	private static void assertWalkerMakesHop(AStarSearch.Result result, int index, Pace pace, String message) {
 		double reach = pace == Pace.WALK ? ParkourReach.WALK_REACH : ParkourReach.REACH;
-		assertTrue(result.hopCharged()[index] > 0, "no hop was recorded: " + message);
-		assertTrue(ParkourReach.reaches(reach, result.hopApex()[index], 0, result.hopCharged()[index]),
+		assertTrue(result.hops()[index].charged() > 0, "no hop was recorded: " + message);
+		assertTrue(ParkourReach.reaches(reach, result.hops()[index].apex(), 0, result.hops()[index].charged()),
 				"the walker refused a leap the search offered: " + message);
 	}
 
@@ -2237,6 +2405,17 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		assertNoNeo(diagonalGap(2, 1).shape(BlockModelTest.BOTTOM_SLAB, 2, 1, 1).solid(2, 2, 1, 2, 2, 1),
 				"a course of slabs");
 		assertNoNeo(neoFile(), "a pillar in the run's own file");
+		assertNoNeo(neoRow().solid(3, 1, 1, 3, 2, 1), "two pillars in the row");
+		assertNoNeo(neoRow().solid(2, 2, 2, 2, 2, 2), "a pillar whose open column has a block at the head");
+		assertNoNeo(
+				diagonalGap(2, 1).shape(BlockModelTest.DOOR_NORTH, 2, 1, 1).shape(BlockModelTest.DOOR_NORTH, 2, 2, 1),
+				"a leaf");
+		assertNoNeo(diagonalGap(2, 1).post(2, 1, 1, FENCE).post(2, 2, 1, FENCE), "a post");
+		assertNoNeo(diagonalGap(2, 1).door(BlockModelTest.DOOR_NORTH, 2, 1, 1), "a door");
+		var opened = passages(Map.of(new Point(2, 1, 1), Passage.OPEN, new Point(2, 2, 1), Passage.OPEN));
+		var through = search(neoRow(), covering(7, 7), opened, NEO_FROM, NEO_LANDING);
+		assertEquals(List.of(NEO_FROM, NEO_LANDING), points(through), "a wall the rule opens");
+		assertNull(through.hops()[1].pillar(), "a wall the rule opens");
 		for (var pace : List.of(Pace.SPRINT, Pace.FASTEST)) {
 			var result = search(neoRow(), PathRule.ANY, pace, NEO_FROM, NEO_LANDING);
 			var message = "the neo's full wall was not swung at " + pace + ": " + points(result) + " "

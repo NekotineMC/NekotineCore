@@ -18,6 +18,7 @@ import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
 import fr.nekotine.core.navigation.HintedPathResult;
+import fr.nekotine.core.navigation.Hop;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
 import fr.nekotine.core.navigation.PathMove;
@@ -1283,33 +1284,22 @@ class ParkourReachIT {
 	}
 
 	/**
-	 * A hand-built hinted path: {@code hopAt} is the one point of {@code move},
+	 * A hand-built hinted path: {@code moveAt} is the one point of {@code move},
 	 * else all walk.
 	 */
-	private record Hop(List<Location> points, PathMove move, int hopAt, double charged, double apex,
-			int takeOff) implements HintedPathResult {
+	private record OneMove(List<Location> points, PathMove move, int moveAt, Hop hop) implements HintedPathResult {
 
 		@Override
 		public PathMove getMove(int index) {
 			if (index == 0) {
 				return PathMove.START;
 			}
-			return index == hopAt ? move : PathMove.WALK;
+			return index == moveAt ? move : PathMove.WALK;
 		}
 
 		@Override
-		public double parkourCharged(int index) {
-			return index == hopAt ? charged : 0;
-		}
-
-		@Override
-		public double parkourApex(int index) {
-			return index == hopAt ? apex : 0;
-		}
-
-		@Override
-		public int parkourTakeOff(int index) {
-			return index == hopAt ? takeOff : 0;
+		public Hop getHop(int index) {
+			return index == moveAt ? hop : null;
 		}
 
 		@Override
@@ -1559,7 +1549,7 @@ class ParkourReachIT {
 	 * charged and capped as {@code AStarSearch} would record it for this shape (the
 	 * take-off is a full block or its carpet, never a plate, so no back-off).
 	 */
-	private static Hop nearPath(Structure structure, NearCase aCase) {
+	private static OneMove nearPath(Structure structure, NearCase aCase) {
 		var z = aCase.runZ();
 		var takeOff = aCase.takeOffX();
 		var points = new ArrayList<Location>();
@@ -1571,8 +1561,8 @@ class ParkourReachIT {
 		var apex = aCase.capped()
 				? Math.min(ParkourReach.APEX, FEET_Y + 4 + 0.8125 - feet - ParkourReach.BODY)
 				: ParkourReach.APEX;
-		return new Hop(points, PathMove.PARKOUR, points.size() - 1, ParkourReach.charged(Math.hypot(takeOff, z), false),
-				apex, ParkourReach.TAKE_OFF_BLOCK);
+		return new OneMove(points, PathMove.PARKOUR, points.size() - 1, new Hop(
+				ParkourReach.charged(Math.hypot(takeOff, z), false), apex, ParkourReach.TAKE_OFF_BLOCK, null, null));
 	}
 
 	/**
@@ -1978,14 +1968,10 @@ class ParkourReachIT {
 
 		/**
 		 * What the hint holds: {@link #charge} without the far panel's share, so that
-		 * the walker flies hops the search refuses, and nothing for a plain gap jump.
+		 * the walker flies hops the search refuses.
 		 */
 		double recorded() {
-			return switch (from) {
-				case BLOCK -> charge();
-				case NEAR_PANEL -> 0;
-				case RUNG -> charge() * floorReach() / carry();
-			};
+			return from == FarFrom.RUNG ? charge() * floorReach() / carry() : charge();
 		}
 
 		double floorReach() {
@@ -2001,15 +1987,14 @@ class ParkourReachIT {
 			return l == 0 && from != FarFrom.RUNG && a - 1 <= (pace == Pace.WALK ? 1 : 3) || offered(charge());
 		}
 
-		/** {@code ParkourReach}'s carry at the free apex, which is not public. */
+		/** At the free apex. */
 		double carry() {
-			double reach = floorReach();
-			double fall = ParkourReach.APEX - Math.max(0, rise);
 			if (from == FarFrom.RUNG) {
-				reach = pace == Pace.WALK ? ParkourReach.CLIMB_EXIT_WALK_REACH : ParkourReach.CLIMB_EXIT_REACH;
-				fall += Math.min(-rise, ParkourReach.CLIMB_EXIT_MAX_DROP);
+				return ParkourReach.climbExitCarry(
+						pace == Pace.WALK ? ParkourReach.CLIMB_EXIT_WALK_REACH : ParkourReach.CLIMB_EXIT_REACH,
+						ParkourReach.APEX, -rise);
 			}
-			return reach * (Math.sqrt(ParkourReach.APEX) + Math.sqrt(fall)) / (2 * Math.sqrt(ParkourReach.APEX));
+			return ParkourReach.carry(floorReach(), ParkourReach.APEX, Math.max(0, rise));
 		}
 	}
 
@@ -2346,7 +2331,7 @@ class ParkourReachIT {
 	}
 
 	/** The way to the take-off, then the hop, see {@link FarCase#recorded}. */
-	private static Hop farPath(FarLane lane, FarCase aCase) {
+	private static OneMove farPath(FarLane lane, FarCase aCase) {
 		var points = new ArrayList<Location>();
 		for (int y = farStartY(aCase); y < FAR_TAKE_OFF_Y; y++) {
 			points.add(lane.at(0.5, y, 0.5));
@@ -2355,8 +2340,11 @@ class ParkourReachIT {
 			points.add(lane.at(a + 0.5, FAR_TAKE_OFF_Y, 0.5));
 		}
 		points.add(lane.at(aCase.a() + 0.5, aCase.landingY(), aCase.l() + 0.5));
-		return new Hop(points, PathMove.PARKOUR, points.size() - 1, aCase.recorded(), ParkourReach.APEX,
-				ParkourReach.TAKE_OFF_BLOCK);
+		if (aCase.from() == FarFrom.NEAR_PANEL) {
+			return new OneMove(points, PathMove.GAP_JUMP, points.size() - 1, null);
+		}
+		return new OneMove(points, PathMove.PARKOUR, points.size() - 1,
+				new Hop(aCase.recorded(), ParkourReach.APEX, ParkourReach.TAKE_OFF_BLOCK, null, null));
 	}
 
 	/** Ticks one lane's walker and reads its hop off the body's own contacts. */
@@ -2886,7 +2874,7 @@ class ParkourReachIT {
 			for (var cell : aCase.way().cells) {
 				points.add(lane.at(cell[0] + 0.5, FEET_Y, cell[1] + 0.5));
 			}
-			var path = new Hop(points, PathMove.DROP, drop, 0, 0, ParkourReach.TAKE_OFF_BLOCK);
+			var path = new OneMove(points, PathMove.DROP, drop, null);
 			PathFinder finder = (from, to, rule) -> CompletableFuture.completedFuture(searches++ == 0 ? path : null);
 			this.walker = new PathWalker(bot.body());
 			walker.setPace(aCase.pace());

@@ -149,8 +149,9 @@ public final class ParkourReach {
 	public static final double NEAR_TAKE_OFF_BACK = 1 - PLATE;
 
 	/**
-	 * A hop's take-off floor, as {@code AStarSearch} reads the plate of a leaf and
-	 * records it in the hint for {@code PathWalker} (Story 7.16's review, W5).
+	 * What a hop leaves from, as {@link fr.nekotine.core.navigation.Hop#takeOff}
+	 * says it: a block, or the plate of an open trapdoor or iron door by the edge
+	 * of its cell it stands on.
 	 */
 	public static final int TAKE_OFF_BLOCK = 0;
 
@@ -257,16 +258,24 @@ public final class ParkourReach {
 	}
 
 	/**
+	 * What a landing beside posts adds to the {@code travel} of {@link #charged}: a
+	 * hop {@code n} blocks straight along x is charged
+	 * {@code charged(n + bandOffset(band, dx), false)}.
+	 *
 	 * @param band
-	 *            a post landing's band along the axis the hop travels
+	 *            where the body's centre has room beside the posts, along the hop's
+	 *            longer axis, from the low edge of the landing's cell: 0 is that
+	 *            edge and 1 the high one, so
+	 *            {@link fr.nekotine.core.navigation.Hop.Band}'s two ends less the
+	 *            cell's coordinate
 	 * @param d
-	 *            the hop's direction on that axis
-	 * @return what to add to a hop's cell offset to measure its reach to the band
-	 *         instead of the cell's centre: how far past the cell's near face the
-	 *         body's centre has to come, plus the half width this class takes back
-	 *         off
+	 *            the hop's direction on that axis: more than 0 towards the high
+	 *            edge
+	 * @return how far past the cell's near face the body's centre has to come, less
+	 *         than 0 where it stops short of it, plus the half width
+	 *         {@link #charged} takes back off
 	 */
-	static double bandOffset(double[] band, int d) {
+	public static double bandOffset(double[] band, int d) {
 		return (d > 0 ? band[0] : 1 - band[1]) + EDGE;
 	}
 
@@ -335,31 +344,45 @@ public final class ParkourReach {
 	}
 
 	/**
+	 * How far a jump off a floor carries: a hop is within reach when it is
+	 * {@link #charged} no more.
+	 *
 	 * @param paceReach
-	 *            how far a jump at that apex carries: {@link #REACH} or
-	 *            {@link #WALK_REACH}
+	 *            what it carries at its full {@link #APEX}, onto the level it left:
+	 *            {@link #REACH} for a sprinting body, {@link #WALK_REACH} for a
+	 *            walking one
 	 * @param apex
-	 *            how far above the floor the arc rises, which a ceiling caps
+	 *            how far above the floor the arc rises, in blocks: {@link #APEX},
+	 *            or less under a ceiling, whose bottom the body's {@link #BODY}
+	 *            stays under
 	 * @param shelf
-	 *            how far of the fall the landing takes off it, {@link #shelf}
-	 * @return how far the body's box flies before it comes down
+	 *            how far the landing's top is above the floor left, in blocks, from
+	 *            0 to {@code apex}; 0 for one level with it or lower
+	 * @return how far the body's box flies before it comes down, in blocks
 	 */
-	static double carry(double paceReach, double apex, double shelf) {
+	public static double carry(double paceReach, double apex, double shelf) {
 		return paceReach * (Math.sqrt(apex) + Math.sqrt(apex - shelf)) / (2 * Math.sqrt(APEX));
 	}
 
 	/**
-	 * How far a leap off a hung rung carries: the climb exit's reach over a landing
-	 * at its rung's own level, stretched by the flight its fall past that level
-	 * adds. The law is the arc's ticks, the same {@link #carry} reads — a rise to
-	 * the apex and a fall from it — with the landing's depth below the rung added
-	 * to the fall the flight has to spend. That is what the {@code hang-*} rows
-	 * show and the flat law cannot: a body dropped two blocks off its rung keeps
-	 * flying while the reach is measured, and lands a column a level landing would
-	 * fall short of, while a body one block down buys barely a sixth more flight —
-	 * never the whole column a wider gap charges. That is the pair of rows
-	 * {@code hang-ladder-2-down1} (fell in) and {@code hang-ladder-2-down2-fast}
-	 * (landed), which the flat law reads as one and the same jump.
+	 * How far a leap off a hung rung carries, in blocks. A
+	 * {@link fr.nekotine.core.navigation.Hop} off a rung is judged like one off a
+	 * floor, so it is charged the same share of {@link #carry} as the leap takes of
+	 * this: {@code charged(travel, false) * carry(paceReach, apex, 0)
+	 * / climbExitCarry(climbReach, apex, drop)}.
+	 *
+	 * <p>
+	 * It is the climb exit's reach over a landing at its rung's own level,
+	 * stretched by the flight its fall past that level adds. The law is the arc's
+	 * ticks, the same {@link #carry} reads — a rise to the apex and a fall from it
+	 * — with the landing's depth below the rung added to the fall the flight has to
+	 * spend. That is what the {@code hang-*} rows show and the flat law cannot: a
+	 * body dropped two blocks off its rung keeps flying while the reach is
+	 * measured, and lands a column a level landing would fall short of, while a
+	 * body one block down buys barely a sixth more flight — never the whole column
+	 * a wider gap charges. That is the pair of rows {@code hang-ladder-2-down1}
+	 * (fell in) and {@code hang-ladder-2-down2-fast} (landed), which the flat law
+	 * reads as one and the same jump.
 	 *
 	 * @param climbReach
 	 *            the pace's climb-exit carry: {@link #CLIMB_EXIT_REACH} or
@@ -371,7 +394,7 @@ public final class ParkourReach {
 	 *            which {@link #CLIMB_EXIT_MAX_DROP} at most is credited
 	 * @return how far the body's box flies before it comes down
 	 */
-	static double climbExitCarry(double climbReach, double apex, double drop) {
+	public static double climbExitCarry(double climbReach, double apex, double drop) {
 		double fall = Math.min(Math.max(0, drop), CLIMB_EXIT_MAX_DROP);
 		return climbReach * (Math.sqrt(apex) + Math.sqrt(apex + fall)) / (2 * Math.sqrt(APEX));
 	}

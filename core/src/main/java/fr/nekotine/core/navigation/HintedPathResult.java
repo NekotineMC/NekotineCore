@@ -19,46 +19,18 @@ public interface HintedPathResult extends PathResult {
 	PathMove getMove(int index);
 
 	/**
-	 * What a parkour hop's flight was charged under {@code ParkourReach}, the
-	 * distance its body must carry: {@code 0} where the point is not reached by a
-	 * hinted parkour hop, or the path's maker records none. A walker without the
-	 * number measures the hop itself, less precisely (Story 7.16's review, W1).
-	 *
 	 * @param index
 	 *            index of a point in {@link #getPoints()}
-	 * @return the hop's charged reach, or {@code 0} where nothing is known
+	 * @return the hop that reaches that point, or {@code null} where the point is
+	 *         not reached by a parkour hop. A path that names a
+	 *         {@link PathMove#PARKOUR} hop describes it: {@link PathWalker} refuses
+	 *         one that does not. A path that wraps another one must forward this
+	 *         method, or its hops are refused. Build each {@link Hop} when the path
+	 *         is made, not in here: an {@link IllegalArgumentException} of its
+	 *         constructor, thrown while the walker reads the path, is taken for no
+	 *         path, and nothing is logged
 	 */
-	default double parkourCharged(int index) {
-		return 0;
-	}
-
-	/**
-	 * How far above the floor it left a parkour hop's arc rose, which a ceiling
-	 * caps; {@code 0} where the point is not a hinted parkour hop or nothing is
-	 * known, as {@link #parkourCharged} explains.
-	 *
-	 * @param index
-	 *            index of a point in {@link #getPoints()}
-	 * @return the hop's apex, or {@code 0} where nothing is known
-	 */
-	default double parkourApex(int index) {
-		return 0;
-	}
-
-	/**
-	 * What a parkour hop left from: one of {@code ParkourReach}'s take-off codes
-	 * ({@code TAKE_OFF_BLOCK}, {@code TAKE_OFF_FAR_PLATE}, {@code
-	 * TAKE_OFF_NEAR_PLATE} or {@code TAKE_OFF_SIDE_PLATE}), where {@code 0} says a
-	 * full block - and so also everything the walker may assume of an unhinted
-	 * path: it seams such a hop at its usual {@code GAP_TAKEOFF} past the block's
-	 * centre, while the plate of a leaf on the near edge pulls that seam into the
-	 * plate's band (Story 7.16's review, W5).
-	 *
-	 * @param index
-	 *            index of a point in {@link #getPoints()}
-	 * @return the hop's take-off side code, {@code 0} where nothing is known
-	 */
-	default int parkourTakeOff(int index) {
-		return 0;
+	default Hop getHop(int index) {
+		return null;
 	}
 }

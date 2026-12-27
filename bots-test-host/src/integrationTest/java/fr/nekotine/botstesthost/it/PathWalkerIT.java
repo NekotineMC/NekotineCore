@@ -17,10 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
+import fr.nekotine.botstesthost.it.BotLifecycleIT.LogCapture;
 import fr.nekotine.botstesthost.it.BotMovementIT.MoveEvents;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
+import fr.nekotine.core.bot.BotTickEvent;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathFinder;
@@ -49,7 +51,9 @@ import org.bukkit.block.data.type.Scaffolding;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
 import org.bukkit.entity.Zombie;
+import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
@@ -3144,9 +3148,9 @@ class PathWalkerIT {
 	/**
 	 * A parkour walk: the walker's phases, the moves of the searched path with the
 	 * take-off code its hint records beside each hop
-	 * ({@link HintedPathResult#parkourTakeOff}, Story 7.16's review, W5), its
-	 * points and the bot's health before and after, relative to the centre column
-	 * ({@code x} and {@code z}), with the lowest feet level reached, the number of
+	 * ({@link HintedPathResult#getHop}, Story 7.16's review, W5), its points and
+	 * the bot's health before and after, relative to the centre column ({@code x}
+	 * and {@code z}), with the lowest feet level reached, the number of
 	 * {@code PlayerFailMoveEvent}s, the bot's location on every tick it was driven,
 	 * the jump key it held, whether the server had it on the ground, and what the
 	 * walker answered on that same tick, and the tick-by-tick trace of the walk.
@@ -3204,7 +3208,7 @@ class PathWalkerIT {
 			var takeOffs = new ArrayList<Integer>();
 			for (int i = 0; i < path.getPoints().size(); i++) {
 				moves.add(hinted.getMove(i));
-				takeOffs.add(hinted.parkourTakeOff(i));
+				takeOffs.add(hinted.getHop(i) == null ? ParkourReach.TAKE_OFF_BLOCK : hinted.getHop(i).takeOff());
 			}
 			register(events);
 			var health = new double[1];
@@ -4056,7 +4060,7 @@ class PathWalkerIT {
 
 	/**
 	 * The take-off the search recorded beside the run's one PARKOUR stride: the
-	 * hint's {@link HintedPathResult#parkourTakeOff} at the hop's index, one of
+	 * hint's {@link HintedPathResult#getHop} at the hop's index, one of
 	 * {@link ParkourReach#TAKE_OFF_BLOCK} and its plate codes.
 	 */
 	private static void assertRecordedTakeOff(Parkour run, int code, String what) {
@@ -5073,6 +5077,79 @@ class PathWalkerIT {
 			}
 		} finally {
 			PathFinderIT.fallDamage(was);
+		}
+	}
+
+	/** A one-step path that names a parkour hop and does not describe it. */
+	private record Undescribed(List<Location> points) implements HintedPathResult {
+
+		@Override
+		public PathMove getMove(int index) {
+			return index == 0 ? PathMove.START : PathMove.PARKOUR;
+		}
+
+		@Override
+		public List<Location> getPoints() {
+			return points;
+		}
+
+		@Override
+		public int getNextPointIndex() {
+			return 0;
+		}
+
+		@Override
+		public Location getNextPoint() {
+			return points.getFirst();
+		}
+
+		@Override
+		public Location getFinalPoint() {
+			return points.getLast();
+		}
+
+		@Override
+		public boolean canReachFinalPoint() {
+			return true;
+		}
+	}
+
+	@Test
+	void aSearchedHopWithNoDescriptionIsToldInTheServerLog() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var listener = new Listener() {
+			PathWalker walker;
+
+			@EventHandler
+			public void onTick(BotTickEvent event) {
+				walker.tick();
+			}
+		};
+		try (var logs = new LogCapture()) {
+			PaperServer.onMain(() -> {
+				structure.fill(-1, FLOOR_Y, -1, 1, FLOOR_Y, 1);
+				return null;
+			});
+			var bot = spawn(roster, structure, 0, 0);
+			var path = new Undescribed(List.of(at(structure, 0, FEET_Y, 0), at(structure, 2, FEET_Y, 2)));
+			PathFinder finder = (from, to, rule) -> CompletableFuture.completedFuture(path);
+			PaperServer.onMain(() -> {
+				listener.walker = new PathWalker(bot.body());
+				listener.walker.walkTo(path.getFinalPoint(), finder, PathRule.ANY);
+				Bukkit.getPluginManager().registerEvents(listener, PaperServer.plugin());
+				return null;
+			});
+			PaperServer.awaitTicks(3);
+			assertEquals(WalkStatus.STUCK, PaperServer.onMain(() -> listener.walker.getStatus()));
+			assertTrue(logs.lines.stream().anyMatch(l -> l.contains("PARKOUR hop with no description")),
+					"nothing in the log: " + logs.lines);
+		} finally {
+			PaperServer.onMain(() -> {
+				HandlerList.unregisterAll(listener);
+				return null;
+			});
+			cleanUp(roster, structure);
 		}
 	}
 }

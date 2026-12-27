@@ -42,13 +42,13 @@ import org.bukkit.plugin.Plugin;
  * blocks, straight or diagonal (a diagonal only when both sides are clear at
  * every level the body passes through, and never into or out of a door or an
  * edge cell); where the world's {@link GameRules#FALL_DAMAGE} rule is off when
- * the search is asked for, drops go down to 16 blocks (Story 7.19), jumps
- * landing no lower than elsewhere; a rise within the body's step height (the
- * search's, see {@link #find(Location, Location, PathRule, Pace, double)},
- * otherwise {@link #VANILLA_STEP_HEIGHT}) is walked and costs a walk, a higher
- * one up to {@link BlockModel#JUMP_RISE} is jumped, and axis-aligned jumps over
- * gaps of 1 to 3 blocks with no floor and a clear arc (up to 2 onto a block one
- * level up, up to 3 onto one up to 3 levels lower; hinted
+ * the search is asked for, drops go down to 16 blocks, jumps landing no lower
+ * than elsewhere; a rise within the body's step height (the search's, see
+ * {@link #find(Location, Location, PathRule, Pace, double)}, otherwise
+ * {@link #VANILLA_STEP_HEIGHT}) is walked and costs a walk, a higher one up to
+ * {@link BlockModel#JUMP_RISE} is jumped, and axis-aligned jumps over gaps of 1
+ * to 3 blocks with no floor and a clear arc (up to 2 onto a block one level up,
+ * up to 3 onto one up to 3 levels lower; hinted
  * {@link fr.nekotine.core.navigation.PathMove#GAP_JUMP}). So diagonal steps and
  * drops only take outside corners (a lone block, a ledge's corner); onto a wide
  * step or off a straight ledge the path zigzags. A diagonal step also needs the
@@ -67,23 +67,23 @@ import org.bukkit.plugin.Plugin;
  * and climbs it out onto a bank whose floor stands up to
  * {@link SwimReach#BANK_RISE_MAX} above the water, the walker's dip-and-rise of
  * {@link SwimReach#EXIT_STAND_TICKS} ticks hinted
- * {@link fr.nekotine.core.navigation.PathMove#STEP_UP} (Story 7.17's packages
- * S2a and S2b); no floating body jumps. Ladders, vines and scaffolding are
- * climbed up and down ({@link fr.nekotine.core.navigation.PathMove#CLIMB}).
- * Leaps no straight gap describes are taken as far as {@link ParkourReach}
- * measured ({@link fr.nekotine.core.navigation.PathMove#PARKOUR}): over a gap
- * off both axes, past a wall in the way (a neo), off a ladder or a vine, and
- * under a low ceiling. Lava, bubble columns, the other blocked liquids and
- * hazards block — water alone is crossed, swum at its surface. A start or goal
- * inside a non-passable block (a slab, a dirt path) counts from the block
- * above; one in the air, from the first floor below, a start no deeper than a
- * drop (or from the water it falls into, where falls do no damage), a goal
- * within 3 blocks in any world; one standing in the gap beside a post, from the
- * column its box reaches beside it; one whose feet block is climbable (a ladder
- * or vine) settles down its column to the first block with a floor below, then
- * drops as in the air. The snapshot reaches only {@link Math#max(int, int)
- * max}(margin, 4) blocks below the lower end, or max(margin, 17) where falls do
- * no damage, so a ladder taller than that leaves the path partial. The rule's
+ * {@link fr.nekotine.core.navigation.PathMove#STEP_UP}; no floating body jumps.
+ * Ladders, vines and scaffolding are climbed up and down
+ * ({@link fr.nekotine.core.navigation.PathMove#CLIMB}). Leaps no straight gap
+ * describes are taken as far as {@link ParkourReach} measured
+ * ({@link fr.nekotine.core.navigation.PathMove#PARKOUR}): over a gap off both
+ * axes, past a wall in the way (a neo), off a ladder or a vine, and under a low
+ * ceiling. Lava, bubble columns, the other blocked liquids and hazards block —
+ * water alone is crossed, swum at its surface. A start or goal inside a
+ * non-passable block (a slab, a dirt path) counts from the block above; one in
+ * the air, from the first floor below, a start no deeper than a drop (or from
+ * the water it falls into, where falls do no damage), a goal within 3 blocks in
+ * any world; one standing in the gap beside a post, from the column its box
+ * reaches beside it; one whose feet block is climbable (a ladder or vine)
+ * settles down its column to the first block with a floor below, then drops as
+ * in the air. The snapshot reaches only {@link Math#max(int, int) max}(margin,
+ * 4) blocks below the lower end, or max(margin, 17) where falls do no damage,
+ * so a ladder taller than that leaves the path partial. The rule's
  * {@link PathRule#passage} overrides are honoured inside the snapshot (outside
  * it, blocks stay impassable and the rule is not asked). Results are
  * {@link HintedPathResult}s and {@link SearchStats} (the nodes the search

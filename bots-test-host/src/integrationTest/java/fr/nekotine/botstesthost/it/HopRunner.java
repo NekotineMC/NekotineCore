@@ -95,9 +95,13 @@ final class HopRunner implements AutoCloseable {
 			return locations.stream().mapToDouble(Location::getY).min().orElse(0) - origin.getY();
 		}
 
-		/** @return where the body was on each tick, from the take-off */
-		List<String> track() {
-			return locations.stream().map(at -> at.clone().subtract(origin))
+		/** @return the path, and where the body was on each tick, from the take-off */
+		String track() {
+			return " on " + path + fromTakeOff(path.getPoints()) + ", was at " + fromTakeOff(locations);
+		}
+
+		private List<String> fromTakeOff(List<Location> places) {
+			return places.stream().map(at -> at.clone().subtract(origin))
 					.map(at -> String.format("%.2f %.2f %.2f", at.getX(), at.getY(), at.getZ())).toList();
 		}
 	}
