@@ -9,6 +9,7 @@ import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
 import fr.nekotine.core.bot.Bot;
 import fr.nekotine.core.bot.BotRoster;
+import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.PathWalker;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
+import java.util.function.Predicate;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -42,6 +44,8 @@ final class HopRunner implements AutoCloseable {
 	private static final double STEP_HEIGHT = 1.1;
 
 	private static final int WATCH_TICKS = 200;
+
+	private static final int MAX_STRANGE_BLOCKS = 10;
 
 	/** What the search is asked over a course. */
 	record Route(Location from, Location to, PathRule rule) {
@@ -95,14 +99,17 @@ final class HopRunner implements AutoCloseable {
 			return locations.stream().mapToDouble(Location::getY).min().orElse(0) - origin.getY();
 		}
 
-		/** @return the path, and where the body was on each tick, from the take-off */
-		String track() {
-			return " on " + path + fromTakeOff(path.getPoints()) + ", was at " + fromTakeOff(locations);
-		}
-
-		private List<String> fromTakeOff(List<Location> places) {
-			return places.stream().map(at -> at.clone().subtract(origin))
-					.map(at -> String.format("%.2f %.2f %.2f", at.getX(), at.getY(), at.getZ())).toList();
+		/** @return each point of a path, from the take-off, its move and its hop */
+		private List<String> steps(PathResult path) {
+			var hinted = (HintedPathResult) path;
+			var points = path.getPoints();
+			var steps = new ArrayList<String>();
+			for (int i = 0; i < points.size(); i++) {
+				var hop = hinted.getHop(i);
+				steps.add(points.get(i).subtract(origin.toBlockLocation()).toVector() + " " + hinted.getMove(i)
+						+ (hop == null ? "" : " " + hop));
+			}
+			return steps;
 		}
 	}
 
@@ -113,6 +120,9 @@ final class HopRunner implements AutoCloseable {
 	private final float yaw;
 	private final int[] lanes;
 	private final List<Bot> bots = new ArrayList<>();
+	private final AStarPathFinder finder = new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
+	/** Of the last search, one a lane. */
+	private final List<Route> routes = new ArrayList<>();
 
 	/**
 	 * @param takeOffX
@@ -151,13 +161,13 @@ final class HopRunner implements AutoCloseable {
 	 * @return the path of each lane
 	 */
 	List<PathResult> search(Pace pace, IntFunction<Route> lay) throws Exception {
-		var finder = new AStarPathFinder(Bukkit.getPluginManager().getPlugin("BotsTestHost"));
 		var searches = new ArrayList<CompletableFuture<PathResult>>();
 		PaperServer.onMain(() -> {
-			structure.placed.forEach(b -> b.setType(Material.AIR, false));
-			structure.placed.clear();
+			structure.wipe();
+			routes.clear();
 			for (int lane : lanes) {
 				var route = lay.apply(lane);
+				routes.add(route);
 				searches.add(finder.find(route.from, route.to, route.rule, pace, STEP_HEIGHT));
 			}
 			return null;
@@ -174,9 +184,13 @@ final class HopRunner implements AutoCloseable {
 	 *
 	 * @param restTicks
 	 *            how long a body is watched once its walk is over
+	 * @param lands
+	 *            whether a walk went as it should
+	 * @return for each walk that did not, what is known of it
 	 */
-	List<Drive> walk(List<PathResult> paths, Pace pace, int restTicks, Start start) throws Exception {
-		var walks = new ArrayList<Drive>();
+	List<String> walk(List<PathResult> paths, Pace pace, int restTicks, Start start, Predicate<Drive> lands)
+			throws Exception {
+		var failures = new ArrayList<String>();
 		for (int first = 0; first < STRIDES; first += lanes.length) {
 			var drives = new ArrayList<Drive>();
 			int from = first;
@@ -207,9 +221,44 @@ final class HopRunner implements AutoCloseable {
 			} finally {
 				BotDriver.stop(drives);
 			}
-			walks.addAll(drives);
+			for (int i = 0; i < lanes.length; i++) {
+				var drive = drives.get(i);
+				if (lands.test(drive)) {
+					continue;
+				}
+				var route = routes.get(i);
+				var steps = drive.steps(drive.path);
+				var evidence = new StringBuilder();
+				var search = PaperServer.onMain(() -> {
+					var strange = structure.strangeBlocks();
+					var player = drive.bot.player();
+					evidence.append("; ").append(strange.size()).append(" blocks not as laid ")
+							.append(strange.stream().limit(MAX_STRANGE_BLOCKS)
+									.map(block -> block.getType() + " "
+											+ block.getLocation().subtract(drive.origin.toBlockLocation()).toVector())
+									.toList())
+							.append("; body: food ").append(player.getFoodLevel()).append(", can sprint ")
+							.append(drive.bot.body().canSprint()).append(", step height ")
+							.append(player.getAttribute(Attribute.STEP_HEIGHT).getValue()).append(", effects ")
+							.append(player.getActivePotionEffects());
+					return finder.find(route.from, route.to, route.rule, pace, STEP_HEIGHT);
+				});
+				var second = search.orTimeout(10, TimeUnit.SECONDS)
+						.handle((again, error) -> error != null
+								? error.toString()
+								: drive.steps(again).equals(steps)
+										? "the same path"
+										: "ANOTHER PATH, " + again + drive.steps(again))
+						.get();
+				failures.add("start " + drive.start + ": " + drive.walker.getStatus() + (drive.braked ? ", braked" : "")
+						+ ", on " + drive.path + steps + "; searched again: " + second + evidence
+						+ "; was in turn, over " + drive.locations.size() + " ticks, at "
+						+ drive.locations.stream().map(at -> at.clone().subtract(drive.origin))
+								.map(at -> String.format("%.2f %.2f %.2f", at.getX(), at.getY(), at.getZ())).distinct()
+								.toList());
+			}
 		}
-		return walks;
+		return failures;
 	}
 
 	Location at(int lane, double a, double y, double l) {

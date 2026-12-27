@@ -118,11 +118,9 @@ class HopBesidePostsIT {
 				assertEquals(PathMove.PARKOUR, hinted.getMove(last), beside + ": " + path.getPoints());
 				assertNotNull(hinted.getHop(last).band(), "not beside the pane: " + hinted.getHop(last));
 			}
-			for (var drive : runner.walk(paths, Pace.FASTEST, 10, (lane, back) -> runner.at(lane, back, 1, 0))) {
-				if (drive.walker.getStatus() != WalkStatus.ARRIVED || drive.lowest() < Math.min(1, landingY) - 0.1) {
-					failures.add("start " + drive.start + ": " + drive.walker.getStatus() + drive.track());
-				}
-			}
+			failures.addAll(runner.walk(paths, Pace.FASTEST, 10, (lane, back) -> runner.at(lane, back, 1, 0),
+					drive -> drive.walker.getStatus() == WalkStatus.ARRIVED
+							&& drive.lowest() >= Math.min(1, landingY) - 0.1));
 		}
 		assertEquals(List.of(), failures, beside + ", " + a + " out");
 	}
