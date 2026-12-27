@@ -37,6 +37,7 @@ import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
+import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -265,6 +266,8 @@ class BotMovementIT {
 	static Structure structure() throws Exception {
 		var structure = new Structure(spawnLocation());
 		PaperServer.onMain(() -> {
+			// A vine spreads within seconds at 1000 TPS, onto blocks no test knows to clear
+			structure.world.setGameRule(GameRules.RANDOM_TICK_SPEED, 0);
 			structure.forEachChunk((x, z) -> structure.world.addPluginChunkTicket(x, z, PaperServer.plugin()));
 			return null;
 		});
