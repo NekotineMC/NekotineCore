@@ -2672,23 +2672,20 @@ public final class PathWalker {
 					(acrossX ? xs[i] + panel.maxX() : zs[i] + panel.maxZ()) + BlockModel.BODY_HALF_WIDTH
 							- BlockModel.FLOOR_OVERLAP);
 
-			// What stands beside the plate narrows the band: at the body's level, a block
-			// it cannot be lifted onto without leaving that level (a carpet or a half
-			// slab leaves it free); and, above, the ledge a drop walks off with the
-			// floors level with it, which hold the box up until it is clear of them
+			// What stands beside the plate narrows the band: at the body's level, any
+			// floor, however low (a carpet is none), since a body whose box is over it is
+			// lifted off that level; and, above, the ledge a drop walks off with the floors
+			// level with it, which hold the box up until it is clear of them
 			boolean fromAbove = i > 0 && ys[i - 1] > ys[i] && !leaps[i];
 			double lo = plateBands[i].from();
 			double hi = plateBands[i].to();
 			for (int side = -1; side <= 1; side += 2) {
 				int x = acrossX ? xs[i] + side : xs[i];
 				int z = acrossX ? zs[i] : zs[i] + side;
-				boolean ledge = fromAbove && xs[i - 1] == x && zs[i - 1] == z;
 				for (int y = ys[i]; y < (fromAbove ? Math.max(ys[i] + 2, ys[i - 1]) : ys[i] + 2); y++) {
 					var beside = blocks.shape(x, y, z);
 					boolean narrows = switch (beside.reading().kind()) {
-						case BLOCKED, POST -> true;
-						case FLOOR, EDGE, DOOR -> y >= ys[i] + 2 || ledge && y == ys[i - 1] - 1
-								|| y + beside.reading().high() >= ys[i] + 1 - LEVEL_EPSILON;
+						case BLOCKED, POST, FLOOR, EDGE, DOOR -> true;
 						default -> false;
 					};
 					var box = beside.footprint();
@@ -2802,6 +2799,12 @@ public final class PathWalker {
 					aimTakenOver[e] = true;
 				}
 			}
+		}
+
+		// THE START, on a low floor with a ceiling two blocks over it: a search leaves
+		// it in the floor's own block, and the body stands on top, as level() counts it
+		if (clearance.read(world, xs[0], ys[0], zs[0]).kind() == Kind.FLOOR) {
+			ys[0]++;
 		}
 
 		// THE POINTS
