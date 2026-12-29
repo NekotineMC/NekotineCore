@@ -13,8 +13,8 @@ import org.bukkit.Location;
 import org.junit.jupiter.api.Test;
 
 /**
- * A body of half the size, the gravity and the step height of a normal
- * player's, 0.3 wide and 0.9 high, and one that changes on its way.
+ * A body of half a normal player's size and gravity, 0.3 wide and 0.9 high,
+ * that steps up 0.55, and one that changes on its way.
  */
 class PathWalkerBodySizeTest extends PathWalkerFixture {
 

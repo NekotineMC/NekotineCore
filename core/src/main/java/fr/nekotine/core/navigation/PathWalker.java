@@ -360,7 +360,7 @@ public final class PathWalker {
 	private static final double SPRINT_JUMP_PUSH = 0.2;
 
 	/**
-	 * The step across a plate, in a tick, under which a body has no speed to shed.
+	 * The step along one axis, in a tick, under which a body counts as at rest.
 	 */
 	private static final double AT_REST = 0.02;
 
@@ -1720,7 +1720,7 @@ public final class PathWalker {
 				double towardZ = pressZ + dz / length;
 				// Pressed all the way, a light body rises out of its cell before it is across:
 				// how high it would coast after one more press
-				double top = highest(location.getY() + (previous == null ? 0 : location.getY() - previous.getY()),
+				double top = peak(location.getY() + (previous == null ? 0 : location.getY() - previous.getY()),
 						nextRise(CLIMB_RISE, gravity()));
 				if (length < 1e-6) {
 					yaw = face;
@@ -1842,7 +1842,9 @@ public final class PathWalker {
 			tooFast = previous == null || (now - (acrossX ? previous.getX() : previous.getZ())) * toward
 					* HOP_BRAKE > (end - now) * toward + ParkourReach.NEAR_LAND_CARRY;
 		}
-		double speed = step * stepKept() + groundPush();
+
+		// THE NEXT STEP, forward held, and what a flight from here goes by
+		double nextStep = step * stepKept() + groundPush();
 		double gravity = gravity();
 		double airPush = airPush();
 
@@ -1856,13 +1858,13 @@ public final class PathWalker {
 			double feet = location.getY();
 			double rise = nextRise(Math.min(0, feet - before.getY()), gravity);
 			double flown = past;
-			double flownSpeed = speed;
+			double flownStep = nextStep;
 			double kept = GROUND_KEPT;
 			// It lands where it is before the step of that tick: the fall comes first
 			while (feet + rise > takeOffTop) {
 				feet += rise;
-				flown += flownSpeed;
-				flownSpeed = flownSpeed * kept + airPush;
+				flown += flownStep;
+				flownStep = flownStep * kept + airPush;
 				kept = AIR_KEPT;
 				rise = nextRise(rise, gravity);
 			}
@@ -1894,7 +1896,8 @@ public final class PathWalker {
 		// still ends on the block: slowed by a turn, or under a ceiling. Not on a
 		// neo, whose flight swings off the line this follows
 		boolean runsOn = due && !backs && !glidesOver && pillar == null
-				&& past + speed <= Math.min(seam + 0.5, 0.5 + BlockModel.BODY_HALF_WIDTH * body.getScale());
+		// Not halfWidth(), a hair less: the box may end flush with the block
+				&& past + nextStep <= Math.min(seam + 0.5, 0.5 + BlockModel.BODY_HALF_WIDTH * body.getScale());
 		if (runsOn) {
 			// Where the box meets the landing, on each axis the leap crosses: its block,
 			// or its leaf's plate on that plate's thin axis
@@ -1915,7 +1918,7 @@ public final class PathWalker {
 			double landingTop = landing.y() - 1 + floor.high();
 
 			// The flight from here, forward held
-			double flownSpeed = speed + (canSprint() ? SPRINT_JUMP_PUSH : 0);
+			double flownStep = nextStep + (canSprint() ? SPRINT_JUMP_PUSH : 0);
 			double flown = past;
 			double flownX = location.getX();
 			double flownZ = location.getZ();
@@ -1937,10 +1940,10 @@ public final class PathWalker {
 				if (rise <= 0 && feet <= landingTop) {
 					break;
 				}
-				flown += flownSpeed;
-				flownX += flownSpeed * dx / length;
-				flownZ += flownSpeed * dz / length;
-				flownSpeed = flownSpeed * kept + airPush;
+				flown += flownStep;
+				flownX += flownStep * dx / length;
+				flownZ += flownStep * dz / length;
+				flownStep = flownStep * kept + airPush;
 				kept = AIR_KEPT;
 				rise = nextRise(rise, gravity);
 			}
@@ -2104,11 +2107,11 @@ public final class PathWalker {
 		// DOWN IN THE GAP, in front of a landing no step lifts the body onto
 		if (onGround) {
 			outOfGap = false;
-		}
-		if (onGround && landing.horizontalDistanceTo(location) <= STEP_REACH) {
-			var floor = clearance.read(track.world(), landing.x(), landing.y() - 1, landing.z());
-			double up = landing.y() - 1 + (floor.kind() == Kind.FLOOR ? floor.high() : 1) - location.getY();
-			outOfGap = up > body.getStepHeight() + LEVEL_EPSILON && up < jumpHeight();
+			if (landing.horizontalDistanceTo(location) <= STEP_REACH) {
+				var floor = clearance.read(track.world(), landing.x(), landing.y() - 1, landing.z());
+				double up = landing.y() - 1 + (floor.kind() == Kind.FLOOR ? floor.high() : 1) - location.getY();
+				outOfGap = up > body.getStepHeight() + LEVEL_EPSILON && up < jumpHeight();
+			}
 		}
 
 		// THE HEADING
@@ -2208,8 +2211,8 @@ public final class PathWalker {
 		var plate = cursor == 0 ? null : track.at(cursor - 1).plate();
 		boolean leavesPlate = false;
 		if (plate != null && previous != null) {
-			// Nothing carries the body between a plate and the step, and a narrow box
-			// leaves the plate further from it than STEP_REACH
+			// There is no floor between a plate and the step, and a narrow box leaves the
+			// plate further from it than STEP_REACH
 			double at = plate.acrossX() ? location.getX() : location.getZ();
 			double toNext = plate.acrossX() ? next.aimX() - at : next.aimZ() - at;
 			double after = at + (at - (plate.acrossX() ? previous.getX() : previous.getZ())) * stepKept()
@@ -2291,6 +2294,9 @@ public final class PathWalker {
 		boolean acrossX = next.band().acrossX();
 		// Away from the posts, which are in the middle of the block
 		double out = Math.signum((acrossX ? next.aimX() - next.x() : next.aimZ() - next.z()) - 0.5);
+		if (out == 0) {
+			return yawToCursor(location);
+		}
 		boolean ledge = false;
 		// Beside the point, and beside where the body is on the way to it
 		for (int at : new int[]{acrossX ? next.z() : next.x(), acrossX ? location.getBlockZ() : location.getBlockX()}) {
@@ -2298,7 +2304,7 @@ public final class PathWalker {
 					acrossX ? at : next.z() + (int) out).kind();
 			ledge |= beyond != Kind.FLOOR && beyond != Kind.SCAFFOLD;
 		}
-		if (out == 0 || !ledge) {
+		if (!ledge) {
 			return yawToCursor(location);
 		}
 		double dx = next.aimX() - location.getX();
@@ -2490,8 +2496,10 @@ public final class PathWalker {
 		return (rise - gravity) * FALL_KEPT;
 	}
 
-	/** How high feet at that height get, when they next rise by {@code rise}. */
-	private double highest(double feet, double rise) {
+	/**
+	 * How high the body's feet get from that height, first rising by {@code rise}.
+	 */
+	private double peak(double feet, double rise) {
 		double gravity = gravity();
 		for (; rise > 0; rise = nextRise(rise, gravity)) {
 			feet += rise;
@@ -2501,7 +2509,7 @@ public final class PathWalker {
 
 	/** How high a jump lifts the body's feet with nothing over it, in blocks. */
 	private double jumpHeight() {
-		return highest(0, JUMP_RISE);
+		return peak(0, JUMP_RISE);
 	}
 
 	/** What the body's next tick keeps of its last step. */
@@ -2633,7 +2641,7 @@ public final class PathWalker {
 			step = step * AIR_KEPT + push;
 			left -= step;
 		}
-		feet = highest(feet, rise);
+		feet = peak(feet, rise);
 		// A carpet there reads as nothing, and still stops the body
 		boolean endsUnder = feet < top + LOWEST_EDGE;
 		return !endsUnder || top - level <= body.getStepHeight() + LEVEL_EPSILON;
