@@ -1776,7 +1776,7 @@ public final class PathWalker {
 		gliding = false;
 		outOfGap = false;
 		double half = halfWidth();
-		double height = ParkourReach.BODY * body.getScale();
+		double bodyHeight = ParkourReach.BODY * body.getScale();
 		var takeOff = track.at(cursor - 1);
 		var landing = track.at(cursor);
 		double x = location.getX() - (takeOff.x() + 0.5);
@@ -1793,8 +1793,8 @@ public final class PathWalker {
 		boolean diagonal = landing.leap().diagonal();
 		double seam = landing.leap().seam();
 		var ground = clearance.read(track.world(), takeOff.x(), takeOff.y() - 1, takeOff.z());
-		if (ground.high() - ground.low() > LEVEL_EPSILON
-				&& location.getY() >= takeOff.y() - 1 + ground.high() - LEVEL_EPSILON) {
+		double takeOffTop = takeOff.y() - 1 + ground.high();
+		if (ground.high() - ground.low() > LEVEL_EPSILON && location.getY() >= takeOffTop - LEVEL_EPSILON) {
 			// On the upper half of stairs, which a narrow box leaves before the seam
 			seam = Math.min(seam, half);
 		}
@@ -1820,7 +1820,7 @@ public final class PathWalker {
 			int besideZ = alongZ == 0 ? (int) Math.signum(z) : 0;
 			int columns = Math.abs(landing.x() - takeOff.x()) + Math.abs(landing.z() - takeOff.z());
 			for (int i = 0; i < columns && takeOff.band() == null; i++) {
-				for (int y = takeOff.y(); y < location.getY() + jumpHeight() + height; y++) {
+				for (int y = takeOff.y(); y < location.getY() + jumpHeight() + bodyHeight; y++) {
 					if (stopsABody(takeOff.x() + i * alongX + besideX, y, takeOff.z() + i * alongZ + besideZ)) {
 						aligned = false;
 					}
@@ -1849,24 +1849,24 @@ public final class PathWalker {
 		// OFF A HIGHER FLOOR, on its last tick with ground: a light body falls so
 		// slowly that it would glide over the take-off
 		boolean glidesOver = false;
-		double top = takeOff.y() - 1 + ground.high();
 		// How far along the leap its box is over the take-off, on either side
-		double over = (0.5 + half) * length / Math.max(Math.abs(dx), Math.abs(dz));
-		if (ground.kind() == Kind.FLOOR && past > -over && before != null && location.getY() > top + LOWEST_EDGE) {
+		double overTakeOff = (0.5 + half) * length / Math.max(Math.abs(dx), Math.abs(dz));
+		if (ground.kind() == Kind.FLOOR && past > -overTakeOff && before != null
+				&& location.getY() > takeOffTop + LOWEST_EDGE) {
 			double feet = location.getY();
 			double rise = nextRise(Math.min(0, feet - before.getY()), gravity);
 			double flown = past;
 			double flownSpeed = speed;
 			double kept = GROUND_KEPT;
 			// It lands where it is before the step of that tick: the fall comes first
-			while (feet + rise > top) {
+			while (feet + rise > takeOffTop) {
 				feet += rise;
 				flown += flownSpeed;
 				flownSpeed = flownSpeed * kept + airPush;
 				kept = AIR_KEPT;
 				rise = nextRise(rise, gravity);
 			}
-			glidesOver = flown > over;
+			glidesOver = flown > overTakeOff;
 		}
 		boolean due = (past >= seam || glidesOver) && aligned && !tooFast;
 
@@ -1924,10 +1924,10 @@ public final class PathWalker {
 			double kept = GROUND_KEPT;
 			while (true) {
 				feet += rise;
-				int head = (int) Math.floor(feet + height);
+				int head = (int) Math.floor(feet + bodyHeight);
 				for (int cx = (int) Math.floor(flownX - half); rise > 0 && cx <= flownX + half; cx++) {
 					for (int cz = (int) Math.floor(flownZ - half); cz <= flownZ + half; cz++) {
-						double ceiling = head + clearance.read(track.world(), cx, head, cz).bottom() - height;
+						double ceiling = head + clearance.read(track.world(), cx, head, cz).bottom() - bodyHeight;
 						if (feet > ceiling && stopsABody(cx, head, cz)) {
 							feet = ceiling;
 							rise = 0;
@@ -2208,11 +2208,11 @@ public final class PathWalker {
 		var plate = cursor == 0 ? null : track.at(cursor - 1).plate();
 		boolean leavesPlate = false;
 		if (plate != null && previous != null) {
-			// Nothing goes on from a plate to the step: a narrow box leaves it sooner
+			// Nothing carries the body between a plate and the step, and a narrow box
+			// leaves the plate further from it than STEP_REACH
 			double at = plate.acrossX() ? location.getX() : location.getZ();
 			double toNext = plate.acrossX() ? next.aimX() - at : next.aimZ() - at;
-			double after = at
-					+ (at - (plate.acrossX() ? previous.getX() : previous.getZ())) * stepKept()
+			double after = at + (at - (plate.acrossX() ? previous.getX() : previous.getZ())) * stepKept()
 					+ groundPush() * toNext / Math.max(next.horizontalDistanceTo(location), 1e-6);
 			leavesPlate = at >= plate.low() && at <= plate.high() && (after < plate.low() || after > plate.high());
 		}
@@ -2595,40 +2595,48 @@ public final class PathWalker {
 		if (point.climb()) {
 			return level == point.y();
 		}
-		if (level == point.y()) {
-			boolean jumpsOn = false;
-			if (!onGround && previous != null && point.plate() != null && i + 1 < track.size()
-					&& track.at(i + 1).y() > level && !track.at(i + 1).climb() && track.at(i + 1).leap() == null) {
-				// Whether this flight ends under the next step: the jump for it then starts on
-				// the plate, which has to be landed on
-				var next = track.at(i + 1);
-				var floor = clearance.read(track.world(), next.x(), next.y() - 1, next.z());
-				double top = next.y() - 1 + floor.low();
-				double dx = next.aimX() - location.getX();
-				double dz = next.aimZ() - location.getZ();
-				double length = Math.hypot(dx, dz);
-				double left = Math.max(Math.abs(dx), Math.abs(dz)) - 0.5 - halfWidth();
-				double step = ((location.getX() - previous.getX()) * dx + (location.getZ() - previous.getZ()) * dz)
-						/ length;
-				double feet = location.getY();
-				double rise = feet - previous.getY();
-				double gravity = gravity();
-				double push = airPush();
-				while (left > 0 && (rise > 0 || feet > top + LOWEST_EDGE)) {
-					rise = nextRise(rise, gravity);
-					feet += rise;
-					step = step * AIR_KEPT + push;
-					left -= step;
-				}
-				feet = highest(feet, rise);
-				// A carpet there reads as nothing, and still stops the body
-				jumpsOn = feet < top + LOWEST_EDGE && top - level > body.getStepHeight() + LEVEL_EPSILON;
-			}
-			return onGround || !point.needsGround() && !jumpsOn || afloat(location) && wetPoint(point);
+		if (level != point.y()) {
+			// Passed over in a sprint-jump, on the flat
+			return !onGround && level > point.y() && level <= point.y() + (int) jumpHeight() && i > 0
+					&& track.at(i - 1).y() == point.y() && point.leap() == null && !track.at(i - 1).needsGround();
 		}
-		// Passed over in a sprint-jump, on the flat.
-		return !onGround && level > point.y() && level <= point.y() + (int) jumpHeight() && i > 0
-				&& track.at(i - 1).y() == point.y() && point.leap() == null && !track.at(i - 1).needsGround();
+		if (onGround || afloat(location) && wetPoint(point)) {
+			return true;
+		}
+		if (point.needsGround()) {
+			return false;
+		}
+
+		// OVER A PLATE THE BODY MAY HAVE TO LAND ON: when this flight ends under the
+		// next step, the jump for it starts there
+		if (previous == null || point.plate() == null || i + 1 >= track.size()) {
+			return true;
+		}
+		var next = track.at(i + 1);
+		if (next.y() <= level || next.climb() || next.leap() != null) {
+			return true;
+		}
+		var floor = clearance.read(track.world(), next.x(), next.y() - 1, next.z());
+		double top = next.y() - 1 + floor.low();
+		double dx = next.aimX() - location.getX();
+		double dz = next.aimZ() - location.getZ();
+		double length = Math.hypot(dx, dz);
+		double left = Math.max(Math.abs(dx), Math.abs(dz)) - 0.5 - halfWidth();
+		double step = ((location.getX() - previous.getX()) * dx + (location.getZ() - previous.getZ()) * dz) / length;
+		double feet = location.getY();
+		double rise = feet - previous.getY();
+		double gravity = gravity();
+		double push = airPush();
+		while (left > 0 && (rise > 0 || feet > top + LOWEST_EDGE)) {
+			rise = nextRise(rise, gravity);
+			feet += rise;
+			step = step * AIR_KEPT + push;
+			left -= step;
+		}
+		feet = highest(feet, rise);
+		// A carpet there reads as nothing, and still stops the body
+		boolean endsUnder = feet < top + LOWEST_EDGE;
+		return !endsUnder || top - level <= body.getStepHeight() + LEVEL_EPSILON;
 	}
 
 	/**
