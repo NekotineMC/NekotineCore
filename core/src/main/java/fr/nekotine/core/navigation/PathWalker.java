@@ -1720,11 +1720,8 @@ public final class PathWalker {
 				double towardZ = pressZ + dz / length;
 				// Pressed all the way, a light body rises out of its cell before it is across:
 				// how high it would coast after one more press
-				double top = location.getY() + (previous == null ? 0 : location.getY() - previous.getY());
-				for (double rise = (CLIMB_RISE - gravity()) * FALL_KEPT; rise > 0; rise = (rise - gravity())
-						* FALL_KEPT) {
-					top += rise;
-				}
+				double top = highest(location.getY() + (previous == null ? 0 : location.getY() - previous.getY()),
+						nextRise(CLIMB_RISE, gravity()));
 				if (length < 1e-6) {
 					yaw = face;
 				} else if (how == Climb.TRAVERSE && top >= level + 1) {
@@ -1845,32 +1842,31 @@ public final class PathWalker {
 			tooFast = previous == null || (now - (acrossX ? previous.getX() : previous.getZ())) * toward
 					* HOP_BRAKE > (end - now) * toward + ParkourReach.NEAR_LAND_CARRY;
 		}
-		boolean sprints = canSprint();
-		double speed = step * (previousOnGround ? GROUND_KEPT : AIR_KEPT)
-				+ (sprints ? SPRINT_GROUND_PUSH : GROUND_PUSH);
+		double speed = step * stepKept() + groundPush();
+		double gravity = gravity();
+		double airPush = airPush();
 
 		// OFF A HIGHER FLOOR, on its last tick with ground: a light body falls so
-		// slowly
-		// that it would glide over the take-off
+		// slowly that it would glide over the take-off
 		boolean glidesOver = false;
 		double top = takeOff.y() - 1 + ground.high();
 		// How far along the leap its box is over the take-off, on either side
 		double over = (0.5 + half) * length / Math.max(Math.abs(dx), Math.abs(dz));
 		if (ground.kind() == Kind.FLOOR && past > -over && before != null && location.getY() > top + LOWEST_EDGE) {
 			double feet = location.getY();
-			double fall = (Math.min(0, feet - before.getY()) - gravity()) * FALL_KEPT;
-			double carried = past;
-			double ahead = speed;
+			double rise = nextRise(Math.min(0, feet - before.getY()), gravity);
+			double flown = past;
+			double flownSpeed = speed;
 			double kept = GROUND_KEPT;
 			// It lands where it is before the step of that tick: the fall comes first
-			while (feet + fall > top) {
-				feet += fall;
-				carried += ahead;
-				ahead = ahead * kept + (sprints ? SPRINT_AIR_PUSH : AIR_PUSH);
+			while (feet + rise > top) {
+				feet += rise;
+				flown += flownSpeed;
+				flownSpeed = flownSpeed * kept + airPush;
 				kept = AIR_KEPT;
-				fall = (fall - gravity()) * FALL_KEPT;
+				rise = nextRise(rise, gravity);
 			}
-			glidesOver = carried > over;
+			glidesOver = flown > over;
 		}
 		boolean due = (past >= seam || glidesOver) && aligned && !tooFast;
 
@@ -1919,7 +1915,7 @@ public final class PathWalker {
 			double landingTop = landing.y() - 1 + floor.high();
 
 			// The flight from here, forward held
-			speed += sprints ? SPRINT_JUMP_PUSH : 0;
+			double flownSpeed = speed + (canSprint() ? SPRINT_JUMP_PUSH : 0);
 			double flown = past;
 			double flownX = location.getX();
 			double flownZ = location.getZ();
@@ -1941,12 +1937,12 @@ public final class PathWalker {
 				if (rise <= 0 && feet <= landingTop) {
 					break;
 				}
-				flown += speed;
-				flownX += speed * dx / length;
-				flownZ += speed * dz / length;
-				speed = speed * kept + (sprints ? SPRINT_AIR_PUSH : AIR_PUSH);
+				flown += flownSpeed;
+				flownX += flownSpeed * dx / length;
+				flownZ += flownSpeed * dz / length;
+				flownSpeed = flownSpeed * kept + airPush;
 				kept = AIR_KEPT;
-				rise = (rise - gravity()) * FALL_KEPT;
+				rise = nextRise(rise, gravity);
 			}
 			runsOn = flown < touches;
 		}
@@ -2073,7 +2069,7 @@ public final class PathWalker {
 				// The rest of the flight, forward held
 				double past = (location.getX() - landing.aimX()) * ux + (location.getZ() - landing.aimZ()) * uz;
 				double step = (location.getX() - previous.getX()) * ux + (location.getZ() - previous.getZ()) * uz;
-				double push = canSprint() ? SPRINT_AIR_PUSH : AIR_PUSH;
+				double push = airPush();
 				var band = landing.leap().room();
 				if (band != null) {
 					// Posts stop the body across their band alone: its way there, past the band's
@@ -2085,12 +2081,13 @@ public final class PathWalker {
 					step = (at - (band.acrossX() ? previous.getX() : previous.getZ())) * toward;
 					push *= Math.abs(across);
 				}
-				double kept = previousOnGround ? GROUND_KEPT : AIR_KEPT;
-				double height = location.getY();
-				double rise = height - previous.getY();
-				while (height > top) {
-					rise = (rise - gravity()) * FALL_KEPT;
-					height += rise;
+				double kept = stepKept();
+				double gravity = gravity();
+				double feet = location.getY();
+				double rise = feet - previous.getY();
+				while (feet > top) {
+					rise = nextRise(rise, gravity);
+					feet += rise;
 					step = step * kept + push;
 					past += step;
 					kept = AIR_KEPT;
@@ -2215,10 +2212,8 @@ public final class PathWalker {
 			double at = plate.acrossX() ? location.getX() : location.getZ();
 			double toNext = plate.acrossX() ? next.aimX() - at : next.aimZ() - at;
 			double after = at
-					+ (at - (plate.acrossX() ? previous.getX() : previous.getZ()))
-							* (previousOnGround ? GROUND_KEPT : AIR_KEPT)
-					+ (canSprint() ? SPRINT_GROUND_PUSH : GROUND_PUSH) * toNext
-							/ Math.max(next.horizontalDistanceTo(location), 1e-6);
+					+ (at - (plate.acrossX() ? previous.getX() : previous.getZ())) * stepKept()
+					+ groundPush() * toNext / Math.max(next.horizontalDistanceTo(location), 1e-6);
 			leavesPlate = at >= plate.low() && at <= plate.high() && (after < plate.low() || after > plate.high());
 		}
 		if (onGround && (leavesPlate || next.horizontalDistanceTo(location) <= STEP_REACH) && next.y() >= level) {
@@ -2312,8 +2307,8 @@ public final class PathWalker {
 		double toEdge = ((out > 0 ? next.band().to() : next.band().from())
 				- (acrossX ? location.getX() : location.getZ())) * out;
 		double step = (acrossX ? location.getX() - previous.getX() : location.getZ() - previous.getZ()) * out;
-		double kept = step * (previousOnGround ? GROUND_KEPT : AIR_KEPT);
-		double push = canSprint() ? SPRINT_GROUND_PUSH : GROUND_PUSH;
+		double kept = step * stepKept();
+		double push = groundPush();
 		double length = Math.hypot(dx, dz);
 		double forward = kept + (length < 1e-6 ? 0 : push * toAim / length);
 		// The next tick can still push back
@@ -2490,14 +2485,38 @@ public final class PathWalker {
 		return Math.max(body.getGravity(), LEAST_GRAVITY);
 	}
 
+	/** What a body in the air rises the tick after it rose by {@code rise}. */
+	private static double nextRise(double rise, double gravity) {
+		return (rise - gravity) * FALL_KEPT;
+	}
+
+	/** How high feet at that height get, when they next rise by {@code rise}. */
+	private double highest(double feet, double rise) {
+		double gravity = gravity();
+		for (; rise > 0; rise = nextRise(rise, gravity)) {
+			feet += rise;
+		}
+		return feet;
+	}
+
 	/** How high a jump lifts the body's feet with nothing over it, in blocks. */
 	private double jumpHeight() {
-		double gravity = gravity();
-		double height = 0;
-		for (double rise = JUMP_RISE; rise > 0; rise = (rise - gravity) * FALL_KEPT) {
-			height += rise;
-		}
-		return height;
+		return highest(0, JUMP_RISE);
+	}
+
+	/** What the body's next tick keeps of its last step. */
+	private double stepKept() {
+		return previousOnGround ? GROUND_KEPT : AIR_KEPT;
+	}
+
+	/** What the forward key adds to the body's step on ordinary ground. */
+	private double groundPush() {
+		return canSprint() ? SPRINT_GROUND_PUSH : GROUND_PUSH;
+	}
+
+	/** {@link #groundPush} in the air. */
+	private double airPush() {
+		return canSprint() ? SPRINT_AIR_PUSH : AIR_PUSH;
 	}
 
 	/**
@@ -2519,7 +2538,7 @@ public final class PathWalker {
 		do {
 			height += rise;
 			length += step;
-			rise = (rise - gravity) * FALL_KEPT;
+			rise = nextRise(rise, gravity);
 			step = step * kept + SPRINT_AIR_PUSH;
 			kept = AIR_KEPT;
 		} while (height > 0);
@@ -2593,15 +2612,15 @@ public final class PathWalker {
 						/ length;
 				double feet = location.getY();
 				double rise = feet - previous.getY();
+				double gravity = gravity();
+				double push = airPush();
 				while (left > 0 && (rise > 0 || feet > top + LOWEST_EDGE)) {
-					rise = (rise - gravity()) * FALL_KEPT;
+					rise = nextRise(rise, gravity);
 					feet += rise;
-					step = step * AIR_KEPT + (canSprint() ? SPRINT_AIR_PUSH : AIR_PUSH);
+					step = step * AIR_KEPT + push;
 					left -= step;
 				}
-				for (; rise > 0; rise = (rise - gravity()) * FALL_KEPT) {
-					feet += rise;
-				}
+				feet = highest(feet, rise);
 				// A carpet there reads as nothing, and still stops the body
 				jumpsOn = feet < top + LOWEST_EDGE && top - level > body.getStepHeight() + LEVEL_EPSILON;
 			}
