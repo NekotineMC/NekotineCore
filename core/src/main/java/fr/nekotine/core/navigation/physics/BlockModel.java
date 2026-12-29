@@ -596,6 +596,11 @@ public final class BlockModel {
 		return 0;
 	}
 
+	/** {@link #postGap} for a normal player's width. */
+	public static double[] postGap(Footprint feet, Footprint head, Footprint floor, boolean alongX, int side) {
+		return postGap(feet, head, floor, alongX, side, BODY_HALF_WIDTH);
+	}
+
 	/**
 	 * Where the centre of a body passing a post cell may stand on the axis across
 	 * the move: clear of the posts, still overlapping the floor, see the class
@@ -615,21 +620,24 @@ public final class BlockModel {
 	 * @param side
 	 *            {@code +1} to pass the posts toward the high end of that axis,
 	 *            {@code -1} toward its low end
+	 * @param halfWidth
+	 *            half the body's width, in blocks
 	 * @return the {@code {lo, hi}} the body's centre may span on that axis, in the
 	 *         block's coordinates, or {@code null} when they leave less than
 	 *         {@link #POST_SLACK} of gap
 	 */
-	public static double[] postGap(Footprint feet, Footprint head, Footprint floor, boolean alongX, int side) {
-		double lo = (alongX ? floor.minZ() : floor.minX()) - BODY_HALF_WIDTH + FLOOR_OVERLAP;
-		double hi = (alongX ? floor.maxZ() : floor.maxX()) + BODY_HALF_WIDTH - FLOOR_OVERLAP;
+	public static double[] postGap(Footprint feet, Footprint head, Footprint floor, boolean alongX, int side,
+			double halfWidth) {
+		double lo = (alongX ? floor.minZ() : floor.minX()) - halfWidth + FLOOR_OVERLAP;
+		double hi = (alongX ? floor.maxZ() : floor.maxX()) + halfWidth - FLOOR_OVERLAP;
 		for (var post : new Footprint[]{feet, head}) {
 			if (post == null) {
 				continue;
 			}
 			if (side > 0) {
-				lo = Math.max(lo, (alongX ? post.maxZ() : post.maxX()) + BODY_HALF_WIDTH);
+				lo = Math.max(lo, (alongX ? post.maxZ() : post.maxX()) + halfWidth);
 			} else {
-				hi = Math.min(hi, (alongX ? post.minZ() : post.minX()) - BODY_HALF_WIDTH);
+				hi = Math.min(hi, (alongX ? post.minZ() : post.minX()) - halfWidth);
 			}
 		}
 		return hi - lo < POST_SLACK ? null : new double[]{lo, hi};

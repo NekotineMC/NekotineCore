@@ -100,6 +100,27 @@ public interface Body {
 	 */
 	double getStepHeight();
 
+	/** A normal player's gravity, in blocks a tick, each tick. */
+	double GRAVITY = 0.08;
+
+	/**
+	 * @return the body's size against a normal player's, which is 0.6 wide and 1.8
+	 *         high: the value of its {@link Attribute#SCALE}. It may change at any
+	 *         time. 1 unless overridden.
+	 */
+	default double getScale() {
+		return 1;
+	}
+
+	/**
+	 * @return what a tick in the air takes from the body's rise, in blocks a tick:
+	 *         the value of its {@link Attribute#GRAVITY}. It may change at any
+	 *         time. {@link #GRAVITY} unless overridden.
+	 */
+	default double getGravity() {
+		return GRAVITY;
+	}
+
 	/**
 	 * A vanilla body's whole breath, in ticks of air: the value
 	 * {@link SwimReach#AIR_MAX} measures, stated here so the interface's own dry

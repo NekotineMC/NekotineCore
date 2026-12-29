@@ -94,6 +94,15 @@ import org.bukkit.inventory.EquipmentSlot;
  * of an open trapdoor or iron door (a <em>leaf</em>), which are aimed at the
  * middle of the band a body fits in.
  *
+ * <h2>The body</h2>
+ *
+ * <p>
+ * The body's {@link Body#getScale() size}, {@link Body#getGravity() gravity}
+ * and {@link Body#getStepHeight() step height} are read on each tick, and may
+ * change in the middle of a walk. They set its box, where it aims beside a post
+ * or on a plate, how it flies and where it floats. Which hops it is given is
+ * the path's: a search reckons them for a normal player.
+ *
  * <h2>Lines</h2>
  *
  * <p>
@@ -356,9 +365,14 @@ public final class PathWalker {
 	/** What a tick in the air leaves of a body's step. */
 	private static final double AIR_KEPT = 0.91;
 
-	/** What a tick takes from a body's rise, and what it leaves of the result. */
-	private static final double GRAVITY = 0.08;
+	/** What a tick leaves of a body's rise, once gravity took its part. */
 	private static final double FALL_KEPT = 0.98;
+
+	/**
+	 * The least gravity a flight is reckoned with, vanilla's under slow falling: a
+	 * body with none never comes down.
+	 */
+	private static final double LEAST_GRAVITY = 0.01;
 
 	/**
 	 * How far above the bottom of an edge's floor block a body still stands at the
@@ -366,12 +380,6 @@ public final class PathWalker {
 	 * the lowest floors (0.125, a repeater or two layers of snow).
 	 */
 	private static final double LOWEST_EDGE = 0.1;
-
-	/** Half the body's width, a hair less so a box flush with a block skips it. */
-	private static final double BODY_HALF_WIDTH = BlockModel.BODY_HALF_WIDTH - 1e-6;
-
-	/** How far off a cell's centre a body's box is still inside the cell. */
-	private static final double CELL_CENTRE_EDGE = 0.5 - BODY_HALF_WIDTH;
 
 	/**
 	 * How far outside a band a body still stands in it: a body set down on its edge
@@ -381,8 +389,8 @@ public final class PathWalker {
 
 	/**
 	 * How far above a body's feet the water's top is for the body to float, in
-	 * blocks. Measured: 0.521 at least for a body bobbing on a source, 0.389 for
-	 * one standing on a waterlogged slab.
+	 * blocks, for a body of size 1. Measured: 0.521 at least for a body bobbing on
+	 * a source, 0.389 for one standing on a waterlogged slab.
 	 */
 	private static final double AFLOAT_DEPTH = 0.45;
 
@@ -634,10 +642,16 @@ public final class PathWalker {
 	/**
 	 * A path as the walker follows it.
 	 *
+	 * @param feet
+	 *            the points as the path gave them, once: a vanilla mob's path may
+	 *            change later
 	 * @param reaches
 	 *            whether the path reaches its goal
+	 * @param scale
+	 *            the body's size it is read for: its bands and aims hang on it
 	 */
-	private record Track(PathResult source, World world, List<Point> points, boolean reaches) {
+	private record Track(PathResult source, World world, List<Location> feet, List<Point> points, boolean reaches,
+			double scale) {
 
 		int size() {
 			return points.size();
@@ -735,8 +749,11 @@ public final class PathWalker {
 	 *            the pillar the body swings round; {@code null} also where the
 	 *            leap's line passes clear of the hop's pillar, and for a landing
 	 *            among posts in the pillar's open column
+	 * @param room
+	 *            the hop's band beside the posts it lands at, moved for the body's
+	 *            width, or {@code null}
 	 */
-	private record Leap(boolean diagonal, double seam, Hop.Pillar pillar) {
+	private record Leap(boolean diagonal, double seam, Hop.Pillar pillar, Hop.Band room) {
 	}
 
 	private final Body body;
@@ -790,6 +807,9 @@ public final class PathWalker {
 
 	/** Whether the body stood on the ground at {@link #previous}. */
 	private boolean previousOnGround;
+
+	/** Whether the body jumped out of the gap it came down in, until it lands. */
+	private boolean outOfGap;
 
 	/** Whether a hop onto a leaf's plate has lost its speed, and falls keyless. */
 	private boolean gliding;
@@ -964,7 +984,7 @@ public final class PathWalker {
 		if (path == null) {
 			throw new IllegalArgumentException("path is null");
 		}
-		var read = readTrack(path, body.getLocation().getWorld(), PathRule.ANY);
+		var read = readTrack(path, path.getPoints(), body.getLocation().getWorld(), PathRule.ANY);
 		var starting = status != WalkStatus.WALKING;
 		leaveGoalMode();
 		adopt(read, null);
@@ -1133,14 +1153,14 @@ public final class PathWalker {
 			}
 
 			// A NEW PATH, not in the air: its cursor would start past the landing
-			if (pending != null && !midFlight(location)) {
+			if (pending != null && (!midFlight(location) || offPathPending && stall >= stuckTicks)) {
 				var result = pending;
 				pending = null;
 				boolean needed = track == null || carrying || offPathPending;
 				Track found = null;
 				if (result.error() == null && result.path() != null) {
 					try {
-						found = readTrack(result.path(), location.getWorld(), rule);
+						found = readTrack(result.path(), result.path().getPoints(), location.getWorld(), rule);
 					} catch (IllegalArgumentException e) {
 						// An empty path, or the body changed world since the search.
 					} catch (UndescribedHop e) {
@@ -1165,6 +1185,10 @@ public final class PathWalker {
 			}
 			if (!track.world().equals(location.getWorld())) {
 				return finish(WalkStatus.STUCK);
+			}
+
+			if (track.scale() != body.getScale()) {
+				track = readTrack(track.source(), track.feet(), track.world(), rule == null ? PathRule.ANY : rule);
 			}
 
 			// THE POINTS REACHED, one of which may be passed between two ticks
@@ -1255,9 +1279,15 @@ public final class PathWalker {
 					search();
 					// Only once the search has started: the finder may throw.
 					offPathPending = true;
+					stall = 0;
 				}
 			}
 			if (offPathPending) {
+				if (pending != null) {
+					// Not taken in the air: a body that never comes down takes it all the same
+					// after the stuck delay
+					stall++;
+				}
 				coast(location);
 				return status;
 			}
@@ -1408,12 +1438,14 @@ public final class PathWalker {
 	}
 
 	/**
-	 * Falls back to the path when the body left its line, then looks for a line to
-	 * a later point, furthest first, {@link #MAX_LINE_CHECKS} a tick, and takes the
+	 * Falls back to the path when the body left its line, or has another step
+	 * height than the line's jumps were chosen for, then looks for a line to a
+	 * later point, furthest first, {@link #MAX_LINE_CHECKS} a tick, and takes the
 	 * first that is shorter than the path and that the blocks allow.
 	 */
 	private void followLine(Location location, int level, boolean onGround) {
 		if (line != null && (line.offset(location.getX(), location.getZ()) > LINE_MARGIN
+				|| line.stepHeight() != body.getStepHeight()
 				|| onGround && (level < line.fromLevel() || level > line.toLevel()))) {
 			line = null;
 			scan = -1;
@@ -1569,7 +1601,7 @@ public final class PathWalker {
 				return Exit.NONE;
 			}
 			double surface = waterTop(location);
-			double half = BODY_HALF_WIDTH + BANK_CONTACT;
+			double half = halfWidth() + BANK_CONTACT;
 			for (int i = cursor; exitBank < 0 && i <= cursor + 1 && i < track.size(); i++) {
 				var bank = track.at(i);
 				if (bank.leap() != null || bank.band() != null || bank.climb() || bank.hop() != null || bank.sneak()
@@ -1682,7 +1714,8 @@ public final class PathWalker {
 				// To the cell's centre first: the block beside squeezes a box still over it
 				// back out of the column. Going down, that walk is unsneaked: a sneaking body
 				// gets no step, and the block it came off would hold it at the edge.
-				boolean inside = Math.abs(dx) <= CELL_CENTRE_EDGE && Math.abs(dz) <= CELL_CENTRE_EDGE;
+				double room = 0.5 - halfWidth();
+				boolean inside = Math.abs(dx) <= room && Math.abs(dz) <= room;
 				forward = !inside;
 				jump = how == Climb.SCAFFOLD_UP;
 				sneak = how == Climb.SCAFFOLD_DOWN && inside;
@@ -1718,13 +1751,16 @@ public final class PathWalker {
 	 */
 	private void runUp(Location location) {
 		gliding = false;
+		outOfGap = false;
+		double half = halfWidth();
+		double height = ParkourReach.BODY * body.getScale();
 		var takeOff = track.at(cursor - 1);
 		var landing = track.at(cursor);
 		double x = location.getX() - (takeOff.x() + 0.5);
 		double z = location.getZ() - (takeOff.z() + 0.5);
 		var pillar = landing.leap().pillar();
 		if (pillar != null && location.getBlockX() == pillar.openX() && location.getBlockZ() == pillar.openZ()
-				&& Math.abs(pillar.inRow() ? z : x) >= 0.5 + BODY_HALF_WIDTH) {
+				&& Math.abs(pillar.inRow() ? z : x) >= 0.5 + half) {
 			// Round the pillar already, down on the ground beside it: walk the rest.
 			press(location, yawToCursor(location), true, false, swimsUp(location), holdsSprint(), false);
 			return;
@@ -1755,7 +1791,7 @@ public final class PathWalker {
 			int besideZ = alongZ == 0 ? (int) Math.signum(z) : 0;
 			int columns = Math.abs(landing.x() - takeOff.x()) + Math.abs(landing.z() - takeOff.z());
 			for (int i = 0; i < columns && takeOff.band() == null; i++) {
-				for (int y = takeOff.y(); y < location.getY() + ParkourReach.APEX + ParkourReach.BODY; y++) {
+				for (int y = takeOff.y(); y < location.getY() + jumpHeight() + height; y++) {
 					if (stopsABody(takeOff.x() + i * alongX + besideX, y, takeOff.z() + i * alongZ + besideZ)) {
 						aligned = false;
 					}
@@ -1805,12 +1841,13 @@ public final class PathWalker {
 		boolean sprints = canSprint();
 		double speed = step * (previousOnGround ? GROUND_KEPT : AIR_KEPT)
 				+ (sprints ? SPRINT_GROUND_PUSH : GROUND_PUSH);
-		boolean runsOn = due && !backs && pillar == null && past + speed <= seam + 0.5;
+		boolean runsOn = due && !backs && pillar == null
+				&& past + speed <= Math.min(seam + 0.5, 0.5 + BlockModel.BODY_HALF_WIDTH * body.getScale());
 		if (runsOn) {
 			// Where the box meets the landing, on each axis the leap crosses: its block,
 			// or its leaf's plate on that plate's thin axis
-			double roomX = Math.abs(landing.x() - takeOff.x()) - 0.5 - BODY_HALF_WIDTH;
-			double roomZ = Math.abs(landing.z() - takeOff.z()) - 0.5 - BODY_HALF_WIDTH;
+			double roomX = Math.abs(landing.x() - takeOff.x()) - 0.5 - half;
+			double roomZ = Math.abs(landing.z() - takeOff.z()) - 0.5 - half;
 			if (landing.aimsAtPlate()) {
 				var plate = landing.plate();
 				if (plate.acrossX() && roomX > 0) {
@@ -1830,24 +1867,22 @@ public final class PathWalker {
 			double flown = past;
 			double flownX = location.getX();
 			double flownZ = location.getZ();
-			double height = location.getY();
+			double feet = location.getY();
 			double rise = JUMP_RISE;
 			double kept = GROUND_KEPT;
 			while (true) {
-				height += rise;
-				int head = (int) Math.floor(height + ParkourReach.BODY);
-				for (int cx = (int) Math.floor(flownX - BODY_HALF_WIDTH); rise > 0
-						&& cx <= flownX + BODY_HALF_WIDTH; cx++) {
-					for (int cz = (int) Math.floor(flownZ - BODY_HALF_WIDTH); cz <= flownZ + BODY_HALF_WIDTH; cz++) {
-						double ceiling = head + clearance.read(track.world(), cx, head, cz).bottom()
-								- ParkourReach.BODY;
-						if (height > ceiling && stopsABody(cx, head, cz)) {
-							height = ceiling;
+				feet += rise;
+				int head = (int) Math.floor(feet + height);
+				for (int cx = (int) Math.floor(flownX - half); rise > 0 && cx <= flownX + half; cx++) {
+					for (int cz = (int) Math.floor(flownZ - half); cz <= flownZ + half; cz++) {
+						double ceiling = head + clearance.read(track.world(), cx, head, cz).bottom() - height;
+						if (feet > ceiling && stopsABody(cx, head, cz)) {
+							feet = ceiling;
 							rise = 0;
 						}
 					}
 				}
-				if (rise <= 0 && height <= top) {
+				if (rise <= 0 && feet <= top) {
 					break;
 				}
 				flown += speed;
@@ -1855,7 +1890,7 @@ public final class PathWalker {
 				flownZ += speed * dz / length;
 				speed = speed * kept + (sprints ? SPRINT_AIR_PUSH : AIR_PUSH);
 				kept = AIR_KEPT;
-				rise = (rise - GRAVITY) * FALL_KEPT;
+				rise = (rise - gravity()) * FALL_KEPT;
 			}
 			runsOn = flown < touches;
 		}
@@ -1865,9 +1900,9 @@ public final class PathWalker {
 		if (pillar != null && aligned && past > 0) {
 			// A neo's line runs into the pillar it swings round, which stops the body
 			// short of the seam: it leaps from the pillar's face.
-			double half = BODY_HALF_WIDTH + NEO_CONTACT;
-			jump |= location.getX() + half >= pillar.x() && location.getX() - half <= pillar.x() + 1
-					&& location.getZ() + half >= pillar.z() && location.getZ() - half <= pillar.z() + 1;
+			double reach = half + NEO_CONTACT;
+			jump |= location.getX() + reach >= pillar.x() && location.getX() - reach <= pillar.x() + 1
+					&& location.getZ() + reach >= pillar.z() && location.getZ() - reach <= pillar.z() + 1;
 		}
 		if (jump) {
 			startLeap();
@@ -1900,6 +1935,7 @@ public final class PathWalker {
 	 */
 	private void leapOffRungs(Location location) {
 		gliding = false;
+		outOfGap = false;
 		startLeap();
 		press(location, yawToCursor(location), true, false, true, holdsSprint(), false);
 	}
@@ -1917,10 +1953,12 @@ public final class PathWalker {
 
 	/**
 	 * Flies a leap, forward held to its landing, or walks on to it from wherever
-	 * the flight came down. A neo swings round its pillar. A hop brakes in the air
-	 * for a leaf's plate, and for a landing it would slide off.
+	 * the flight came down, and jumps out of the gap there. A neo swings round its
+	 * pillar. A hop brakes in the air for a leaf's plate, and for a landing it
+	 * would slide off.
 	 */
 	private void fly(Location location, boolean onGround) {
+		double half = halfWidth();
 		var takeOff = track.at(cursor - 1);
 		var landing = track.at(cursor);
 		var pillar = landing.leap().pillar();
@@ -1929,7 +1967,7 @@ public final class PathWalker {
 		if (onGround || !landing.aimsAtPlate()) {
 			gliding = false;
 		}
-		if (!onGround && landing.aimsAtPlate()) {
+		if (!onGround && landing.aimsAtPlate() && !outOfGap) {
 			// ONTO A LEAF'S PLATE: the arc is some three and a half blocks long, the
 			// plate's band under one, and nothing catches the body behind it. Backward
 			// while the step gains on the aim, no key once it stops gaining. That glide
@@ -1963,10 +2001,9 @@ public final class PathWalker {
 					&& location.getY() >= top;
 			// What catches a body one block past the aim: a floor no lower than a step
 			// down, or a wall
-			for (int cx = (int) Math.floor(landing.aimX() + ux - BODY_HALF_WIDTH); mayBrake
-					&& cx <= landing.aimX() + ux + BODY_HALF_WIDTH; cx++) {
-				for (int cz = (int) Math.floor(landing.aimZ() + uz - BODY_HALF_WIDTH); cz <= landing.aimZ() + uz
-						+ BODY_HALF_WIDTH; cz++) {
+			for (int cx = (int) Math.floor(landing.aimX() + ux - half); mayBrake
+					&& cx <= landing.aimX() + ux + half; cx++) {
+				for (int cz = (int) Math.floor(landing.aimZ() + uz - half); cz <= landing.aimZ() + uz + half; cz++) {
 					for (int cy = landing.y() - 2; cy <= landing.y() + 1
 							&& (cx != landing.x() || cz != landing.z()); cy++) {
 						var kind = clearance.read(world, cx, cy, cz).kind();
@@ -1981,7 +2018,7 @@ public final class PathWalker {
 				double past = (location.getX() - landing.aimX()) * ux + (location.getZ() - landing.aimZ()) * uz;
 				double step = (location.getX() - previous.getX()) * ux + (location.getZ() - previous.getZ()) * uz;
 				double push = canSprint() ? SPRINT_AIR_PUSH : AIR_PUSH;
-				var band = landing.hop() == null ? null : landing.hop().band();
+				var band = landing.leap().room();
 				if (band != null) {
 					// Posts stop the body across their band alone: its way there, past the band's
 					// far end, counted as if it flew on through them
@@ -1996,7 +2033,7 @@ public final class PathWalker {
 				double height = location.getY();
 				double rise = height - previous.getY();
 				while (height > top) {
-					rise = (rise - GRAVITY) * FALL_KEPT;
+					rise = (rise - gravity()) * FALL_KEPT;
 					height += rise;
 					step = step * kept + push;
 					past += step;
@@ -2006,11 +2043,19 @@ public final class PathWalker {
 				// tick after the touch-down still slides as in the air.
 				// Posts stop it, but a body that would come down its own width past them meets
 				// them high in the air, turns round for the aim and runs off the landing.
-				backward = band == null
-						? past + step * AIR_KEPT / (1 - GROUND_KEPT) > ARRIVAL_RADIUS
-						: past > 2 * BODY_HALF_WIDTH;
+				backward = band == null ? past + step * AIR_KEPT / (1 - GROUND_KEPT) > ARRIVAL_RADIUS : past > 2 * half;
 				forward = !backward;
 			}
+		}
+
+		// DOWN IN THE GAP, in front of a landing no step lifts the body onto
+		if (onGround) {
+			outOfGap = false;
+		}
+		if (onGround && landing.horizontalDistanceTo(location) <= STEP_REACH) {
+			var floor = clearance.read(track.world(), landing.x(), landing.y() - 1, landing.z());
+			double up = landing.y() - 1 + (floor.kind() == Kind.FLOOR ? floor.high() : 1) - location.getY();
+			outOfGap = up > body.getStepHeight() + LEVEL_EPSILON && up < jumpHeight();
 		}
 
 		// THE HEADING
@@ -2021,7 +2066,7 @@ public final class PathWalker {
 			double pastFace = pillar.inRow()
 					? (location.getZ() - Math.max(pillar.z(), pillar.openZ())) * (pillar.openZ() - pillar.z())
 					: (location.getX() - Math.max(pillar.x(), pillar.openX())) * (pillar.openX() - pillar.x());
-			if (pastFace <= BODY_HALF_WIDTH) {
+			if (pastFace <= half) {
 				yaw = yaw(pillar.openX() + 0.5 - location.getX(), pillar.openZ() + 0.5 - location.getZ());
 			}
 		}
@@ -2031,7 +2076,8 @@ public final class PathWalker {
 			// edge.
 			yaw = yaw(landing.aimX() - (takeOff.x() + 0.5), landing.aimZ() - (takeOff.z() + 0.5));
 		}
-		press(location, yaw, forward, backward, forward && swimsUp(location), holdsSprint(), false);
+		press(location, yaw, forward, backward, onGround && outOfGap || forward && swimsUp(location), holdsSprint(),
+				false);
 	}
 
 	/**
@@ -2047,7 +2093,7 @@ public final class PathWalker {
 		if (!jump && pace == Pace.FASTEST && canSprint() && onGround && line.onLevel(level, along)
 				&& line.offset(x, z) <= LINE_TOLERANCE) {
 			double stop = line.stretchEnd(level);
-			jump = stop - along >= ParkourReach.SPRINT_JUMP_STRETCH;
+			jump = stop - along >= sprintJumpStretch();
 			for (int i = 0; jump && i < line.columns(); i++) {
 				// A column past a walked rise stands higher than the body
 				int head = Math.max(level, line.columnLevel(i)) + 2;
@@ -2131,14 +2177,12 @@ public final class PathWalker {
 			// Off the line from the last point's aim, which a post shifts off its centre
 			double offset = Math.abs((location.getX() - behind.aimX()) * dz - (location.getZ() - behind.aimZ()) * dx)
 					/ Math.hypot(dx, dz);
-			jump = offset <= LINE_TOLERANCE
-					&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
+			jump = offset <= LINE_TOLERANCE && track.at(end).horizontalDistanceTo(location) >= sprintJumpStretch();
 			for (int i = first; jump && i <= end; i++) {
 				var point = track.at(i);
 				if (point.sneak() || point.climb() || hasDoor(point)) {
 					end = i - 1;
-					jump = i > cursor
-							&& track.at(end).horizontalDistanceTo(location) >= ParkourReach.SPRINT_JUMP_STRETCH;
+					jump = i > cursor && track.at(end).horizontalDistanceTo(location) >= sprintJumpStretch();
 				}
 			}
 			var world = track.world();
@@ -2239,11 +2283,11 @@ public final class PathWalker {
 		}
 		double x = location.getX();
 		double z = location.getZ();
+		double half = halfWidth();
 		for (int i = Math.max(0, cursor - 2); i < cursor; i++) {
 			var point = track.at(i);
-			if (point.sneak() && point.y() == level && x + BODY_HALF_WIDTH > point.x()
-					&& x - BODY_HALF_WIDTH < point.x() + 1 && z + BODY_HALF_WIDTH > point.z()
-					&& z - BODY_HALF_WIDTH < point.z() + 1) {
+			if (point.sneak() && point.y() == level && x + half > point.x() && x - half < point.x() + 1
+					&& z + half > point.z() && z - half < point.z() + 1) {
 				return true;
 			}
 		}
@@ -2288,8 +2332,53 @@ public final class PathWalker {
 	}
 
 	/** Whether the body's box meets that block, along one axis. */
-	private static boolean holds(int block, double c) {
-		return Math.floor(c - BODY_HALF_WIDTH) <= block && block <= Math.floor(c + BODY_HALF_WIDTH);
+	private boolean holds(int block, double c) {
+		return Math.floor(c - halfWidth()) <= block && block <= Math.floor(c + halfWidth());
+	}
+
+	/** Half the body's width, a hair less so a box flush with a block skips it. */
+	private double halfWidth() {
+		return BlockModel.BODY_HALF_WIDTH * body.getScale() - 1e-6;
+	}
+
+	private double gravity() {
+		return Math.max(body.getGravity(), LEAST_GRAVITY);
+	}
+
+	/** How high a jump lifts the body's feet with nothing over it, in blocks. */
+	private double jumpHeight() {
+		double gravity = gravity();
+		double height = 0;
+		for (double rise = JUMP_RISE; rise > 0; rise = (rise - gravity) * FALL_KEPT) {
+			height += rise;
+		}
+		return height;
+	}
+
+	/**
+	 * How much of a straight stretch has to be left for the body to sprint-jump
+	 * along it: {@link ParkourReach#SPRINT_JUMP_STRETCH}, and what its gravity adds
+	 * to the jump.
+	 */
+	private double sprintJumpStretch() {
+		return ParkourReach.SPRINT_JUMP_STRETCH + (sprintJumpLength(gravity()) - sprintJumpLength(Body.GRAVITY));
+	}
+
+	/** How far a sprint-jump on the flat carries a body, in blocks. */
+	private static double sprintJumpLength(double gravity) {
+		double length = 0;
+		double height = 0;
+		double rise = JUMP_RISE;
+		double step = SPRINT_GROUND_PUSH / (1 - GROUND_KEPT) + SPRINT_JUMP_PUSH;
+		double kept = GROUND_KEPT;
+		do {
+			height += rise;
+			length += step;
+			rise = (rise - gravity) * FALL_KEPT;
+			step = step * kept + SPRINT_AIR_PUSH;
+			kept = AIR_KEPT;
+		} while (height > 0);
+		return length;
 	}
 
 	private boolean stopsABody(int x, int y, int z) {
@@ -2345,8 +2434,8 @@ public final class PathWalker {
 			return onGround || !point.needsGround() || afloat(location) && wetPoint(point);
 		}
 		// Passed over in a sprint-jump, on the flat.
-		return !onGround && level == point.y() + 1 && i > 0 && track.at(i - 1).y() == point.y() && point.leap() == null
-				&& !track.at(i - 1).needsGround();
+		return !onGround && level > point.y() && level <= point.y() + (int) jumpHeight() && i > 0
+				&& track.at(i - 1).y() == point.y() && point.leap() == null && !track.at(i - 1).needsGround();
 	}
 
 	/**
@@ -2362,10 +2451,11 @@ public final class PathWalker {
 		var world = track.world();
 		double x = location.getX();
 		double z = location.getZ();
-		int minX = (int) Math.floor(x - BODY_HALF_WIDTH);
-		int maxX = (int) Math.floor(x + BODY_HALF_WIDTH);
-		int minZ = (int) Math.floor(z - BODY_HALF_WIDTH);
-		int maxZ = (int) Math.floor(z + BODY_HALF_WIDTH);
+		double half = halfWidth();
+		int minX = (int) Math.floor(x - half);
+		int maxX = (int) Math.floor(x + half);
+		int minZ = (int) Math.floor(z - half);
+		int maxZ = (int) Math.floor(z + half);
 		for (int cx = minX; cx <= maxX; cx++) {
 			for (int cz = minZ; cz <= maxZ; cz++) {
 				var floor = clearance.read(world, cx, level, cz);
@@ -2444,7 +2534,7 @@ public final class PathWalker {
 		if (!clearance.water(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())) {
 			return false;
 		}
-		return waterTop(location) - location.getY() >= AFLOAT_DEPTH;
+		return waterTop(location) - location.getY() >= AFLOAT_DEPTH * body.getScale();
 	}
 
 	private boolean wetPoint(Point point) {
@@ -2529,6 +2619,7 @@ public final class PathWalker {
 		line = null;
 		scan = -1;
 		gliding = false;
+		outOfGap = false;
 		backing = false;
 		backed = -1;
 		exitBank = -1;
@@ -2592,8 +2683,7 @@ public final class PathWalker {
 	 * takes each, and where it aims. The blocks are read through {@code walkRule},
 	 * as a search reads them.
 	 */
-	private Track readTrack(PathResult path, World world, PathRule walkRule) {
-		var points = path.getPoints();
+	private Track readTrack(PathResult path, List<Location> points, World world, PathRule walkRule) {
 		if (points == null || points.isEmpty()) {
 			throw new IllegalArgumentException("path has no points");
 		}
@@ -2651,6 +2741,8 @@ public final class PathWalker {
 		// POINTS ON A LEAF: the plate of an open trapdoor or iron door is the only
 		// floor of its cell. The body aims at the middle of the band where its box
 		// still overlaps that plate, across the plate's thin axis
+		double scale = body.getScale();
+		double half = BlockModel.BODY_HALF_WIDTH * scale;
 		var blocks = new LineBlocks(world, walkRule);
 		var plateBands = new Hop.Band[n];
 		var bands = new Hop.Band[n];
@@ -2667,10 +2759,8 @@ public final class PathWalker {
 			}
 			boolean acrossX = spanX < spanZ;
 			plateBands[i] = new Hop.Band(acrossX,
-					(acrossX ? xs[i] + panel.minX() : zs[i] + panel.minZ()) - BlockModel.BODY_HALF_WIDTH
-							+ BlockModel.FLOOR_OVERLAP,
-					(acrossX ? xs[i] + panel.maxX() : zs[i] + panel.maxZ()) + BlockModel.BODY_HALF_WIDTH
-							- BlockModel.FLOOR_OVERLAP);
+					(acrossX ? xs[i] + panel.minX() : zs[i] + panel.minZ()) - half + BlockModel.FLOOR_OVERLAP,
+					(acrossX ? xs[i] + panel.maxX() : zs[i] + panel.maxZ()) + half - BlockModel.FLOOR_OVERLAP);
 
 			// What stands beside the plate narrows the band: at the body's level, any
 			// floor, however low (a carpet is none), since a body whose box is over it is
@@ -2690,9 +2780,9 @@ public final class PathWalker {
 					};
 					var box = beside.footprint();
 					if (narrows && side < 0) {
-						lo = Math.max(lo, (acrossX ? x + box.maxX() : z + box.maxZ()) + BlockModel.BODY_HALF_WIDTH);
+						lo = Math.max(lo, (acrossX ? x + box.maxX() : z + box.maxZ()) + half);
 					} else if (narrows) {
-						hi = Math.min(hi, (acrossX ? x + box.minX() : z + box.minZ()) - BlockModel.BODY_HALF_WIDTH);
+						hi = Math.min(hi, (acrossX ? x + box.minX() : z + box.minZ()) - half);
 					}
 				}
 			}
@@ -2705,6 +2795,7 @@ public final class PathWalker {
 		// is not aimed
 		var bodyAt = body.getLocation();
 		var aimTakenOver = new boolean[n];
+		var landingRooms = new Hop.Band[n];
 		for (int i = 0; i < n; i++) {
 			boolean parkourLeap = hops[i] != null && leaps[i];
 			var landingBand = parkourLeap ? hops[i].band() : null;
@@ -2719,10 +2810,13 @@ public final class PathWalker {
 				// The path's, and the part of it that goes on beside the next point: nothing
 				// there sends the body through the landing's posts
 				boolean acrossX = landingBand.acrossX();
-				rooms[1] = landingBand;
+				int side = Integer.signum(acrossX ? xs[i - 1] - xs[i] : zs[i - 1] - zs[i]);
+				double closer = side * (BlockModel.BODY_HALF_WIDTH - half);
+				rooms[1] = new Hop.Band(acrossX, landingBand.from() - closer, landingBand.to() - closer);
+				landingRooms[i] = rooms[1];
 				if (out == (acrossX ? 0 : 1)) {
-					int side = Integer.signum(acrossX ? xs[i - 1] - xs[i] : zs[i - 1] - zs[i]);
-					rooms[2] = shared(landingBand, besidePosts(blocks, xs[i + 1], ys[i + 1], zs[i + 1], acrossX, side));
+					rooms[2] = shared(rooms[1],
+							besidePosts(blocks, xs[i + 1], ys[i + 1], zs[i + 1], acrossX, side, half));
 				}
 			} else {
 				var feet = blocks.shape(xs[i], ys[i], zs[i]);
@@ -2760,7 +2854,7 @@ public final class PathWalker {
 					double hi = Double.POSITIVE_INFINITY;
 					boolean open = true;
 					for (int e = firstBeside; open && e <= lastBeside; e++) {
-						var beside = besidePosts(blocks, xs[e], ys[e], zs[e], acrossX, side);
+						var beside = besidePosts(blocks, xs[e], ys[e], zs[e], acrossX, side, half);
 						open &= beside != null;
 						lo = beside == null ? lo : Math.max(lo, beside.from());
 						hi = beside == null ? hi : Math.min(hi, beside.to());
@@ -2841,11 +2935,10 @@ public final class PathWalker {
 				double acrossPlate = takeOffPlate == null ? 0 : takeOffPlate.acrossX() ? dx : dz;
 				if (acrossPlate != 0) {
 					int base = takeOffPlate.acrossX() ? behind.x() : behind.z();
-					double min = takeOffPlate.low() - base + BlockModel.BODY_HALF_WIDTH - BlockModel.FLOOR_OVERLAP;
-					double max = takeOffPlate.high() - base - BlockModel.BODY_HALF_WIDTH + BlockModel.FLOOR_OVERLAP;
+					double min = takeOffPlate.low() - base + half - BlockModel.FLOOR_OVERLAP;
+					double max = takeOffPlate.high() - base - half + BlockModel.FLOOR_OVERLAP;
 					double end = acrossPlate > 0 ? max : 1 - min;
-					seam = Math.min(GAP_TAKEOFF,
-							(end + BlockModel.BODY_HALF_WIDTH - 0.5) * length / Math.abs(acrossPlate) - 0.5);
+					seam = Math.min(GAP_TAKEOFF, (end + half - 0.5) * length / Math.abs(acrossPlate) - 0.5);
 				}
 
 				// Its pillar, where that line runs into it: the box reaches the pillar before
@@ -2853,7 +2946,7 @@ public final class PathWalker {
 				// centre is no aim
 				var pillar = hops[i] == null ? null : hops[i].pillar();
 				if (pillar != null) {
-					double reach = 0.5 + BODY_HALF_WIDTH;
+					double reach = 0.5 + halfWidth();
 					double met = pillar.inRow()
 							? (Math.abs(pillar.x() - behind.x()) - reach) / Math.abs(dx)
 							: (Math.abs(pillar.z() - behind.z()) - reach) / Math.abs(dz);
@@ -2861,11 +2954,11 @@ public final class PathWalker {
 					boolean intoPosts = hops[i].band() != null && pillar.openX() == x && pillar.openZ() == z;
 					pillar = meets && !intoPosts ? pillar : null;
 				}
-				leap = new Leap(x != behind.x() && z != behind.z(), seam, pillar);
+				leap = new Leap(x != behind.x() && z != behind.z(), seam, pillar, landingRooms[i]);
 			}
 			read.add(new Point(x, y, z, aimX, aimZ, bands[i], plate, sneaks[i], climbs[i], drop, hops[i], leap));
 		}
-		return new Track(path, world, List.copyOf(read), path.canReachFinalPoint());
+		return new Track(path, world, points, List.copyOf(read), path.canReachFinalPoint(), scale);
 	}
 
 	/**
@@ -2887,7 +2980,8 @@ public final class PathWalker {
 	 *         them, across the walk; {@code null} if the column on that side is not
 	 *         open, or holds a post one below, which pokes half a block up
 	 */
-	private static Hop.Band besidePosts(LineBlocks blocks, int x, int y, int z, boolean acrossX, int side) {
+	private static Hop.Band besidePosts(LineBlocks blocks, int x, int y, int z, boolean acrossX, int side,
+			double half) {
 		int sideX = acrossX ? x + side : x;
 		int sideZ = acrossX ? z : z + side;
 		if (blocks.shape(sideX, y, sideZ).reading().kind() != Kind.OPEN
@@ -2899,7 +2993,7 @@ public final class PathWalker {
 		var head = blocks.shape(x, y + 1, z);
 		var room = BlockModel.postGap(feet.reading().kind() == Kind.POST ? feet.footprint() : null,
 				head.reading().kind() == Kind.POST ? head.footprint() : null, blocks.shape(x, y - 1, z).footprint(),
-				!acrossX, side);
+				!acrossX, side, half);
 		int across = acrossX ? x : z;
 		return room == null ? null : new Hop.Band(acrossX, across + room[0], across + room[1]);
 	}

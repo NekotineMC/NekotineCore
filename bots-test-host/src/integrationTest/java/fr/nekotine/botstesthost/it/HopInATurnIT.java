@@ -2,9 +2,9 @@ package fr.nekotine.botstesthost.it;
 
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.HopRunner.RUN_UP;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import fr.nekotine.botstesthost.it.HopRunner.Route;
+import fr.nekotine.botstesthost.it.HopRunner.Size;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.WalkStatus;
@@ -12,7 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Story 7.30: hops whose run-up comes from the side, so the body turns on the
@@ -49,19 +50,22 @@ class HopInATurnIT {
 	private record Course(Pace pace, int a, int l, int rise, int dx, int dz, Place place) {
 	}
 
-	@Test
-	void aWalkLands() throws Exception {
-		assertLands(courses(Pace.WALK, new int[][]{{2, 0, 0}, {2, 0, 1}, {2, 1, 0}}));
+	@ParameterizedTest
+	@EnumSource
+	void aWalkLands(Size size) throws Exception {
+		assertLands(size, "turn-walk", courses(Pace.WALK, new int[][]{{2, 0, 0}, {2, 0, 1}, {2, 1, 0}}));
 	}
 
-	@Test
-	void aSprintLands() throws Exception {
-		assertLands(courses(Pace.SPRINT, SPRINTED));
+	@ParameterizedTest
+	@EnumSource
+	void aSprintLands(Size size) throws Exception {
+		assertLands(size, "turn-sprint", courses(Pace.SPRINT, SPRINTED));
 	}
 
-	@Test
-	void theFastestPaceLands() throws Exception {
-		assertLands(courses(Pace.FASTEST, SPRINTED));
+	@ParameterizedTest
+	@EnumSource
+	void theFastestPaceLands(Size size) throws Exception {
+		assertLands(size, "turn-fastest", courses(Pace.FASTEST, SPRINTED));
 	}
 
 	/** Each hop, {@code {a, l, rise}}, after each turn, in each place it fits. */
@@ -82,15 +86,15 @@ class HopInATurnIT {
 		return courses;
 	}
 
-	private static void assertLands(List<Course> courses) throws Exception {
+	private static void assertLands(Size size, String name, List<Course> courses) throws Exception {
 		var failures = new ArrayList<String>();
-		try (var runner = new HopRunner(0, FEET_Y, 0, LANES)) {
+		try (var runner = new HopRunner(size, 0, FEET_Y, 0, LANES)) {
 			runner.spawnBodies();
 			for (var course : courses) {
 				run(runner, course, failures);
 			}
 		}
-		assertEquals(List.of(), failures);
+		HopRunner.assertMisses(size, name, failures);
 	}
 
 	private static void run(HopRunner runner, Course course, List<String> failures) throws Exception {

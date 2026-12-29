@@ -383,6 +383,14 @@ class BotControlPortIT {
 				assertTrue(body.isOnGround(), "a settled bot is not on ground");
 				// Gravity only, cancelled by the floor each tick.
 				assertEquals(0, body.getVelocity().getY(), 0.1, "a settled bot moves vertically");
+				assertEquals(1, body.getScale());
+				assertEquals(Body.GRAVITY, body.getGravity());
+				bot.player().getAttribute(Attribute.SCALE).setBaseValue(0.5);
+				bot.player().getAttribute(Attribute.GRAVITY).setBaseValue(0.04);
+				assertEquals(0.5, body.getScale());
+				assertEquals(0.04, body.getGravity());
+				bot.player().getAttribute(Attribute.SCALE).setBaseValue(1);
+				bot.player().getAttribute(Attribute.GRAVITY).setBaseValue(Body.GRAVITY);
 				return null;
 			});
 			var airborne = new ConcurrentLinkedQueue<Boolean>();

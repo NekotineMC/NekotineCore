@@ -91,4 +91,10 @@ class BodyDefaultsTest {
 		assertEquals(SwimReach.AIR_MAX, PLAIN.getRemainingAir());
 		assertEquals(SwimReach.AIR_MAX, PLAIN.getMaximumAir());
 	}
+
+	@Test
+	void sizeAndGravityDefaultToANormalPlayers() {
+		assertEquals(1, PLAIN.getScale());
+		assertEquals(0.08, PLAIN.getGravity());
+	}
 }

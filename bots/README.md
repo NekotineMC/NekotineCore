@@ -520,7 +520,7 @@ class HunterIT {
 
 **Movement**
 
-- Jumps are measured for a normal player. Other speeds, sizes and jump strengths are not taken into account, only the step height is.
+- Paths are searched for a normal player with the step height you give. The walker then drives the body it has: it reads its size, gravity and step height on each tick, so they may change on the way. A small or light body therefore gets nearly everywhere a normal one does, but it still misses some jumps, takes longer on full blocks, and never uses what only it could do: a higher or longer jump, a low opening. This is tested with size, gravity and step height all halved. A body bigger than a player gets paths it does not fit through. Other speeds and jump strengths are not taken into account.
 - A few jumps are offered and then missed: some three-block gaps under a low ceiling, some hops around a pillar, onto an open trapdoor, or beside a fence or wall. The bot falls, and looks for a new path or ends `STUCK`. Walk your map with bots before you count on them.
 - At `FASTEST` a bot slides a little past its goal, and may slide off a single block.
 - Only wooden doors are opened. Buttons, levers and fence gates are for your brain.

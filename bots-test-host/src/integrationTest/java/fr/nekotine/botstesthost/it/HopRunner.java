@@ -4,6 +4,8 @@ import static fr.nekotine.botstesthost.it.BotLifecycleIT.cleanUp;
 import static fr.nekotine.botstesthost.it.BotLifecycleIT.roster;
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.BotMovementIT.structure;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.BotMovementIT.Structure;
@@ -16,6 +18,7 @@ import fr.nekotine.core.navigation.PathWalker;
 import fr.nekotine.core.navigation.WalkStatus;
 import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -46,6 +49,13 @@ final class HopRunner implements AutoCloseable {
 	private static final int WATCH_TICKS = 200;
 
 	private static final int MAX_STRANGE_BLOCKS = 10;
+
+	/** The body that walks a course. */
+	enum Size {
+		NORMAL,
+		/** Half the size, the gravity and the step height, as Vi6's minifier rune. */
+		HALF
+	}
 
 	/** What the search is asked over a course. */
 	record Route(Location from, Location to, PathRule rule) {
@@ -114,6 +124,7 @@ final class HopRunner implements AutoCloseable {
 	}
 
 	final Structure structure;
+	private final Size size;
 	private final BotRoster roster;
 	private final int takeOffX;
 	private final int groundY;
@@ -132,7 +143,8 @@ final class HopRunner implements AutoCloseable {
 	 * @param lanes
 	 *            the take-offs' z, one course each
 	 */
-	HopRunner(int takeOffX, int groundY, float yaw, int... lanes) throws Exception {
+	HopRunner(Size size, int takeOffX, int groundY, float yaw, int... lanes) throws Exception {
+		this.size = size;
 		this.takeOffX = takeOffX;
 		this.groundY = groundY;
 		this.yaw = yaw;
@@ -148,6 +160,12 @@ final class HopRunner implements AutoCloseable {
 				var bot = roster.spawn("Bot_Stone" + bots.size(), at(lane, 0, FLOOR_Y + 1 - groundY, 0));
 				bot.player().setInvulnerable(true);
 				bot.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(STEP_HEIGHT);
+				if (size == Size.HALF) {
+					for (var halved : List.of(Attribute.SCALE, Attribute.GRAVITY, Attribute.STEP_HEIGHT)) {
+						var attribute = bot.player().getAttribute(halved);
+						attribute.setBaseValue(attribute.getBaseValue() / 2);
+					}
+				}
 				bots.add(bot);
 			}
 			return null;
@@ -168,7 +186,8 @@ final class HopRunner implements AutoCloseable {
 			for (int lane : lanes) {
 				var route = lay.apply(lane);
 				routes.add(route);
-				searches.add(finder.find(route.from, route.to, route.rule, pace, STEP_HEIGHT));
+				searches.add(
+						finder.find(route.from, route.to, route.rule, pace, bots.getFirst().body().getStepHeight()));
 			}
 			return null;
 		});
@@ -241,7 +260,7 @@ final class HopRunner implements AutoCloseable {
 							.append(drive.bot.body().canSprint()).append(", step height ")
 							.append(player.getAttribute(Attribute.STEP_HEIGHT).getValue()).append(", effects ")
 							.append(player.getActivePotionEffects());
-					return finder.find(route.from, route.to, route.rule, pace, STEP_HEIGHT);
+					return finder.find(route.from, route.to, route.rule, pace, drive.bot.body().getStepHeight());
 				});
 				var second = search.orTimeout(10, TimeUnit.SECONDS)
 						.handle((again, error) -> error != null
@@ -250,8 +269,8 @@ final class HopRunner implements AutoCloseable {
 										? "the same path"
 										: "ANOTHER PATH, " + again + drive.steps(again))
 						.get();
-				failures.add("start " + drive.start + ": " + drive.walker.getStatus() + (drive.braked ? ", braked" : "")
-						+ ", on " + drive.path + steps + "; searched again: " + second + evidence
+				failures.add("start " + drive.start + ", " + drive.walker.getStatus() + (drive.braked ? ", braked" : "")
+						+ ": on " + drive.path + steps + "; searched again: " + second + evidence
 						+ "; was in turn, over " + drive.locations.size() + " ticks, at "
 						+ drive.locations.stream().map(at -> at.clone().subtract(drive.origin))
 								.map(at -> String.format("%.2f %.2f %.2f", at.getX(), at.getY(), at.getZ())).distinct()
@@ -272,6 +291,33 @@ final class HopRunner implements AutoCloseable {
 		block.setType(y == Math.rint(y) ? Material.STONE : Material.STONE_SLAB, false);
 		structure.placed.add(block);
 		return block;
+	}
+
+	/**
+	 * Fails for any walk of a normal body that missed. A half-size one is flown
+	 * over hops reckoned for a normal one: its misses must be those of
+	 * {@code half-size/<name>.txt}, by course and start.
+	 *
+	 * @param failures
+	 *            each a course, its start, a colon and what is known of it
+	 */
+	static void assertMisses(Size size, String name, List<String> failures) throws Exception {
+		if (size == Size.NORMAL) {
+			assertEquals(List.of(), failures);
+			return;
+		}
+		var known = new ArrayList<String>();
+		try (var in = HopRunner.class.getResourceAsStream("/half-size/" + name + ".txt")) {
+			if (in != null) {
+				new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().forEach(known::add);
+			}
+		}
+		var missed = failures.stream().map(failure -> failure.substring(0, failure.indexOf(": "))).toList();
+		var fresh = failures.stream().filter(failure -> !known.contains(failure.substring(0, failure.indexOf(": "))))
+				.toList();
+		var gone = known.stream().filter(line -> !missed.contains(line)).toList();
+		assertTrue(fresh.isEmpty() && gone.isEmpty(), () -> name + ", all misses:\n" + String.join("\n", missed)
+				+ "\nnew:\n" + String.join("\n", fresh) + "\nnot seen any more:\n" + String.join("\n", gone));
 	}
 
 	@Override
