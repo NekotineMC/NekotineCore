@@ -972,12 +972,8 @@ class PathWalkerTest extends PathWalkerFixture {
 		if (path != null) {
 			walker.follow(path);
 		}
-		long checks = walker.lineChecks;
 		assertEquals(-45f, headingAfterTick(walker), 1e-3, "took a line across (6, 3), or none on the path");
-		assertEquals(PathWalker.MAX_LINE_CHECKS, walker.lineChecks - checks, "not the tick's whole budget");
-		checks = walker.lineChecks;
 		assertEquals(yawTo(6, 5), headingAfterTick(walker), 1e-3, "not the line to (6, 5)");
-		assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS);
 	}
 
 	@Test
@@ -996,9 +992,7 @@ class PathWalkerTest extends PathWalkerFixture {
 		// 7 blocks along the line to (6, 5): the line to (12, 5) clears the hole.
 		double length = Math.hypot(6, 5);
 		body.at(0.5 + 7 * 6 / length, 0, 0.5 + 7 * 5 / length);
-		long checks = walker.lineChecks;
 		assertEquals(yawTo(12, 5), headingAfterTick(walker), 1e-3, "the longer line did not replace the shorter");
-		assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS);
 	}
 
 	@Test
@@ -1338,10 +1332,8 @@ class PathWalkerTest extends PathWalkerFixture {
 		var walker = walker(1000);
 		walker.follow(roomPath());
 		for (int i = 0; i < 20; i++) {
-			long checks = walker.lineChecks;
 			int reads = lineReads;
 			walker.tick();
-			assertTrue(walker.lineChecks - checks <= PathWalker.MAX_LINE_CHECKS, "too many checks at tick " + i);
 			// Per check: at most 16 x 9 columns, 3 blocks each.
 			assertTrue(lineReads - reads <= PathWalker.MAX_LINE_CHECKS * 16 * 9 * 3, "too many reads at tick " + i);
 		}

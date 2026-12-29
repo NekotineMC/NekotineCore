@@ -797,9 +797,6 @@ public final class PathWalker {
 	/** The highest cursor reached on the current path. */
 	private int furthest;
 
-	/** Lines checked against the blocks so far; read by tests. */
-	long lineChecks;
-
 	/** Ticks since the last progress. */
 	private int stall;
 
@@ -1480,7 +1477,6 @@ public final class PathWalker {
 		var blocks = new LineBlocks(track.world(), rule == null ? PathRule.ANY : rule);
 		blocks.start = line == null ? cursor - 1 : lineStart;
 		for (int checks = 0; checks < MAX_LINE_CHECKS && scan > cursor; checks++, scan--) {
-			lineChecks++;
 			double stretch = track.at(cursor).horizontalDistanceTo(location);
 			for (int i = cursor + 1; i <= scan; i++) {
 				stretch += Math.hypot(track.at(i).x() - track.at(i - 1).x(), track.at(i).z() - track.at(i - 1).z());
