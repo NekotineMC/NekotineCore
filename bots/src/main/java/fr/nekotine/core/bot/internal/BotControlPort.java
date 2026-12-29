@@ -110,6 +110,18 @@ final class BotControlPort implements Body {
 	}
 
 	@Override
+	public double getScale() {
+		BotBody.requireMainThread();
+		return bot.player().getAttribute(Attribute.SCALE).getValue();
+	}
+
+	@Override
+	public double getGravity() {
+		BotBody.requireMainThread();
+		return bot.player().getAttribute(Attribute.GRAVITY).getValue();
+	}
+
+	@Override
 	public boolean isInWater() {
 		BotBody.requireMainThread();
 		return bot.player().isInWater();

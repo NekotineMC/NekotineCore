@@ -2,9 +2,9 @@ package fr.nekotine.botstesthost.it;
 
 import static fr.nekotine.botstesthost.it.BotMovementIT.FLOOR_Y;
 import static fr.nekotine.botstesthost.it.HopRunner.RUN_UP;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import fr.nekotine.botstesthost.it.HopRunner.Route;
+import fr.nekotine.botstesthost.it.HopRunner.Size;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.WalkStatus;
@@ -13,7 +13,8 @@ import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.type.Stairs;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Story 7.25: hops onto a landing one block long with air behind it, on the
@@ -56,8 +57,9 @@ class OneBlockLandingIT {
 	private record Course(Pace pace, int a, int l, double rise, RunUp runUp, After after) {
 	}
 
-	@Test
-	void aSprintLandsStraightHops() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void aSprintLandsStraightHops(Size size) throws Exception {
 		var courses = new ArrayList<Course>();
 		for (int a = 2; a <= 3; a++) {
 			for (int rise = -1; rise <= 1; rise++) {
@@ -69,32 +71,35 @@ class OneBlockLandingIT {
 				}
 			}
 		}
-		assertLands(courses);
+		assertLands(size, "one-block-straight", courses);
 	}
 
-	@Test
-	void everyOtherHopLands() throws Exception {
-		assertLands(List.of(new Course(Pace.FASTEST, 4, 0, 0, RunUp.LEVEL, After.AIR),
-				new Course(Pace.FASTEST, 4, 0, -1, RunUp.LEVEL, After.AIR),
-				// The body comes down on the take-off with little speed left (Story 7.30).
-				new Course(Pace.FASTEST, 4, 0, 0, RunUp.ONE_UP, After.AIR),
-				// The hop of 130 15 151, onto a slab, with air behind it.
-				new Course(Pace.FASTEST, 3, 0, 0.5, RunUp.LEVEL, After.AIR),
-				new Course(Pace.FASTEST, 2, 0, -1, RunUp.LEVEL, After.TURN),
-				new Course(Pace.FASTEST, 3, 0, 0, RunUp.LEVEL, After.TURN),
-				new Course(Pace.FASTEST, 1, 1, 0, RunUp.LEVEL, After.AIR),
-				new Course(Pace.FASTEST, 2, 1, 0, RunUp.LEVEL, After.AIR),
-				new Course(Pace.FASTEST, 1, 2, 0, RunUp.LEVEL, After.AIR),
-				new Course(Pace.FASTEST, 2, 2, 0, RunUp.LEVEL, After.HOP),
-				new Course(Pace.FASTEST, 3, 1, 0, RunUp.LEVEL, After.AIR),
-				new Course(Pace.FASTEST, 3, 2, 0, RunUp.LEVEL, After.AIR),
-				new Course(Pace.WALK, 2, 0, 0, RunUp.LEVEL, After.HOP),
-				new Course(Pace.WALK, 2, 0, -1, RunUp.ONE_UP, After.AIR),
-				new Course(Pace.WALK, 2, 1, 0, RunUp.LEVEL, After.AIR)));
+	@ParameterizedTest
+	@EnumSource
+	void everyOtherHopLands(Size size) throws Exception {
+		assertLands(size, "one-block-other",
+				List.of(new Course(Pace.FASTEST, 4, 0, 0, RunUp.LEVEL, After.AIR),
+						new Course(Pace.FASTEST, 4, 0, -1, RunUp.LEVEL, After.AIR),
+						// The body comes down on the take-off with little speed left (Story 7.30).
+						new Course(Pace.FASTEST, 4, 0, 0, RunUp.ONE_UP, After.AIR),
+						// The hop of 130 15 151, onto a slab, with air behind it.
+						new Course(Pace.FASTEST, 3, 0, 0.5, RunUp.LEVEL, After.AIR),
+						new Course(Pace.FASTEST, 2, 0, -1, RunUp.LEVEL, After.TURN),
+						new Course(Pace.FASTEST, 3, 0, 0, RunUp.LEVEL, After.TURN),
+						new Course(Pace.FASTEST, 1, 1, 0, RunUp.LEVEL, After.AIR),
+						new Course(Pace.FASTEST, 2, 1, 0, RunUp.LEVEL, After.AIR),
+						new Course(Pace.FASTEST, 1, 2, 0, RunUp.LEVEL, After.AIR),
+						new Course(Pace.FASTEST, 2, 2, 0, RunUp.LEVEL, After.HOP),
+						new Course(Pace.FASTEST, 3, 1, 0, RunUp.LEVEL, After.AIR),
+						new Course(Pace.FASTEST, 3, 2, 0, RunUp.LEVEL, After.AIR),
+						new Course(Pace.WALK, 2, 0, 0, RunUp.LEVEL, After.HOP),
+						new Course(Pace.WALK, 2, 0, -1, RunUp.ONE_UP, After.AIR),
+						new Course(Pace.WALK, 2, 1, 0, RunUp.LEVEL, After.AIR)));
 	}
 
-	@Test
-	void aHopLandsOnStairsFromEitherSide() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void aHopLandsOnStairsFromEitherSide(Size size) throws Exception {
 		var courses = new ArrayList<Course>();
 		for (int a = 2; a <= 3; a++) {
 			for (var after : List.of(After.AIR_PAST_STAIRS_UP, After.AIR_PAST_STAIRS_DOWN)) {
@@ -102,11 +107,12 @@ class OneBlockLandingIT {
 				courses.add(new Course(Pace.FASTEST, a, 0, 1, RunUp.LEVEL, after));
 			}
 		}
-		assertLands(courses);
+		assertLands(size, "one-block-stairs", courses);
 	}
 
-	@Test
-	void aHopOntoAFloorThatGoesOnIsNotBraked() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void aHopOntoAFloorThatGoesOnIsNotBraked(Size size) throws Exception {
 		var courses = new ArrayList<Course>();
 		for (int rise = -1; rise <= 1; rise++) {
 			courses.add(new Course(Pace.WALK, 2, 0, rise, RunUp.LEVEL, After.FLOOR));
@@ -117,19 +123,19 @@ class OneBlockLandingIT {
 		courses.add(new Course(Pace.FASTEST, 2, 2, 0, RunUp.LEVEL, After.FLOOR));
 		courses.add(new Course(Pace.FASTEST, 2, 0, 0, RunUp.LEVEL, After.LOWER_FLOOR));
 		courses.add(new Course(Pace.FASTEST, 3, 0, 0, RunUp.LEVEL, After.LOWER_FLOOR));
-		assertLands(courses);
+		assertLands(size, "floor-that-goes-on", courses);
 	}
 
 	/** Fails for a hop that is not offered, too: every one of these is. */
-	private static void assertLands(List<Course> courses) throws Exception {
+	private static void assertLands(Size size, String name, List<Course> courses) throws Exception {
 		var failures = new ArrayList<String>();
-		try (var runner = new HopRunner(TAKE_OFF_X, FEET_Y, -90, LANES)) {
+		try (var runner = new HopRunner(size, TAKE_OFF_X, FEET_Y, -90, LANES)) {
 			runner.spawnBodies();
 			for (var course : courses) {
 				run(runner, course, failures);
 			}
 		}
-		assertEquals(List.of(), failures);
+		HopRunner.assertMisses(size, name, failures);
 	}
 
 	private static void run(HopRunner runner, Course course, List<String> failures) throws Exception {

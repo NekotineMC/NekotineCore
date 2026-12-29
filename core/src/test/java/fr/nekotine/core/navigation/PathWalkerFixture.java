@@ -100,6 +100,8 @@ abstract class PathWalkerFixture {
 		boolean onGround = true;
 		boolean canSprint = true;
 		double stepHeight = 0.6;
+		double scale = 1;
+		double gravity = GRAVITY;
 
 		/**
 		 * The wet and breath reads of Story 7.17's Package W3, which a test sets the
@@ -171,7 +173,7 @@ abstract class PathWalkerFixture {
 
 		@Override
 		public Location getEyeLocation() {
-			return new Location(world, x, y + 1.62, z);
+			return new Location(world, x, y + 1.62 * scale, z);
 		}
 
 		@Override
@@ -197,6 +199,16 @@ abstract class PathWalkerFixture {
 		@Override
 		public double getStepHeight() {
 			return stepHeight;
+		}
+
+		@Override
+		public double getScale() {
+			return scale;
+		}
+
+		@Override
+		public double getGravity() {
+			return gravity;
 		}
 
 		@Override

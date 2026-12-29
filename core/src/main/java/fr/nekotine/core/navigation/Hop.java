@@ -48,7 +48,8 @@ public record Hop(double charged, double apex, int takeOff, Band band, Pillar pi
 
 	/**
 	 * A stretch the body's centre keeps to along one axis, in world coordinates. A
-	 * hop's is the room beside its landing's posts.
+	 * hop's is the room beside its landing's posts for a normal player's width:
+	 * {@link PathWalker} moves it for another body's.
 	 *
 	 * @param acrossX
 	 *            whether {@code from} and {@code to} are along x, else along z

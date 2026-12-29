@@ -100,8 +100,11 @@ final class PathLine {
 
 	private final double[] exits;
 
+	private final double stepHeight;
+
 	private PathLine(int end, double ax, double az, double ux, double uz, double length, int fromLevel, double[] rises,
-			boolean[] jumped, int[] columnXs, int[] columnZs, int[] columnLevels, double[] enters, double[] exits) {
+			boolean[] jumped, int[] columnXs, int[] columnZs, int[] columnLevels, double[] enters, double[] exits,
+			double stepHeight) {
 		this.end = end;
 		this.ax = ax;
 		this.az = az;
@@ -116,6 +119,7 @@ final class PathLine {
 		this.columnLevels = columnLevels;
 		this.enters = enters;
 		this.exits = exits;
+		this.stepHeight = stepHeight;
 	}
 
 	/**
@@ -218,7 +222,7 @@ final class PathLine {
 		}
 		var line = new PathLine(end, ax, az, ux, uz, length, fromLevel, rises, jumped, Arrays.copyOf(xs, count),
 				Arrays.copyOf(zs, count), Arrays.copyOf(levels, count), Arrays.copyOf(enters, count),
-				Arrays.copyOf(exits, count));
+				Arrays.copyOf(exits, count), stepHeight);
 		// Headroom over the columns the body passes above their level, and the rule
 		// at each feet level it crosses there.
 		for (int i = 0; i < count; i++) {
@@ -340,6 +344,11 @@ final class PathLine {
 	/** @return the line's level at its end */
 	int toLevel() {
 		return fromLevel + rises.length;
+	}
+
+	/** @return the step height its jumps were chosen for */
+	double stepHeight() {
+		return stepHeight;
 	}
 
 	/** @return the line's length, horizontally */

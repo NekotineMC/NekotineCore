@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.entity.Pathfinder.PathResult;
 import fr.nekotine.botstesthost.it.HopRunner.Route;
+import fr.nekotine.botstesthost.it.HopRunner.Size;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.WalkStatus;
@@ -17,7 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.block.data.type.Slab;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Story 8.4: hops onto a landing with a ceiling, on the search's own paths,
@@ -40,17 +42,19 @@ class LandingCeilingIT {
 	private record Course(Pace pace, int a, int l, double from, double to, double room, boolean tunnel) {
 	}
 
-	@Test
-	void theOldRoofGapIsNotOfferedUnderItsBarrier() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void theOldRoofGapIsNotOfferedUnderItsBarrier(Size size) throws Exception {
 		for (var pace : Pace.values()) {
-			assertEquals(List.of(), offered(List.of(new Course(pace, 2, 0, 0.5, 1, 2, false))));
+			assertEquals(List.of(), offered(size, List.of(new Course(pace, 2, 0, 0.5, 1, 2, false))));
 			var open = new Course(pace, 2, 0, 0.5, 1, OPEN, false);
-			assertEquals(List.of(open), offered(List.of(open)));
+			assertEquals(List.of(open), offered(size, List.of(open)));
 		}
 	}
 
-	@Test
-	void everyHopOfferedUnderACeilingLands() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void everyHopOfferedUnderACeilingLands(Size size) throws Exception {
 		var courses = new ArrayList<Course>();
 		for (var hop : new int[][]{{1, 1}, {2, 0}, {3, 0}, {4, 0}, {2, 1}, {1, 2}, {2, 2}, {3, 1}}) {
 			for (var floors : new double[][]{{0.5, 1}, {1, 1}, {1, 0.5}, {0.5, 1.5}, {1, 1.5}, {1, 2}, {1, 0}}) {
@@ -65,7 +69,7 @@ class LandingCeilingIT {
 				}
 			}
 		}
-		var offered = offered(courses);
+		var offered = offered(size, courses);
 		var known = new ArrayList<String>();
 		try (var in = LandingCeilingIT.class.getResourceAsStream("/landing-ceiling/offered.txt")) {
 			assertNotNull(in, "no list of the courses offered");
@@ -95,16 +99,16 @@ class LandingCeilingIT {
 	 *
 	 * @return the courses it has a path over
 	 */
-	private static List<Course> offered(List<Course> courses) throws Exception {
+	private static List<Course> offered(Size size, List<Course> courses) throws Exception {
 		var offered = new ArrayList<Course>();
 		var failures = new ArrayList<String>();
-		try (var runner = new HopRunner(TAKE_OFF_X, FLOOR_Y, -90, LANES)) {
+		try (var runner = new HopRunner(size, TAKE_OFF_X, FLOOR_Y, -90, LANES)) {
 			runner.spawnBodies();
 			for (var course : courses) {
 				run(runner, course, offered, failures);
 			}
 		}
-		assertEquals(List.of(), failures);
+		HopRunner.assertMisses(size, "ceiling", failures);
 		return offered;
 	}
 

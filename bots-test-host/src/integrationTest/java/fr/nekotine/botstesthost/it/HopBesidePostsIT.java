@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import fr.nekotine.botstesthost.it.HopRunner.Route;
+import fr.nekotine.botstesthost.it.HopRunner.Size;
 import fr.nekotine.core.navigation.HintedPathResult;
 import fr.nekotine.core.navigation.Pace;
 import fr.nekotine.core.navigation.PathMove;
@@ -13,13 +14,15 @@ import fr.nekotine.core.navigation.PathRule;
 import fr.nekotine.core.navigation.WalkStatus;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.bukkit.Material;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.type.Ladder;
 import org.bukkit.block.data.type.Slab;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Hops onto a landing in front of posts, on the search's own paths, from starts
@@ -46,40 +49,46 @@ class HopBesidePostsIT {
 		A_LADDER_OVERHEAD
 	}
 
-	@Test
-	void aHopOverWaterBesideItsLandingLands() throws Exception {
-		assertLands(Beside.WATER, 3);
+	@ParameterizedTest
+	@EnumSource
+	void aHopOverWaterBesideItsLandingLands(Size size) throws Exception {
+		assertLands(size, Beside.WATER, 3);
 	}
 
-	@Test
-	void aHopOverAFenceBesideItsLandingLands() throws Exception {
-		assertLands(Beside.A_FENCE_BELOW, 2);
-		assertLands(Beside.A_FENCE_BELOW, 3);
+	@ParameterizedTest
+	@EnumSource
+	void aHopOverAFenceBesideItsLandingLands(Size size) throws Exception {
+		assertLands(size, Beside.A_FENCE_BELOW, 2);
+		assertLands(size, Beside.A_FENCE_BELOW, 3);
 	}
 
-	@Test
-	void aHopUpUnderASlabLands() throws Exception {
-		assertLands(Beside.A_SLAB_OVERHEAD, 2);
+	@ParameterizedTest
+	@EnumSource
+	void aHopUpUnderASlabLands(Size size) throws Exception {
+		assertLands(size, Beside.A_SLAB_OVERHEAD, 2);
 	}
 
 	/**
 	 * Out of a turn many miss, with posts or without, and it is known: only the
 	 * straight run-up is asserted.
 	 */
-	@Test
-	void aHopUpPastALadderLandsFromAStraightRunUp() throws Exception {
-		assertLands(Beside.A_LADDER_OVERHEAD, 2);
-		assertLands(Beside.A_LADDER_OVERHEAD, 3);
+	@ParameterizedTest
+	@EnumSource
+	void aHopUpPastALadderLandsFromAStraightRunUp(Size size) throws Exception {
+		assertLands(size, Beside.A_LADDER_OVERHEAD, 2);
+		assertLands(size, Beside.A_LADDER_OVERHEAD, 3);
 	}
 
-	@Test
-	void aDiagonalHopWithAirBehindItsPostsLandsFromAStraightRunUp() throws Exception {
-		assertDiagonalsLand(false, new HopRunner(TAKE_OFF_X, FLOOR_Y, -90, LANES));
+	@ParameterizedTest
+	@EnumSource
+	void aDiagonalHopWithAirBehindItsPostsLandsFromAStraightRunUp(Size size) throws Exception {
+		assertDiagonalsLand(size, false, new HopRunner(size, TAKE_OFF_X, FLOOR_Y, -90, LANES));
 	}
 
-	@Test
-	void aDiagonalHopWithAirBehindItsPostsLandsOutOfATurn() throws Exception {
-		assertDiagonalsLand(true, new HopRunner(TAKE_OFF_X, FLOOR_Y, 0, -5, 5));
+	@ParameterizedTest
+	@EnumSource
+	void aDiagonalHopWithAirBehindItsPostsLandsOutOfATurn(Size size) throws Exception {
+		assertDiagonalsLand(size, true, new HopRunner(size, TAKE_OFF_X, FLOOR_Y, 0, -5, 5));
 	}
 
 	/**
@@ -90,7 +99,7 @@ class HopBesidePostsIT {
 	 *            whether the run-up comes along z, and the body turns on the
 	 *            take-off, else along x
 	 */
-	private static void assertDiagonalsLand(boolean turns, HopRunner newRunner) throws Exception {
+	private static void assertDiagonalsLand(Size size, boolean turns, HopRunner newRunner) throws Exception {
 		var failures = new ArrayList<String>();
 		try (var runner = newRunner) {
 			runner.spawnBodies();
@@ -147,20 +156,20 @@ class HopBesidePostsIT {
 				}
 			}
 		}
-		assertEquals(List.of(), failures);
+		HopRunner.assertMisses(size, turns ? "posts-diagonal-turn" : "posts-diagonal", failures);
 	}
 
 	/**
 	 * @param a
 	 *            how many blocks from the take-off the landing is
 	 */
-	private static void assertLands(Beside beside, int a) throws Exception {
+	private static void assertLands(Size size, Beside beside, int a) throws Exception {
 		int landingY = switch (beside) {
 			case WATER, A_FENCE_BELOW -> 0;
 			case A_SLAB_OVERHEAD, A_LADDER_OVERHEAD -> 2;
 		};
 		var failures = new ArrayList<String>();
-		try (var runner = new HopRunner(TAKE_OFF_X, FLOOR_Y, -90, LANES)) {
+		try (var runner = new HopRunner(size, TAKE_OFF_X, FLOOR_Y, -90, LANES)) {
 			runner.spawnBodies();
 			var paths = runner.search(Pace.FASTEST, lane -> {
 				for (int back = -RUN_UP; back <= 0; back++) {
@@ -200,11 +209,13 @@ class HopBesidePostsIT {
 				assertEquals(PathMove.PARKOUR, hinted.getMove(last), beside + ": " + path.getPoints());
 				assertNotNull(hinted.getHop(last).band(), "not beside the pane: " + hinted.getHop(last));
 			}
-			failures.addAll(runner.walk(paths, Pace.FASTEST, 10, (lane, back) -> runner.at(lane, back, 1, 0),
+			for (var failure : runner.walk(paths, Pace.FASTEST, 10, (lane, back) -> runner.at(lane, back, 1, 0),
 					drive -> drive.walker.getStatus() == WalkStatus.ARRIVED
-							&& drive.lowest() >= Math.min(1, landingY) - 0.1));
+							&& drive.lowest() >= Math.min(1, landingY) - 0.1)) {
+				failures.add(beside + ", " + a + " out, " + failure);
+			}
 		}
-		assertEquals(List.of(), failures, beside + ", " + a + " out");
+		HopRunner.assertMisses(size, "posts-" + beside.name().toLowerCase(Locale.ROOT) + "-" + a, failures);
 	}
 
 	private static void set(HopRunner runner, int lane, int a, int y, BlockData data) {
