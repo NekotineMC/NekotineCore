@@ -510,8 +510,7 @@ abstract class AStarSearchFixture {
 	/**
 	 * The cost of one block walked on a chain-jumped straight stretch: the stride
 	 * {@link Pace#FASTEST} runs a long, flat, clear line at ({@code
-	 * AStarSearch}'s {@code CHAIN_SPEED}), measured by {@code ParkourReachIT}'s
-	 * {@code run-fastest} row (Story 7.16's PF-2).
+	 * AStarSearch}'s {@code CHAIN_SPEED}), measured with a bot (Story 7.16's PF-2).
 	 */
 	static double chainWalk() {
 		return AStarSearch.WALK_COST * AStarSearch.WALK_SPEED / AStarSearch.CHAIN_SPEED;
@@ -519,7 +518,7 @@ abstract class AStarSearchFixture {
 
 	/**
 	 * The cost of dropping {@code drop} blocks off an edge: the walked fall's
-	 * ticks, 13, 15 and 17 for one, two and three ({@code ParkourReachIT}, both
+	 * ticks, 13, 15 and 17 for one, two and three (measured with a bot, both
 	 * paces), and on a diagonal the extra half-block of box crossed at the pace's
 	 * ground speed (Story 7.16's P2).
 	 */
@@ -545,9 +544,9 @@ abstract class AStarSearchFixture {
 
 	/**
 	 * What a parkour hop costs as the first move of a path: its 11-tick flight,
-	 * flat, whatever the pace and however far the arc carries the body ({@code
-	 * ParkourReachIT}: the gap, water, diagonal and neo rows are all 11 ticks
-	 * walking or sprinting; Story 7.16's P2).
+	 * flat, whatever the pace and however far the arc carries the body (measured
+	 * with a bot: the gap, water, diagonal and neo jumps are all 11 ticks walking
+	 * or sprinting; Story 7.16's P2).
 	 */
 	static double parkourCost(Pace pace, double blocks) {
 		return AStarSearch.HOP_TICKS * AStarSearch.TICK;

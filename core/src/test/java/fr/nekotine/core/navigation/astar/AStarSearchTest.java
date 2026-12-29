@@ -30,15 +30,15 @@ import org.junit.jupiter.api.Test;
  * 7.15: scaffolding columns, walked like floors and climbed one level at a
  * time. Story 7.18: post cells and post moves, fences and walls passed beside.
  * Story 7.16: the parkour jumps, the diagonal gap and the head-hitter, on the
- * reach their {@code ParkourReachIT} measured, and its review package P1a: a
- * parkour landing is come down through, never landed through, and P1b: a leap
- * leaves a column level or lower, a hop flies water only below its own body, a
- * band lands on a solid floor, and a pillar is a full wall; and its "R" refit:
- * a landing raised over the floor takes that rise off the reach, and the only
- * pillar a neo swings is the take-off's row, never its file. Story 7.17's
- * package S2a: the water's surface is swum and waded on same-level moves at the
- * speeds {@code SwimReach} measured, entered and left straight, crossed
- * diagonally past side columns of their own.
+ * reach measured with a bot, and its review package P1a: a parkour landing is
+ * come down through, never landed through, and P1b: a leap leaves a column
+ * level or lower, a hop flies water only below its own body, a band lands on a
+ * solid floor, and a pillar is a full wall; and its "R" refit: a landing raised
+ * over the floor takes that rise off the reach, and the only pillar a neo
+ * swings is the take-off's row, never its file. Story 7.17's package S2a: the
+ * water's surface is swum and waded on same-level moves at the speeds
+ * {@code SwimReach} measured, entered and left straight, crossed diagonally
+ * past side columns of their own.
  */
 class AStarSearchTest extends AStarSearchFixture {
 
@@ -684,7 +684,7 @@ class AStarSearchTest extends AStarSearchFixture {
 			}
 		}
 		// A block at the landing's y+2 leaves a jump the tick at 1.02 to come down in
-		// (SneakHopIT), and one 0.1875 lower none on its way down.
+		// (measured with a bot), and one 0.1875 lower none on its way down.
 		var low = gapCorridor(2).solid(0, 1, 5, 0, 1, 12).solid(0, 4, 5, 0, 4, 5);
 		assertTrue(search(low, PathRule.ANY, Pace.FASTEST, GAP_FROM, new Point(0, 2, 12)).reached(),
 				"not jumped up under a block at the landing's y+2");
@@ -692,7 +692,7 @@ class AStarSearchTest extends AStarSearchFixture {
 
 	@Test
 	void aCeilingOverTheLandingOnlyLetsTheTicksThatFitUnderIt() {
-		// The feet of a jump, falling: 1.18, 1.02, 0.80, 0.495, 0.12 (SneakHopIT).
+		// A falling jump's feet, measured: 1.18, 1.02, 0.80, 0.495, 0.12.
 		assertFalse(ParkourReach.comesDownUnder(ParkourReach.APEX, 0.7, 0.5), "half a block up, 2 of room");
 		assertTrue(ParkourReach.comesDownUnder(ParkourReach.APEX, 1.2, 0.5), "half a block up, 2.5 of room");
 		assertTrue(ParkourReach.comesDownUnder(ParkourReach.APEX, 1.2, 1), "a block up, 2 of room");
@@ -1124,7 +1124,7 @@ class AStarSearchTest extends AStarSearchFixture {
 		// level: the gap jump's rule, that the landing's low top be at most the
 		// take-off's
 		// high top, refuses it. Story 7.16 measures the same geometry as a jump a body
-		// does make (ParkourReachIT's secretariat row: the landing half a block up, 2
+		// does make (measured with a bot: the landing half a block up, 2
 		// cells on, with a ceiling over it), so what stays refused is the gap jump, and
 		// the path the search finds is the parkour one.
 		var fromSlab = new Grid(0, 3).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).set(Cell.OPEN, 0, 0, 2, 0, 0, 2)

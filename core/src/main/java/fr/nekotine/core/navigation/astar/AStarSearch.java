@@ -101,9 +101,8 @@ final class AStarSearch {
 
 	/**
 	 * A player's speed on flat ground once its sprint-jumps chain, in blocks per
-	 * tick: measured over an 18-block lane by {@code ParkourReachIT}'s
-	 * {@code run-fastest} row. The chain needs 15 ticks to build up, where
-	 * sprinting alone needs 7.
+	 * tick: measured with a bot over an 18-block lane. The chain needs 15 ticks to
+	 * build up, where sprinting alone needs 7.
 	 */
 	static final double CHAIN_SPEED = 0.36;
 
@@ -132,15 +131,15 @@ final class AStarSearch {
 
 	/**
 	 * Ticks a jump's flight lasts when it comes down where it left the ground: the
-	 * gap, flat, water, diagonal and neo rows of {@code ParkourReachIT} are all 11,
+	 * gap, flat, water, diagonal and neo jumps measured with a bot all flew 11,
 	 * walking or sprinting, however far the arc carries the body.
 	 */
 	static final double HOP_TICKS = 11;
 
 	/**
-	 * Ticks a flight lasts that comes down one block above the floor it left: the
-	 * {@code step-up}, {@code rise-1-1}, {@code rise-1-2} and room-3 window rows of
-	 * {@code ParkourReachIT}, at both paces.
+	 * Ticks a flight lasts that comes down one block above the floor it left:
+	 * measured with a bot on step-ups, rises of one block and windows with 3 blocks
+	 * of room, at both paces.
 	 */
 	static final double RISE_TICKS = 8;
 
@@ -148,33 +147,33 @@ final class AStarSearch {
 	static final double STEP_UP_COST = RISE_TICKS * TICK;
 
 	/**
-	 * Ticks the flight of a hop landing 1, 2 or 3 blocks below its take-off lasts:
-	 * {@code ParkourReachIT}'s {@code drop-1} to {@code drop-3} rows.
+	 * Ticks the flight of a hop landing 1, 2 or 3 blocks below its take-off lasts,
+	 * measured with a bot.
 	 */
 	static final double[] FALL_TICKS = {13, 14, 16};
 
 	/**
 	 * Ticks a drop of 1 to {@link #MAX_HARMLESS_DROP} blocks without a jump is
-	 * priced at: the fall {@code ParkourReachIT.measureWalkedDrops} measured, from
-	 * the last ground tick to the landing tick (5 for 1 block, 22 for 16, at every
-	 * pace), plus 8, which is not measured: it keeps drops of 1 to 3 blocks at the
-	 * price they had before deeper ones were allowed. The true price is estimated 2
-	 * to 6 ticks lower.
+	 * priced at: the fall measured with a bot walking off edges, from the last
+	 * ground tick to the landing tick (5 for 1 block, 22 for 16, at every pace),
+	 * plus 8, which is not measured: it keeps drops of 1 to 3 blocks at the price
+	 * they had before deeper ones were allowed. The true price is estimated 2 to 6
+	 * ticks lower.
 	 */
 	static final double[] DROP_TICKS = {13, 15, 17, 18, 20, 21, 22, 23, 24, 25, 26, 26, 27, 28, 29, 30};
 
 	/**
 	 * Ticks a hop whose apex a ceiling caps lasts: the head meets the ceiling on
-	 * the way up and the body comes down straight off it ({@code ParkourReachIT}'s
-	 * {@code ceil-2-1}, {@code secretariat} and {@code win-25} rows, all 3).
+	 * the way up and the body comes down straight off it (3 in every capped jump
+	 * measured with a bot).
 	 */
 	static final double CAPPED_TICKS = 3;
 
 	/**
 	 * How many more ticks a leap off a ladder or a vine costs: the clamp on a body
-	 * inside the block leaves the jump with no run, and {@code ParkourReachIT}'s
-	 * {@code climb-1} to {@code climb-3-fast} rows flew 13 where the same leap off
-	 * the ground flies 11.
+	 * inside the block leaves the jump with no run, and the leaps measured with a
+	 * bot off ladders and vines flew 13 where the same leap off the ground flies
+	 * 11.
 	 */
 	static final double CLIMB_RUN_UP_TICKS = 2;
 
@@ -185,9 +184,9 @@ final class AStarSearch {
 	static final int MAX_GAP_UP = 2;
 
 	/**
-	 * The widest gap a straight parkour jump clears, in columns:
-	 * {@code ParkourReachIT} landed every 1 and 2 column gap it drove and fell in
-	 * the pit at 3, whether the landing was a level up or the body's own.
+	 * The widest gap a straight parkour jump clears, in columns: a bot measured on
+	 * built gaps landed every 1 and 2 column gap and fell in the pit at 3, whether
+	 * the landing was a level up or the body's own.
 	 */
 	static final int MAX_PARKOUR_GAP = 2;
 
@@ -285,8 +284,8 @@ final class AStarSearch {
 	private final double climbExitReach;
 
 	/**
-	 * Whether this pace's body clears a jump a ceiling caps: {@code ParkourReachIT}
-	 * landed every one it drove at a sprint and fell in all of them walking.
+	 * Whether this pace's body clears a jump a ceiling caps: a bot measured on such
+	 * jumps landed every one at a sprint and fell in all of them walking.
 	 */
 	private final boolean jumpsUnderACeiling;
 
@@ -1080,7 +1079,7 @@ final class AStarSearch {
 	/**
 	 * Out of the water onto a bank one or two levels up. The walker sinks, then
 	 * holds forward, jump and sprint into the bank until the server's wall kick
-	 * lifts it: {@code SwimReachIT} stood on floors up to
+	 * lifts it: a bot measured on built banks stood on floors up to
 	 * {@link SwimReach#BANK_RISE_MAX} above the bottom of the top water block, at
 	 * both paces, and never on 2.0. {@link PathWalker} does so for a solid floor
 	 * alone, not for scaffolding or a panel's top.
@@ -1356,8 +1355,8 @@ final class AStarSearch {
 				ground = true;
 			} else if (pillar == 0 && (bit & 3) == 0 && fullCube(cx, y, cz) && fullCube(cx, y + 1, cz)
 					&& allowed(cx, y, cz)) {
-				// On the take-off's row alone: ParkourReachIT's bodies jumped onto a pillar
-				// in the file they ran down, and swung round none
+				// On the take-off's row alone: the bots measured jumped onto a pillar in
+				// the file they ran down, and swung round none
 				pillar = bit >> 2;
 				continue;
 			} else {
@@ -1862,7 +1861,7 @@ final class AStarSearch {
 	 *            the cell's centre ({@link ParkourReach#seamReaches}), and the box
 	 *            rides the landing's edge ({@link ParkourReach#arcCoversLip}, which
 	 *            alone refuses a window corner missed by 0.03). A straight one
-	 *            lands where the plain law says, as {@code ParkourReachIT} measured
+	 *            lands where the plain law says, as measured with a bot
 	 */
 	private boolean hopReaches(int x, int y, int z, double floor, double apex, double travel, boolean diagonal) {
 		// A body that meets stairs from the side has to clear their high half

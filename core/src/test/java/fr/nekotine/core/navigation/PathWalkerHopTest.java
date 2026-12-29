@@ -1989,7 +1989,7 @@ class PathWalkerHopTest extends PathWalkerFixture {
 	// edge the body came in at loses the floor {@code
 	// ParkourReach.NEAR_TAKE_OFF_BACK}
 	// before the block's far edge does, so the seam is drawn inside the plate's
-	// band - {@code ParkourReachIT}'s W5M runs press the jump at 0.38 to 0.49 of
+	// band - a bot measured there presses the jump at 0.38 to 0.49 of
 	// the cell where a block leaves at its 0.8 - and a panel nailed along the line
 	// a straight hop runs holds the seam but narrows the band across it, so the
 	// heading keeps the band to the seam instead of turning for the landing.

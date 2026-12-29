@@ -39,7 +39,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// body's horizontal speed down while its feet are in a climbable block, so the
 		// leap is never a gap jump from a rung, floored or not. Story 7.16 measured
 		// what
-		// a rung does offer instead: ParkourReachIT's hang-* rows landed a landing 3
+		// a rung does offer instead: leaps measured off a rung landed a landing 3
 		// cells on only two blocks down and only with the sprint key, so the column is
 		// a
 		// dead end to a gap jump and a shorter leap to a parkour one: the body climbs
@@ -66,7 +66,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	}
 
 	// Story 7.16: the diagonal gap and the head-hitter (Package A2). The cases the
-	// spec's matrix pins, on the reach ParkourReachIT measured: 3.34 cells of box
+	// spec's matrix pins, on the reach measured with a bot: 3.34 cells of box
 	// past
 	// the take-off at a full apex, 1.85 at a walking pace, and one times the square
 	// root
@@ -89,7 +89,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	/**
 	 * What a hop whose apex a ceiling caps costs: its 3 ticks, the arc cut short on
-	 * the ceiling above ({@code ParkourReachIT}'s ceil rows; Story 7.16's P2).
+	 * the ceiling above (measured with a bot; Story 7.16's P2).
 	 */
 	private static double cappedCost() {
 		return AStarSearch.CAPPED_TICKS * AStarSearch.TICK;
@@ -97,9 +97,8 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	/**
 	 * What a hop out of a climbable column costs: its 11-tick flight and the 2
-	 * ticks the clamp of the leaf it leaves costs it ({@code ParkourReachIT}'s
-	 * win-25 row, against the ladder wall's 13 for a free take-off; Story 7.16's
-	 * P2).
+	 * ticks the clamp of the leaf it leaves costs it (measured with a bot, against
+	 * the ladder wall's 13 for a free take-off; Story 7.16's P2).
 	 */
 	private static double climbHopCost() {
 		return (AStarSearch.HOP_TICKS + AStarSearch.CLIMB_RUN_UP_TICKS) * AStarSearch.TICK;
@@ -108,19 +107,19 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	/**
 	 * What a hop that lands {@code drop} blocks below its take-off costs: its
 	 * falling flight, 13, 14 and 16 ticks for one, two and three, whatever the pace
-	 * ({@code ParkourReachIT}'s drop rows; Story 7.16's P2).
+	 * (measured with a bot; Story 7.16's P2).
 	 */
 	private static double hopDropCost(int drop) {
 		return AStarSearch.FALL_TICKS[Math.min(drop, AStarSearch.FALL_TICKS.length) - 1] * AStarSearch.TICK;
 	}
 
 	/**
-	 * The Secretariat's window, ParkourReachIT's {@code secretariat} row: feet at y
-	 * 2 on a bottom slab whose top is 1.5, a 1-block void at z 2, a full block 2
-	 * levels above the feet cell over the take-off and the void (2.5 of room for a
-	 * 1.8 body, an apex of 0.70), and the ledge at z 3. Its floor stays the feet in
-	 * their own cell level, half the rise being the slab's own: {@code raised}
-	 * stands it half a block higher still, on a slab at y 2.
+	 * The Secretariat's window, as measured with a bot: feet at y 2 on a bottom
+	 * slab whose top is 1.5, a 1-block void at z 2, a full block 2 levels above the
+	 * feet cell over the take-off and the void (2.5 of room for a 1.8 body, an apex
+	 * of 0.70), and the ledge at z 3. Its floor stays the feet in their own cell
+	 * level, half the rise being the slab's own: {@code raised} stands it half a
+	 * block higher still, on a slab at y 2.
 	 */
 	private static Grid window(boolean raised) {
 		var grid = new Grid(0, 4).shape(BlockModelTest.BOTTOM_SLAB, 0, 1, 1).solid(0, 4, 1, 0, 4, 2).set(Cell.OPEN, 0,
@@ -182,7 +181,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// cells)
 		// stays inside the 1.96 the seam leaves - the (2,1) window corner the
 		// Secretariat
-		// jumps and lands (ParkourReachIT's win-25 rows). They keep their single
+		// jumps and lands (measured with a bot). They keep their single
 		// PARKOUR
 		// stride under the cap, and their take-off records the hop's charge and apex,
 		// so
@@ -335,14 +334,14 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// The matrix's Diagonal too far row. (3,3) is past the sweep's shape and past a
 		// full apex alike: its box reaches 3.44 cells beyond the take-off, over the
 		// 3.34
-		// ParkourReachIT landed at gap 3 (gap 4 fell). So the void is gone round.
+		// the measured bot landed at gap 3 (gap 4 fell). So the void is gone round.
 		var corner = new Point(4, 1, 4);
 		var fastest = search(diagonalGap(3, 3), PathRule.ANY, Pace.FASTEST, DIAGONAL_FROM, corner);
 		assertFalse(hops(fastest, DIAGONAL_FROM, corner), "a (3,3) diagonal was hopped: " + points(fastest));
 		assertTrue(fastest.reached(), "no way round the (3,3) void: " + points(fastest));
-		// A walking body reaches 1.85 cells past its own box (ParkourReachIT's
-		// gap-1-walk
-		// landed, gap-2-walk fell): the (2,2) corner wants 2.03 and the (3,1) stride
+		// A walking body reaches 1.85 cells past its own box (measured with a
+		// bot: a gap of 1 walked
+		// landed, a gap of 2 fell): the (2,2) corner wants 2.03 and the (3,1) stride
 		// 2.36,
 		// and neither is hopped, both gone round instead.
 		for (int[] ab : new int[][]{{2, 2}, {3, 1}}) {
@@ -368,8 +367,9 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	void aHeadHitterClearsAGapUnderALowCeiling() {
 		// The matrix's Head-hitter row: a full block 2 above the take-off's feet cell,
 		// over
-		// a flat gap. It leaves the body 0.2 of its 1.8 to pass under (ParkourReachIT's
-		// ceil-2-1 landed, ceil-2-2 fell), and a capped apex flies for 3.34 times
+		// a flat gap. It leaves the body 0.2 of its 1.8 to pass under (measured with a
+		// bot: a 1-block gap landed, a 2-block one fell), and a capped apex flies for
+		// 3.34 times
 		// sqrt(0.2 / 1.25) cells: a 1-block gap, a stride of 2 cells, and no wider. The
 		// plain gap jump goes with it, its column no longer open over the body's head.
 		var landing = new Point(0, 1, 4);
@@ -389,7 +389,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		assertFalse(wide.reached(), "a 2-block gap was hopped under 2 blocks of room: " + points(wide));
 		// A top slab at that level leaves 2.5 of room, an apex of 0.70 and a reach of
 		// 2.50
-		// (ParkourReachIT's ceil-25 rows): the 2-block gap clears on one point again.
+		// (measured with a bot): the 2-block gap clears on one point again.
 		var ledge = new Point(0, 1, 5);
 		var room = search(headHitter(2, 2, BlockModelTest.TOP_SLAB), PathRule.ANY, Pace.FASTEST, TAKE_OFF, ledge);
 		assertEquals(List.of(TAKE_OFF, ledge), points(room),
@@ -545,7 +545,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// of the 2.42 a raised landing leaves the arc: the far and side plates, which
 		// hold the body as long as a full block did, take it, and the panel nailed to
 		// the edge the body comes from loses it 0.8125 early - 3.01 of charge, past
-		// the law ({@code ParkourReachIT}'s W5M runs: near take-off centres 0.38 to
+		// the law (measured with a bot: near take-off centres 0.38 to
 		// 0.49 in the cell where a block leaves at 1.3). The corridor is 1-wide, so
 		// the refusal is the end of the path.
 		var wide = new Point(0, 3, 3);
@@ -627,7 +627,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// The feet never change cell level, the ledge's floor, 2.0, sits exactly at the
 		// take-off floor plus the apex minus the margin, 1.5 + 0.7 - 0.2, and a stride
 		// of 2 cells is inside the 1.92 that apex carries to a lip half a block up
-		// (Story 7.16's "R" refit, ParkourReachIT's secretariat row: the flat 2.50 is
+		// (Story 7.16's "R" refit, measured with a bot: the flat 2.50 is
 		// what a landing at the take-off's own level gets).
 		var from = new Point(0, 2, 1);
 		var landing = new Point(0, 2, 3);
@@ -644,7 +644,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	@Test
 	void aRaisedLandingTakesItsRiseOffTheCappedArc() {
-		// Story 7.16's "R" refit in the shape of ParkourReachIT's ceil-25-2 row: a
+		// Story 7.16's "R" refit in the shape of a jump measured with a bot: a
 		// window ledge 3 cells out, its lip half a block over the slab the body
 		// leaves, under the window's own 2.5 of headroom. The apex alone would carry
 		// the flat law's 2.50 cells of box across, but the arc falls to the lip's
@@ -793,9 +793,9 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	@Test
 	void theWalkingPaceHopsNoParkourUnderACeiling() {
-		// The matrix's WALK pace row, for both kinds: ParkourReachIT landed no capped
+		// The matrix's WALK pace row, for both kinds: a measured bot landed no capped
 		// jump
-		// at a walking pace (its ceil-2 and secretariat rows), and the search keeps a
+		// at a walking pace, and the search keeps a
 		// capped
 		// apex a sprinter's. The corridor the sprint paces hop on one point is cut
 		// walking,
@@ -974,7 +974,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 	/**
 	 * The same neo with its pillar on the take-off's file: (1,1,2) - the run's own
 	 * file, which Story 7.16's "R" refit measured as jumped onto rather than swung
-	 * round ({@code ParkourReachIT}'s T7).
+	 * round.
 	 */
 	private static Grid neoFile() {
 		return diagonalGap(2, 1).solid(1, 1, 2, 1, 2, 2);
@@ -1121,7 +1121,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// carry at either pace - its {@code hang-*-2} level rows fell in every round -
 		// and
 		// a sprinting body crosses it only from the rung two higher, buying the column
-		// back with the fall. See the {@code hang-*} rows of {@code ParkourReachIT}.
+		// back with the fall, as measured with a bot.
 		var grid = new Grid(0, 12).set(Cell.OPEN, 0, 0, 3, 0, 0, 4).vine(0, 1, 3, 2, BlockModel.EAST);
 		var from = new Point(0, 1, 2);
 		var landing = new Point(0, 1, 5);
@@ -1450,7 +1450,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	@Test
 	void aFarPlateIsChargedTheWayToItsFarEdge() {
-		// Story 7.22, ParkourReachIT.measureFarPlateLandings, 16 hops a row.
+		// Story 7.22, measured with a bot, 16 hops a row.
 		for (int dy = 1; dy >= -3; dy--) {
 			assertPlate(dy < 1, 1, dy, LEAF_SOUTH, Pace.WALK);
 			for (var pace : SPRINTS) {
@@ -1519,7 +1519,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	@Test
 	void aDiagonalHopIsChargedTheWayToAFarPlateToo() {
-		// Story 7.22, ParkourReachIT.measureFarPlateLandings: of 16 hops the walked
+		// Story 7.22, measured with a bot: of 16 hops the walked
 		// (2,1) fell 4 times, the sprinted (3,2) and (2,3) 2 and 8 times; every other
 		// row stood.
 		record Row(int a, int b, List<BoundingBox> leaf, boolean walked, boolean sprinted) {
@@ -1793,7 +1793,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// (2,1) corner beside the pane is landed on, and the arc comes down west of
 		// the pane the way the straight hop does. The (2,2) corner, however, is the
 		// window's own lip a body can not clear at this apex: Story 7.16's "R" refit
-		// measured it falling into the void ({@code ParkourReachIT}'s win-25-2-2 fell,
+		// measured it falling into the void (the (2,2) hop fell,
 		// while its (2,1) and (1,2) rivals landed) - the ledge half a block over the
 		// take-off's slab takes that rise off the flight, leaving 1.92 cells of box
 		// where the corner wants 2.03. The strip's end is walked to along it instead.
@@ -2011,8 +2011,9 @@ class AStarSearchHopTest extends AStarSearchFixture {
 		// stands with its feet in the post's own cell, which no {@code clear} of plain
 		// air would ever allow. The guard leaves band landings alone: with room enough
 		// for the arc to carry the lip - the window of Story 7.16's "R" refit held at
-		// 3 blocks of headroom, an apex of 1.20 ({@code ParkourReachIT}'s win-30-2-2
-		// landed at 2.49) - the (2,2) diagonal onto the window's edge is still hopped,
+		// 3 blocks of headroom, an apex of 1.20 (the measured (2,2)
+		// hop landed at 2.49) - the (2,2) diagonal onto the window's edge is still
+		// hopped,
 		// costed its flight.
 		var landing = new Point(3, 2, 0);
 		var room = windowPane(PANE_NS).set(Cell.OPEN, 1, 4, 2, 2, 4, 2).shape(BlockModelTest.TOP_SLAB, 1, 4, 2)
@@ -2116,7 +2117,7 @@ class AStarSearchHopTest extends AStarSearchFixture {
 
 	// Story 7.16's CLM: a leap whose take-off is a climbable column is charged the
 	// hang table's own carry, not the flat ground's reach. The rows below are the
-	// outcomes ParkourReachIT's {@code hang-*} rows pin: a landing one column out
+	// outcomes measured with a bot hanging on a rung: a landing one column out
 	// lands
 	// level and lower at either pace, one two columns out lands only over a
 	// two-block

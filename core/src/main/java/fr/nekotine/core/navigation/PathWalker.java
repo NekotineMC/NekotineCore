@@ -180,16 +180,15 @@ public final class PathWalker {
 	/**
 	 * How far past the take-off block's centre, along the leap, the body jumps, in
 	 * blocks. Its box leaves the block past 0.8, so a body moving up to 0.5 block a
-	 * tick still jumps from the block. {@code ParkourReachIT} measured the reach of
-	 * hops from this seam, which the search counts from too.
+	 * tick still jumps from the block. The reach of hops was measured with a bot
+	 * from this seam, which the search counts from too.
 	 */
 	public static final double GAP_TAKEOFF = ParkourReach.GAP_TAKEOFF;
 
 	/**
 	 * How far apart, centre to centre, the blocks of a gap may be for a walking
-	 * body to make it, in blocks: the walking leap {@code ParkourReachIT} measured,
-	 * 1.85 past the seam, and what {@link ParkourReach#charged} takes off that
-	 * distance.
+	 * body to make it, in blocks: the walking leap measured with a bot, 1.85 past
+	 * the seam, and what {@link ParkourReach#charged} takes off that distance.
 	 */
 	public static final double PARKOUR_WALK_REACH = ParkourReach.WALK_REACH + 0.5 + BlockModel.BODY_HALF_WIDTH;
 
@@ -2574,7 +2573,8 @@ public final class PathWalker {
 		}
 		if (body.isOnGround()) {
 			// On its first tick off an edge, a body still reports the ground its feet
-			// left (ParkourReachIT): it falls once its centre is off the edge's block.
+			// left (measured with a bot): it falls once its centre is off the edge's
+			// block.
 			var behind = track.at(cursor - 1);
 			if (!next.drop() || location.getY() <= behind.y() - 1 + LOWEST_EDGE) {
 				return false;
@@ -3137,8 +3137,8 @@ public final class PathWalker {
 				double length = Math.hypot(dx, dz);
 
 				// The seam: a plate nailed to the edge the body comes from ends a stride
-				// before a full block does (ParkourReachIT.measureLeafTakeoffs: take-off
-				// centres 0.38 to 0.49 in the cell, where a full block leaves at 1.3)
+				// before a full block does (measured with a bot: take-off centres 0.38 to
+				// 0.49 in the cell, where a full block leaves at 1.3)
 				double seam = GAP_TAKEOFF;
 				var takeOffPlate = behind.plate();
 				double acrossPlate = takeOffPlate == null ? 0 : takeOffPlate.acrossX() ? dx : dz;

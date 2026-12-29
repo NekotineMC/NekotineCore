@@ -2,15 +2,14 @@ package fr.nekotine.core.navigation.physics;
 
 /**
  * What a body driven by the real {@link fr.nekotine.core.navigation.PathWalker}
- * does in water. Every number is what a {@code SwimReachIT} row measured: a
- * live bot following a test-built path of points under the shipped walker, over
- * static source water on a test platform (a 3-deep pool: water layers 200..202
- * over a stone floor, surface at world y 203.0), three rounds each at
+ * does in water. Every number was measured on Paper 26.2 with a live bot
+ * following a test-built path of points under the shipped walker, over static
+ * source water on a test platform (a 3-deep pool: water layers 200..202 over a
+ * stone floor, surface at world y 203.0), three rounds each at
  * {@link fr.nekotine.core.navigation.Pace#WALK} and
  * {@link fr.nekotine.core.navigation.Pace#FASTEST}. Nothing drove the keys by
  * hand; the rows are what the walker on its own commands and the server's own
- * physics does, and every constant below is asserted in the test against its
- * row's own rounds.
+ * physics does.
  *
  * <p>
  * Feet levels are offsets above the bottom of the pool's top water block
@@ -19,7 +18,7 @@ package fr.nekotine.core.navigation.physics;
  * — game time, never wall time. Each number was read under a stated window
  * rule, given here and restated per constant; the rounds of a deterministic row
  * came out bit-identical, so the spread a tolerance must cover is
- * round-to-round zero, and the tolerances in the test are measurement
+ * round-to-round zero, and the tolerances it was read with are measurement
  * resolution, not noise. The exception is the bank-climb rows, whose outcome
  * depends on where in the water's idle bob the walker takes over: those three
  * rounds deliberately start at three different sink phases instead of repeating
@@ -64,10 +63,8 @@ package fr.nekotine.core.navigation.physics;
  * </p>
  *
  * <p>
- * See {@code SwimReachIT}'s reports ({@code swim-climbs.md} and, with
- * {@code -Pnekotine.measurePhysics}, {@code swim-reach.md}, written to
- * {@code bots-test-host/build/it-server/build/reports/}) for the per-row tables
- * and per-tick traces behind every number.
+ * When Minecraft's physics change, re-measure them with a throwaway test that
+ * is never committed.
  * </p>
  */
 public final class SwimReach {
@@ -190,11 +187,11 @@ public final class SwimReach {
 
 	/**
 	 * The highest bank top, in feet offsets above the top water block's bottom,
-	 * anything stood on — stood exactly as the test computes it: five consecutive
-	 * grounded samples in the row's wall column, {@code z} within half a block of
-	 * its wall (one arc overshoot on the climb does not count; the same rule prints
-	 * the wade rows' pool-floor stands at −2.0, which are not bank stands). The
-	 * walked dip-and-rise stands the {@code +1.0} bank ({@code RISE},
+	 * anything stood on — stood exactly as the measurement counted it: five
+	 * consecutive grounded samples in the row's wall column, {@code z} within half
+	 * a block of its wall (one arc overshoot on the climb does not count; the same
+	 * rule prints the wade rows' pool-floor stands at −2.0, which are not bank
+	 * stands). The walked dip-and-rise stands the {@code +1.0} bank ({@code RISE},
 	 * {@code BANK_1}, {@code BREATH}, {@code POND_1}) and the {@code +1.5} slab
 	 * ({@code RISE_HALF}, {@code BANK_HALF}) from every spawn and every round, and
 	 * those walks then finish ARRIVED - all three bob phases of the float rows

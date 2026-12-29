@@ -1336,4 +1336,181 @@ class BotMovementIT {
 			cleanUp(roster, structure, events, packets);
 		}
 	}
+
+	private static final int HOP_RUN_UP = 4;
+
+	private static final int HOP_WATCH_TICKS = 90;
+
+	/** Past a block's centre, where the walker presses jump. */
+	private static final double EARLY_PRESS = 0.3;
+
+	/** When a scripted hop holds sneak, in ticks from its jump's press. */
+	private enum SneakAt {
+		NEVER(Integer.MAX_VALUE),
+		/** From three ticks before the press. */
+		BEFORE(-3), PRESS(0), NEXT(1),
+		/** Under the apex. */
+		RISING(4),
+		/** Past the apex. */
+		FALLING(7);
+
+		final int delay;
+
+		SneakAt(int delay) {
+			this.delay = delay;
+		}
+	}
+
+	/** One tick of a scripted hop: the body as the tick event finds it. */
+	private record HopTick(double x, double y, double z, double height) {
+	}
+
+	/**
+	 * Sprints a bot along x off its take-off at (0, 0) onto a landing {@code a}
+	 * blocks on, by raw keys: the jump pressed {@link #EARLY_PRESS} past the
+	 * take-off's centre, or as late as the block allows, and sneak held from a
+	 * moment of the jump.
+	 */
+	private static final class ScriptedHop extends BotDriver {
+		final Bot bot;
+		final Location origin;
+		final double rise;
+		final SneakAt sneak;
+		final boolean late;
+		final List<HopTick> ticks = new ArrayList<>();
+		int pressed = -1;
+		volatile boolean over;
+
+		ScriptedHop(Bot bot, Location origin, double rise, SneakAt sneak, boolean late) {
+			this.bot = bot;
+			this.origin = origin;
+			this.rise = rise;
+			this.sneak = sneak;
+			this.late = late;
+		}
+
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || over) {
+				return;
+			}
+			var at = bot.player().getLocation().subtract(origin);
+			int tick = ticks.size();
+			ticks.add(new HopTick(at.getX(), at.getY(), at.getZ(), bot.player().getHeight()));
+			if (pressed >= 0 && tick > pressed + 1 && bot.body().isOnGround()) {
+				over = true;
+			}
+			over |= at.getY() < Math.min(0, rise) - 1.2 || tick >= HOP_WATCH_TICKS;
+			bot.setForward(!over);
+			bot.setSprint(!over);
+			bot.setJump(false);
+			bot.setSneak(false);
+			if (over) {
+				return;
+			}
+			double step = tick == 0
+					? 0
+					: Math.hypot(at.getX() - ticks.get(tick - 1).x, at.getZ() - ticks.get(tick - 1).z);
+			// The latest press still leaves from the block: the box meets it to 0.8
+			double press = late ? 0.8 - step - 0.02 : EARLY_PRESS;
+			if (pressed < 0 && at.getX() >= press) {
+				pressed = tick;
+				bot.setJump(true);
+			}
+			int since = pressed < 0 ? (int) Math.floor((at.getX() - press) / Math.max(step, 0.01)) : tick - pressed;
+			bot.setSneak(since >= sneak.delay);
+		}
+
+		@Override
+		public String toString() {
+			return "sneak " + sneak + ", jump pressed " + (late ? "late" : "early");
+		}
+	}
+
+	/**
+	 * The client moves with the box of the tick before, then takes the pose of the
+	 * key: the box is short from the tick after the press, also in the air.
+	 */
+	@Test
+	void theBoxIsShortFromTheTickAfterThePress() throws Exception {
+		for (var hop : scriptedHops(3, 0)) {
+			if (hop.late) {
+				continue;
+			}
+			int from = hop.sneak == SneakAt.NEVER ? Integer.MAX_VALUE : hop.pressed + hop.sneak.delay;
+			assertTrue(hop.pressed > 3, hop + " never jumped");
+			for (int i = 0; i < hop.ticks.size(); i++) {
+				if (hop.sneak == SneakAt.BEFORE && Math.abs(i - from) <= 2) {
+					// That one guesses the press ahead of it
+					continue;
+				}
+				assertEquals(i > from ? 1.5 : 1.8, hop.ticks.get(i).height, 1e-6,
+						hop + ", " + (i - hop.pressed) + " ticks after the press");
+			}
+		}
+	}
+
+	/** Paper drops one move of the first jump after a teleport. */
+	@Test
+	void theFirstJumpAfterATeleportLosesNoTick() throws Exception {
+		for (var hop : scriptedHops(4, -1)) {
+			double height = 0;
+			double rise = 0.42;
+			for (int i = hop.pressed + 1; i < hop.ticks.size() - 1; i++) {
+				height += rise;
+				rise = (rise - 0.08) * 0.98;
+				assertEquals(height, hop.ticks.get(i).y, 1e-4,
+						hop + ", " + (i - hop.pressed) + " ticks after the press");
+			}
+		}
+	}
+
+	/**
+	 * Flies a hop {@code a} blocks along x onto a landing {@code rise} levels up,
+	 * with every sneak and both presses, by one bot teleported back to the run-up
+	 * each time.
+	 */
+	private static List<ScriptedHop> scriptedHops(int a, int rise) throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var hops = new ArrayList<ScriptedHop>();
+		try {
+			var origin = new Location(structure.world, structure.cx + 0.5, FLOOR_Y + 1, structure.cz + 0.5);
+			var bot = PaperServer.onMain(() -> {
+				structure.fill(-HOP_RUN_UP, FLOOR_Y, 0, 0, FLOOR_Y, 0).fill(a, FLOOR_Y + rise, 0, a + 2, FLOOR_Y + rise,
+						0);
+				var spawned = roster.spawn(NAME, origin);
+				spawned.player().setInvulnerable(true);
+				spawned.player().getAttribute(Attribute.STEP_HEIGHT).setBaseValue(1.1);
+				return spawned;
+			});
+			for (var sneak : SneakAt.values()) {
+				for (boolean late : new boolean[]{false, true}) {
+					var hop = new ScriptedHop(bot, origin, rise, sneak, late);
+					PaperServer.onMain(() -> {
+						var player = bot.player();
+						player.teleport(origin.clone().add(-HOP_RUN_UP, 0, 0).setDirection(new Vector(1, 0, 0)));
+						player.setVelocity(new Vector());
+						player.setFoodLevel(20);
+						bot.setLook(player.getLocation().getYaw(), 0);
+						return null;
+					});
+					PaperServer.awaitTicks(8);
+					PaperServer.onMain(() -> {
+						Bukkit.getPluginManager().registerEvents(hop, PaperServer.plugin());
+						return null;
+					});
+					try {
+						PaperServer.awaitUntil(() -> hop.failed() || hop.over, HOP_WATCH_TICKS + 100);
+					} finally {
+						BotDriver.stop(List.of(hop));
+					}
+					hops.add(hop);
+				}
+			}
+		} finally {
+			cleanUp(roster, structure);
+		}
+		return hops;
+	}
 }

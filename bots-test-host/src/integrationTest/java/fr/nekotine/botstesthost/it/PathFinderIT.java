@@ -2233,7 +2233,7 @@ class PathFinderIT {
 	 * course the body climbs: 0 a bottom slab over the lane's floor, its top half a
 	 * block over the swimmer's feet; 1 a block a level over them; 2 that block with
 	 * a bottom slab over it, its top exactly {@code SwimReach.BANK_RISE_MAX} up -
-	 * the three rises package S2b's {@code SwimReachIT} stood the body on.
+	 * the three rises a bot was measured standing on.
 	 */
 	static void bankLane(Structure s, int rise) {
 		wetLane(s, -1, 4);
@@ -2249,9 +2249,9 @@ class PathFinderIT {
 	}
 
 	/**
-	 * The same lane with its bank two levels above the water: {@code SwimReachIT}
-	 * never stood the body on a floor 2.0 over it, and a floating body climbs
-	 * nothing else out of a pool.
+	 * The same lane with its bank two levels above the water: a bot measured on
+	 * banks never stood on a floor 2.0 over it, and a floating body climbs nothing
+	 * else out of a pool.
 	 */
 	static void highBankLane(Structure s) {
 		wetLane(s, -1, 4);
