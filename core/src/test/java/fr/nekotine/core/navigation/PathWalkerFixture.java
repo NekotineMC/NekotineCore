@@ -749,6 +749,13 @@ abstract class PathWalkerFixture {
 	 */
 	static final Reading WEAR = Reading.OPEN;
 
+	/** Halves the body's size and gravity, and its step height from Vi6's 1.1. */
+	void shrink() {
+		body.scale = 0.5;
+		body.gravity = 0.04;
+		body.stepHeight = 0.55;
+	}
+
 	/** Ticks the walker once, after dropping the writes of earlier ticks. */
 	WalkStatus step(PathWalker walker) {
 		body.applied();

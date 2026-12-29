@@ -11,20 +11,24 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
- * Story 8.9: the spots a body of half the size, the gravity and the step height
- * fell at or ended stuck, with a normal body where it takes the same way.
+ * The spots a body of half the size, the gravity and the step height fell at or
+ * ended stuck, with a normal body where it takes the same way.
  */
 class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 
 	private static final Reading STAIRS = new Reading(Kind.FLOOR, 0.5, 1, 0);
 
-	private void size(boolean small) {
-		body.scale = small ? 0.5 : 1;
-		body.gravity = small ? 0.04 : Body.GRAVITY;
-		body.stepHeight = small ? 0.55 : 1.1;
+	private void setSize(boolean small) {
+		if (small) {
+			shrink();
+			return;
+		}
+		body.scale = 1;
+		body.gravity = Body.GRAVITY;
+		body.stepHeight = 1.1;
 	}
 
-	/** Ticks a body that was at the first place, and is now at the second. */
+	/** @return the keys of a body that came from the first place to the second */
 	private List<String> move(PathWalker walker, double x, double y, double z, double toX, double toY, double toZ) {
 		body.at(x, y, z);
 		step(walker);
@@ -68,7 +72,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 			for (boolean alongX : new boolean[]{true, false}) {
 				for (boolean high : new boolean[]{true, false}) {
 					for (boolean ledge : new boolean[]{true, false}) {
-						size(small);
+						setSize(small);
 						body.stepHeight = stepHeight;
 						var walker = pastFence(alongX, high, ledge);
 						double from = high ? end - 0.09 : 1 - end + 0.09;
@@ -95,7 +99,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 	void aSlowBodyBesidePostsHeadsForItsAim() {
 		posts.put("2 0 0", FENCE);
 		floor(0, 0, 4, 0);
-		size(true);
+		setSize(true);
 		body.at(0.5, 0, 0.5);
 		var walker = walker();
 		walker.follow(path(0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0));
@@ -113,7 +117,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		var path = new Hinted(path(0, 0, 0, 0, 1, 0, 0, 1, 1), Set.of(), Set.of(1, 2));
 		body.onGround = false;
 		for (boolean small : new boolean[]{false, true}) {
-			size(small);
+			setSize(small);
 			double climbed = (0.2 - body.gravity) * 0.98;
 			for (double at : new double[]{1.3, 1.6}) {
 				var walker = walker();
@@ -146,7 +150,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 				} else {
 					posts.put("1 0 0", FENCE);
 				}
-				size(small);
+				setSize(small);
 				body.at(0.7, 0, 0.6);
 				var walker = walker();
 				walker.follow(path);
@@ -165,7 +169,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		solid.add("0 -1 3");
 		for (boolean small : new boolean[]{false, true}) {
 			for (double y : new double[]{0, -0.5}) {
-				size(small);
+				setSize(small);
 				body.at(0.5, y, 0.5);
 				var walker = fastest(path(0, 0, 0, 0, 0, 3));
 				var keys = move(walker, 0.5, y, 0.5, 0.5, y, 0.7);
@@ -175,7 +179,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 	}
 
 	@Test
-	void aLightBodyLeapsAsItLeavesAHigherFloorItWouldGlideOverItsTakeOffFrom() {
+	void aLightBodyThatWouldGlideOverItsTakeOffLeapsOffTheFloorAboveIt() {
 		for (int z = -4; z <= -1; z++) {
 			partial("0 0 " + z, SLAB);
 		}
@@ -183,7 +187,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		solid.add("0 -1 2");
 		for (boolean small : new boolean[]{false, true}) {
 			for (double off : new double[]{0.2, 0.4}) {
-				size(small);
+				setSize(small);
 				// Off the slab, with the ground still under it for this tick
 				body.at(0.5, 0.5, -1.5);
 				var walker = fastest(path(0, 1, -4, 0, 1, -3, 0, 1, -2, 0, 1, -1, 0, 0, 0, 0, 0, 2));
@@ -203,7 +207,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		for (var stepHeight : new double[]{0.55, 0.6, 1.1}) {
 			for (int face : new int[]{BlockModel.EAST, BlockModel.WEST}) {
 				leaf(0, 0, 0, face);
-				size(stepHeight == 0.55);
+				setSize(stepHeight == 0.55);
 				body.stepHeight = stepHeight;
 				body.at(0.5, 0, 0.5);
 				var walker = walker();
@@ -221,7 +225,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		partial("3 0 0", STAIRS);
 		for (var stepHeight : new double[]{0.55, 0.6, 1.1}) {
 			boolean small = stepHeight == 0.55;
-			size(small);
+			setSize(small);
 			body.stepHeight = stepHeight;
 			body.at(2.2, 0, 0.5);
 			var walker = walker();
@@ -249,7 +253,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 			xyz[i * 3 + 1] = i >= 6 ? 1 : 0;
 			xyz[i * 3 + 2] = Math.min(i, 5);
 		}
-		size(true);
+		setSize(true);
 		body.at(0.5, 0, 0.5);
 		var walker = walker();
 		walker.follow(path(xyz));
@@ -267,7 +271,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		// Its box leaves the plate, across x, 1.2 blocks from the step's middle
 		leaf(0, -1, 0, BlockModel.EAST);
 		solid.add("-1 0 0");
-		size(true);
+		setSize(true);
 		body.at(0.95, 0, 0.9);
 		var walker = walker();
 		walker.follow(path(0, 0, 0, -1, 1, 0));
@@ -281,7 +285,7 @@ class PathWalkerSmallBodySpotsTest extends PathWalkerFixture {
 		leaf(0, -1, 0, BlockModel.SOUTH);
 		floor(1, 0, 1, 0);
 		solid.add("0 0 -1");
-		size(true);
+		setSize(true);
 		// Rising by 0.35 it clears the step, by 0.05 it does not
 		for (double rise : new double[]{0.05, 0.35}) {
 			body.onGround = false;

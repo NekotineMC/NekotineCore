@@ -35,10 +35,10 @@ This guide shows how the parts fit together. The Javadoc of each class has the e
 
 You need JDK 25, Gradle 9.4.1 (copy NekotineCore's wrapper) and, on the server, a [ProtocolLib](https://github.com/dmulloy2/ProtocolLib) build for that Minecraft version.
 
-NekotineCore is not published: add it as a git submodule. `bots` is on the branch `bot` until that branch is merged into `dev`. The second command also fetches the test harness, a submodule of NekotineCore.
+NekotineCore is not published: add it as a git submodule. Its branch is `dev`. The second command also fetches the test harness, a submodule of NekotineCore.
 
 ```sh
-git submodule add -b bot https://github.com/NekotineMC/NekotineCore.git
+git submodule add -b dev https://github.com/NekotineMC/NekotineCore.git
 git submodule update --init --recursive
 ```
 

@@ -27,9 +27,9 @@ import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
- * Story 8.7: a body on a low floor, a lid or a slab, gets off it over the open
- * trapdoors beside it, whose plates end below the floor's top. The counter of
- * Solar Industries at 146 10 156: walls behind and beside it, and a ceiling two
+ * A body on a low floor, a lid or a slab, gets off it over the open trapdoors
+ * beside it, whose plates end below the floor's top. The counter of Solar
+ * Industries at 146 10 156: walls behind and beside it, and a ceiling two
  * blocks over it.
  *
  * <p>

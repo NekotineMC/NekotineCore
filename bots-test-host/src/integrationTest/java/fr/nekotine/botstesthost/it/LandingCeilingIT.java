@@ -108,7 +108,7 @@ class LandingCeilingIT {
 				run(runner, course, offered, failures);
 			}
 		}
-		HopRunner.assertMisses(size, "ceiling", failures);
+		HopRunner.assertOnlyKnownMisses(size, "ceiling", failures);
 		return offered;
 	}
 

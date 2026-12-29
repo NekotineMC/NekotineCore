@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -301,7 +302,7 @@ final class HopRunner implements AutoCloseable {
 	 * @param failures
 	 *            each a course, its start, a colon and what is known of it
 	 */
-	static void assertMisses(Size size, String name, List<String> failures) throws Exception {
+	static void assertOnlyKnownMisses(Size size, String name, List<String> failures) throws Exception {
 		if (size == Size.NORMAL) {
 			assertEquals(List.of(), failures);
 			return;
@@ -312,9 +313,9 @@ final class HopRunner implements AutoCloseable {
 				new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().forEach(known::add);
 			}
 		}
-		var missed = failures.stream().map(failure -> failure.substring(0, failure.indexOf(": "))).toList();
-		var fresh = failures.stream().filter(failure -> !known.contains(failure.substring(0, failure.indexOf(": "))))
-				.toList();
+		UnaryOperator<String> courseAndStart = failure -> failure.substring(0, failure.indexOf(": "));
+		var missed = failures.stream().map(courseAndStart).toList();
+		var fresh = failures.stream().filter(failure -> !known.contains(courseAndStart.apply(failure))).toList();
 		var gone = known.stream().filter(line -> !missed.contains(line)).toList();
 		assertTrue(fresh.isEmpty() && gone.isEmpty(), () -> name + ", all misses:\n" + String.join("\n", missed)
 				+ "\nnew:\n" + String.join("\n", fresh) + "\nnot seen any more:\n" + String.join("\n", gone));
