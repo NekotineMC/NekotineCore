@@ -156,7 +156,7 @@ class HopBesidePostsIT {
 				}
 			}
 		}
-		HopRunner.assertMisses(size, turns ? "posts-diagonal-turn" : "posts-diagonal", failures);
+		HopRunner.assertOnlyKnownMisses(size, turns ? "posts-diagonal-turn" : "posts-diagonal", failures);
 	}
 
 	/**
@@ -215,7 +215,7 @@ class HopBesidePostsIT {
 				failures.add(beside + ", " + a + " out, " + failure);
 			}
 		}
-		HopRunner.assertMisses(size, "posts-" + beside.name().toLowerCase(Locale.ROOT) + "-" + a, failures);
+		HopRunner.assertOnlyKnownMisses(size, "posts-" + beside.name().toLowerCase(Locale.ROOT) + "-" + a, failures);
 	}
 
 	private static void set(HopRunner runner, int lane, int a, int y, BlockData data) {

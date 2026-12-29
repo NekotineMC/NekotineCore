@@ -13,16 +13,10 @@ import org.bukkit.Location;
 import org.junit.jupiter.api.Test;
 
 /**
- * Story 8.8: a body of half the size, the gravity and the step height of a
- * normal player's, 0.3 wide and 0.9 high, and one that changes on its way.
+ * A body of half the size, the gravity and the step height of a normal
+ * player's, 0.3 wide and 0.9 high, and one that changes on its way.
  */
 class PathWalkerBodySizeTest extends PathWalkerFixture {
-
-	private void shrink() {
-		body.scale = 0.5;
-		body.gravity = 0.04;
-		body.stepHeight = 0.55;
-	}
 
 	@Test
 	void aSmallBodyFloatsInLessWater() {
@@ -45,7 +39,7 @@ class PathWalkerBodySizeTest extends PathWalkerFixture {
 	}
 
 	@Test
-	void anAnswerABodyNeverComesDownToTakeIsTakenAfterTheStuckDelay() {
+	void aBodyThatNeverComesDownTakesANewPathAfterTheStuckDelay() {
 		int stuckTicks = 5;
 		var walker = walker(stuckTicks);
 		var finder = new ManualFinder();

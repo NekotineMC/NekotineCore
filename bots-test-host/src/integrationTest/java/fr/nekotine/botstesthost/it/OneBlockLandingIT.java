@@ -135,7 +135,7 @@ class OneBlockLandingIT {
 				run(runner, course, failures);
 			}
 		}
-		HopRunner.assertMisses(size, name, failures);
+		HopRunner.assertOnlyKnownMisses(size, name, failures);
 	}
 
 	private static void run(HopRunner runner, Course course, List<String> failures) throws Exception {
