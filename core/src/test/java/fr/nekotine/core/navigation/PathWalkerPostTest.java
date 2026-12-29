@@ -752,8 +752,8 @@ class PathWalkerPostTest extends PathWalkerFixture {
 
 	@Test
 	void aStepDownFromASlabOntoALeafPlateIsAimedClearOfTheSlab() {
-		// Half a block up: the slab leaves the plate's level free to stand at, and
-		// still holds the box of the body that has to come down off it.
+		// Half a block up: the slab holds the box of the body that has to come down
+		// off it.
 		partial("0 0 0", SLAB);
 		leaf(1, -1, 0, BlockModel.WEST);
 		var walker = walker();
@@ -814,10 +814,9 @@ class PathWalkerPostTest extends PathWalkerFixture {
 	}
 
 	@Test
-	void aLeafPlateBesideARiseThatKeepsThePointLevelKeepsItsBand() {
-		// A half slab in the column beside the plate: a body standing on it reads at
-		// the point's level still, its top short of the cell's head, so the rise takes
-		// nothing off the band and its middle holds the point.
+	void aLeafPlateBesideALowFloorIsAimedClearOfIt() {
+		// A half slab in the column beside the plate, at the body's level: a body whose
+		// box is over it is lifted onto it, a level higher than the point.
 		solid.add("1 -1 1");
 		leaf(1, -1, 0, BlockModel.WEST);
 		partial("0 0 0", SLAB);
@@ -825,10 +824,29 @@ class PathWalkerPostTest extends PathWalkerFixture {
 		walker.follow(path(1, 0, 1, 1, 0, 0));
 		body.at(1.5, 0, 1.5);
 		assertEquals(WalkStatus.WALKING, walker.tick());
-		assertEquals(yawToAim(1.09375, 0.5), yaw(movement(body.applied())), 1e-3,
-				"a rise that leaves the point's level clipped the band");
-		body.at(1.05, 0, 0.5);
-		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the slab narrowed the stand the body holds");
+		assertEquals(yawToAim(1.36875, 0.5), yaw(movement(body.applied())), 1e-3, "aimed over the slab");
+		body.at(1.36, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the room beside the slab does not hold the point");
+	}
+
+	@Test
+	void aBodyOnALowFloorUnderACeilingDropsOntoTheLeafPlateBesideIt() {
+		// The map's 146 10 156: with a ceiling two blocks up, the search leaves the
+		// start in the closed trapdoor's own block, level with the plate's point.
+		partial("0 0 0", new BlockModel.Reading(BlockModel.Kind.FLOOR, 0.1875, 0.1875, 0));
+		solid.add("0 2 0");
+		leaf(1, -1, 0, BlockModel.WEST);
+		var walker = walker();
+		walker.follow(path(0, 0, 0, 1, 0, 0));
+		body.at(1.05, 0.1875, 0.5);
+		assertEquals(WalkStatus.WALKING, walker.tick());
+		assertKeys(-90, false, false, movement(body.applied()));
+		body.at(1.28, 0.1875, 0.5);
+		walker.tick();
+		var edge = movement(body.applied());
+		assertTrue(edge.contains("forward false"), "ran off the trapdoor: " + edge);
+		body.at(1.36, 0, 0.5);
+		assertEquals(WalkStatus.ARRIVED, walker.tick(), "the plate does not hold the point");
 	}
 
 	@Test
