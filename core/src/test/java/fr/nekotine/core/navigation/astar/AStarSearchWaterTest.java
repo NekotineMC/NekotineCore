@@ -364,7 +364,7 @@ class AStarSearchWaterTest extends AStarSearchFixture {
 	@Test
 	void aBankTwoLevelsAboveTheWaterIsNotClimbedOutOf() {
 		// Two courses of bank: the floor's top at +2.0 stands over what the
-		// dip-and-rise ever reached — {@code SwimReachIT}'s rows never stood the
+		// dip-and-rise ever reached — a bot measured on banks never stood its
 		// body on 2.0 — and a floating body has no other move: the pool is its
 		// world and the wall above its bank nothing to climb.
 		var lane = new Grid(0, 4).set(Cell.LIQUID, 0, 1, 0, 0, 1, 0).solid(0, 1, 1, 0, 2, 4);

@@ -28,20 +28,19 @@ import org.junit.jupiter.api.Test;
  * live bot's own state. A bot standing dry reads dry and full air, and the port
  * really overrides {@code getMaximumAir()} (the player's maximum is changed
  * under it and the body follows). A bot teleported to the floor of a 3-deep
- * pool sealed by a stone ceiling right over the water (the state
- * {@code SwimReachIT}'s {@code BREATH} row proved the air meter runs under)
- * reads {@code isInWater} and {@code isUnderWater} true with its air falling by
- * {@link SwimReach#AIR_LOSS_PER_TICK} a tick; back on open dry ground its air
- * climbs by {@link SwimReach#AIR_GAIN_PER_TICK} a tick. A last stop in a 1-deep
- * cell (the state {@code SwimReachIT}'s {@code WADE} row walks) reads feet-wet
- * and head-dry, so the two flags are proven distinct — the state W3's breath
- * guard lives on.
+ * pool sealed by a stone ceiling right over the water (the state a bot was
+ * measured losing its air in) reads {@code isInWater} and {@code isUnderWater}
+ * true with its air falling by {@link SwimReach#AIR_LOSS_PER_TICK} a tick; back
+ * on open dry ground its air climbs by {@link SwimReach#AIR_GAIN_PER_TICK} a
+ * tick. A last stop in a 1-deep cell (the state a bot was measured wading in)
+ * reads feet-wet and head-dry, so the two flags are proven distinct — the state
+ * W3's breath guard lives on.
  *
  * <p>
  * Every read goes through {@code bot.body()} — the {@code BotControlPort} the
  * walker will use from package W3 on — sampled once per bot tick inside
- * {@code BotTickEvent}, the body's own thread. Pool geometry matches
- * {@code SwimReachIT}: floor at {@code FLOOR_Y}, water layers
+ * {@code BotTickEvent}, the body's own thread. Pool geometry matches the pool
+ * {@link SwimReach} was measured in: floor at {@code FLOOR_Y}, water layers
  * {@code FLOOR_Y + 1..FLOOR_Y + 3}, surface at world y {@code FLOOR_Y + 4.0},
  * standing feet at {@code FLOOR_Y + 1.0}. All waits and windows are counted in
  * ticks.

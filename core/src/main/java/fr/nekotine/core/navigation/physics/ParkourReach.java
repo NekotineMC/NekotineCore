@@ -14,60 +14,58 @@ package fr.nekotine.core.navigation.physics;
  * lip, both of them square-root ticks, so the flight covers {@link #REACH}
  * scaled by {@code (√apex + √(apex - shelf)) / (2√APEX)}: a lower apex carries
  * less, and a landing raised over the floor the jump leaves takes its rise off
- * the fall (measured by {@code ParkourReachIT}). A body's box has its own
- * half-width in the take-off's block and half a block of the cell to cross
- * before it lands, so the hop is charged {@link #TOUCH} less than the distance
- * between the two cells' centres — unless its line rubs an obstacle's face,
- * which costs the offset entire (see {@link #charged}). A leap whose take-off
- * is a climbable column is judged apart: no floor springs it, and its own carry
- * is {@link #CLIMB_EXIT_REACH} rather than {@link #REACH}, with what it falls
- * past the rung credited back the way {@link #climbExitCarry} reads it.
+ * the fall (measured with a bot). A body's box has its own half-width in the
+ * take-off's block and half a block of the cell to cross before it lands, so
+ * the hop is charged {@link #TOUCH} less than the distance between the two
+ * cells' centres — unless its line rubs an obstacle's face, which costs the
+ * offset entire (see {@link #charged}). A leap whose take-off is a climbable
+ * column is judged apart: no floor springs it, and its own carry is
+ * {@link #CLIMB_EXIT_REACH} rather than {@link #REACH}, with what it falls past
+ * the rung credited back the way {@link #climbExitCarry} reads it.
  *
  * <p>
- * The numbers are measured on a real bot, not modelled: the
- * {@code ParkourReachIT} rows re-measure them.
+ * The numbers were measured with a real bot on built courses, on Paper 26.2,
+ * not modelled. When Minecraft's physics change, re-measure them with a
+ * throwaway test that is never committed.
  */
 public final class ParkourReach {
 
 	/**
-	 * How far above the floor it leaves a jump's apex rises, in blocks: measured at
-	 * both paces by {@code ParkourReachIT}, and the same for a straight, diagonal
-	 * or climb take-off.
+	 * How far above the floor it leaves a jump's apex rises, in blocks: measured
+	 * with a bot at both paces, and the same for a straight, diagonal or climb
+	 * take-off.
 	 */
 	public static final double APEX = 1.25;
 
 	/**
 	 * How far a jump at that apex carries, in blocks, from the centre of the
-	 * take-off's cell to the point a body's box meets the landing
-	 * ({@code ParkourReachIT}: a sprinting jump lands 3 columns out, falls at 4). A
-	 * capped apex or a landing raised over the floor shrinks it, as {@link #carry}
-	 * reads.
+	 * take-off's cell to the point a body's box meets the landing (measured with a
+	 * bot: a sprinting jump lands 3 columns out, falls at 4). A capped apex or a
+	 * landing raised over the floor shrinks it, as {@link #carry} reads.
 	 */
 	public static final double REACH = 3.34;
 
 	/**
-	 * The same reach of a walking body's jump, in blocks, shrunk the same way:
-	 * {@code ParkourReachIT}'s walking runs leapt 1 column past the take-off's edge
-	 * and fell in the next.
+	 * The same reach of a walking body's jump, in blocks, shrunk the same way: a
+	 * walking bot leapt 1 column past the take-off's edge and fell in the next.
 	 */
 	public static final double WALK_REACH = 1.85;
 
 	/**
 	 * How far a leap taken off a hung rung carries at the sprinting paces, in the
-	 * same blocks from the take-off column's centre as {@link #REACH}:
-	 * {@code ParkourReachIT}'s {@code hang-*} rows drove the climb jump the way
-	 * {@code PathWalker} takes it — hanging on the rung, the jump pressed with no
-	 * run at all behind it — and read the flight off the arc: 1.59 of these blocks
-	 * on a ladder and 1.68 on a vine (a vine's bot hangs 0.2 proud of the centre,
-	 * so it reads a hair past the ladder's), where the free jump the same suite
-	 * measures carries {@link #REACH}. The clamp a climbable block puts on the
-	 * speed before the press costs a hung leap about half of it, and the constant
-	 * has no room elsewhere: those rows landed a gap of 1 (which charges
-	 * {@link #charged}) at the rung's own height and lower, and their gap of 2
-	 * landed only two blocks down — so the reach must exceed the 1.68 that 2.2
-	 * needs of {@link #climbExitCarry}'s deepest credit, and stay under the 1.88
-	 * that same 2.2 would have to stay under to refuse a fall of one. 1.75 sits
-	 * mid-window, a touch past the vine's floor, which is the row that has to land.
+	 * same blocks from the take-off column's centre as {@link #REACH}: a bot
+	 * measured on the climb jump the way {@code PathWalker} takes it — hanging on
+	 * the rung, the jump pressed with no run at all behind it — flew 1.59 of these
+	 * blocks on a ladder and 1.68 on a vine (a vine's bot hangs 0.2 proud of the
+	 * centre, so it reads a hair past the ladder's), where its free jump carries
+	 * {@link #REACH}. The clamp a climbable block puts on the speed before the
+	 * press costs a hung leap about half of it, and the constant has no room
+	 * elsewhere: those leaps landed a gap of 1 (which charges {@link #charged}) at
+	 * the rung's own height and lower, and their gap of 2 landed only two blocks
+	 * down — so the reach must exceed the 1.68 that 2.2 needs of
+	 * {@link #climbExitCarry}'s deepest credit, and stay under the 1.88 that same
+	 * 2.2 would have to stay under to refuse a fall of one. 1.75 sits mid-window, a
+	 * touch past the vine's floor, which is the row that has to land.
 	 */
 	public static final double CLIMB_EXIT_REACH = 1.75;
 
@@ -106,16 +104,16 @@ public final class ParkourReach {
 	/**
 	 * How far a capped apex brings the feet below the ceiling that caps it, in
 	 * blocks: the body's own height, which is all a jump has to pass under a
-	 * ceiling with ({@code ParkourReachIT}: a block 2 above the feet capped the
-	 * apex at 0.20, a slab over a body standing on a bottom slab, 0.70: both are
-	 * the ceiling's bottom minus exactly this).
+	 * ceiling with (measured with a bot: a block 2 above the feet capped the apex
+	 * at 0.20, a slab over a body standing on a bottom slab, 0.70: both are the
+	 * ceiling's bottom minus exactly this).
 	 */
 	public static final double BODY = 1.8;
 
 	/**
 	 * How far below its apex a parkour landing's top stays, in blocks: a body lands
 	 * going down, and a landing at the apex's own height is brushed, not cleared
-	 * ({@code ParkourReachIT}: both landed head-hitters cleared their landing by
+	 * (measured with a bot: both landed head-hitters cleared their landing by
 	 * exactly this much, and one a hair higher fell short of it).
 	 */
 	public static final double LANDING_MARGIN = 0.2;
@@ -137,8 +135,8 @@ public final class ParkourReach {
 	/**
 	 * How thick the plate of an open trapdoor or iron door stands against its
 	 * cell's face, in blocks: 3/16 of the cell ({@code BlockModel}'s
-	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by the shapes
-	 * {@code ParkourReachIT.measureLeafTakeoffs} reads).
+	 * {@link BlockModel.Kind#EDGE} footprint, confirmed by the collision shapes
+	 * read on the server).
 	 */
 	public static final double PLATE = 0.1875;
 
@@ -146,11 +144,11 @@ public final class ParkourReach {
 	 * How far a plate standing on the take-off cell's near edge pulls the body's
 	 * leaving point back from where a full block leaves it, in blocks: a full block
 	 * carries the box to {@link #EDGE} past its far face, a near-edge plate only to
-	 * its panel's far side plus that margin, {@code 1 - PLATE} earlier
-	 * ({@code ParkourReachIT.measureLeafTakeoffs}: near take-off centres 0.38 to
-	 * 0.49 in the cell, full blocks and far plates 1.23 to 1.3, the far plate's
-	 * tenth inside the law's margin and so kept whole). A far or side plate
-	 * therefore charge nothing more and shift the walker's seam no earlier.
+	 * its panel's far side plus that margin, {@code 1 - PLATE} earlier (measured
+	 * with a bot: near take-off centres 0.38 to 0.49 in the cell, full blocks and
+	 * far plates 1.23 to 1.3, the far plate's tenth inside the law's margin and so
+	 * kept whole). A far or side plate therefore charge nothing more and shift the
+	 * walker's seam no earlier.
 	 */
 	public static final double NEAR_TAKE_OFF_BACK = 1 - PLATE;
 
@@ -182,20 +180,19 @@ public final class ParkourReach {
 	/**
 	 * How far past the far edge of its band the brake of a FASTEST hop onto a plate
 	 * nailed near carries any tick of the flight and its settle, at most, in
-	 * blocks: the {@code near-*} rows of {@code ParkourReachIT} (diagonal and
-	 * straight-gap hops onto a west-facing trapdoor panel whose band runs
-	 * 0.5625..1.25 about its aim 0.90625, capped and open, off a full block and a
-	 * moss carpet, the phases swept as far as this course drives the press, three
-	 * rounds each). It is the deepest come-down measured with an aligned run-up at
-	 * which the body still stood: 0.0471 past the band's far edge, rounded here —
-	 * all four diagonal families reach the same tick, 0.5154, in their deepest
-	 * phase, and there the body's box overlaps the panel's edge by 0.0029: the
-	 * panel spans 0.8125..1 of the cell and the server holds a box that merely
-	 * touches it, whatever {@code BlockModel}'s grip demands, and a thousandth
-	 * further west it would stand on nothing. The line-up then walked it back east
-	 * onto the plate. No tick of no flight rode past this bound, and none of the
-	 * 420 hops fell: the brake, not the arc, ended every flight on the panel, never
-	 * on the floor.
+	 * blocks: measured with a bot (diagonal and straight-gap hops onto a
+	 * west-facing trapdoor panel whose band runs 0.5625..1.25 about its aim
+	 * 0.90625, capped and open, off a full block and a moss carpet, the phases
+	 * swept as far as this course drives the press, three rounds each). It is the
+	 * deepest come-down measured with an aligned run-up at which the body still
+	 * stood: 0.0471 past the band's far edge, rounded here — all four diagonal
+	 * families reach the same tick, 0.5154, in their deepest phase, and there the
+	 * body's box overlaps the panel's edge by 0.0029: the panel spans 0.8125..1 of
+	 * the cell and the server holds a box that merely touches it, whatever
+	 * {@code BlockModel}'s grip demands, and a thousandth further west it would
+	 * stand on nothing. The line-up then walked it back east onto the plate. No
+	 * tick of no flight rode past this bound, and none of the 420 hops fell: the
+	 * brake, not the arc, ended every flight on the panel, never on the floor.
 	 *
 	 * <p>
 	 * These rows ran their approach along the hop's own line, and the law holds of
@@ -227,9 +224,8 @@ public final class ParkourReach {
 	 * on the landing cell's far edge, in blocks. It is a fitted charge, not the
 	 * extra way, which is {@code 1 - PLATE}: {@link #REACH} and {@link #WALK_REACH}
 	 * are set below what a body flies, and this is what is left to charge. Every
-	 * charged far row of {@code ParkourReachIT.measureFarPlateLandings} is
-	 * separated by any charge above 0.534 and up to 0.65. A leap off a rung is
-	 * charged {@link #CLIMB_FAR_LAND}.
+	 * far-plate landing measured with a bot is separated by any charge above 0.534
+	 * and up to 0.65. A leap off a rung is charged {@link #CLIMB_FAR_LAND}.
 	 */
 	public static final double FAR_LAND = 0.6;
 
@@ -319,7 +315,7 @@ public final class ParkourReach {
 	 * Whether a body flying past a ceiling that hangs over the landing only gets
 	 * under it onto a higher floor. The ceiling's side stops the body until a tick
 	 * of its fall has the feet over the floor and the head under the ceiling.
-	 * {@code SneakHopIT}: with 2 blocks of room a jump comes down onto a floor one
+	 * Measured with a bot: with 2 blocks of room a jump comes down onto a floor one
 	 * block up, by its tick at 1.02, and past one half a block up, from 0.80 to
 	 * 0.495. A hop short enough to get under on its way up is refused too.
 	 *
@@ -456,9 +452,9 @@ public final class ParkourReach {
 	 * leaves the ground at 0.42 a block a tick and loses about 0.085 a tick to
 	 * gravity, so {@link #riseTicks} is the ticks to the apex and
 	 * {@link #fallTicks} the ticks to fall the rest; the landing's own tick is the
-	 * catch. These reproduce {@code ParkourReachIT}'s per-tick traces: the
-	 * 0.70-apex window rows reach their lip half a block up at the twelfth tick,
-	 * and a landing 0.5 up on the (2,1) corner needs the whole arc to cross it.
+	 * catch. These reproduce the per-tick traces measured with a bot: the 0.70-apex
+	 * window rows reach their lip half a block up at the twelfth tick, and a
+	 * landing 0.5 up on the (2,1) corner needs the whole arc to cross it.
 	 *
 	 * @param paceReach
 	 *            how far a jump at the free apex carries: {@link #REACH} or

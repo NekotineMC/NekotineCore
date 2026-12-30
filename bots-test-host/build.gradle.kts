@@ -45,20 +45,6 @@ paperJunitServer {
             .orElse(1000f)
 }
 
-// The measurements of Minecraft's physics only run with -Pnekotine.measurePhysics:
-// ParkourReachIT (jumps, about 4 minutes), SneakHopIT's table (sneaking hops,
-// about 2) and SwimReachIT's (swimming, a few seconds).
-tasks.named<Test>("integrationTest") {
-    systemProperty(
-        "nekotine.measurePhysics",
-        providers
-            .gradleProperty("nekotine.measurePhysics")
-            .map { it != "false" }
-            .orElse(false)
-            .get(),
-    )
-}
-
 // Guards the shading layout: descriptor, Core and bots unrelocated, CommandAPI
 // under Core's package, no NMS classes.
 val verifyShadowJarLayout by tasks.registering {

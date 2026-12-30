@@ -34,7 +34,9 @@ import fr.nekotine.core.navigation.astar.AStarPathFinder;
 import fr.nekotine.core.navigation.physics.ParkourReach;
 import fr.xxgoldenbluexx.paperjunitserver.PaperServer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
@@ -4029,7 +4031,7 @@ class PathWalkerIT {
 	// than B6b's plain gap jump, and read the code off the path that was walked.
 	// Paper
 	// nails an open trapdoor's panel to the edge opposite its facing (the readings
-	// BlockModelTest's shapes and ParkourReachIT's W5M collision strips fix), so
+	// BlockModelTest's shapes and the collision shapes read on the server fix), so
 	// for
 	// the hop running +z from the lane: facing south is the near, entry edge,
 	// facing
@@ -4330,6 +4332,18 @@ class PathWalkerIT {
 			// climbs out by the bank exit with its eyes above the water: measured at
 			// both paces, no air is ever lost.
 			assertFalse(run.wentUnder(), what + ": the eyes went under crossing the pool: " + run);
+		}
+	}
+
+	/**
+	 * The highest bank the search lets a body climb out of the water onto,
+	 * {@code SwimReach.BANK_RISE_MAX} over it: the walker rides it out.
+	 */
+	@Test
+	void theBotClimbsOutOfTheWaterOntoTheHighestBank() throws Exception {
+		for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+			var run = swimWalk(s -> PathFinderIT.bankLane(s, 2), 0, 0, new Point(0, FEET_Y + 1, 3), pace, null, 0);
+			assertSwamClean(run, "the +1.5 bank at " + pace);
 		}
 	}
 
@@ -5077,6 +5091,170 @@ class PathWalkerIT {
 			}
 		} finally {
 			PathFinderIT.fallDamage(was);
+		}
+	}
+
+	/** How a walk dropping off the deep edge is sent on, once. */
+	private enum SentOn {
+		/** By {@link PathWalker#rewalkTo}, as the body's centre passes the edge. */
+		REWALK_PAST_THE_EDGE,
+		/** By {@link PathWalker#rewalkTo}, half way down. */
+		REWALK_HALF_WAY,
+		/** By a new {@link PathWalker#walkTo}, half way down. */
+		WALK_TO_HALF_WAY
+	}
+
+	/** Half the 13 ticks a body takes to fall 6 blocks. */
+	private static final int HALF_A_DEEP_FALL = 6;
+
+	/**
+	 * Walks off {@link PathFinderIT#deepEdge}, sends the walk on once, and answers
+	 * every search after the first {@code delay} ticks late.
+	 */
+	private static final class SentOnDrop extends BotDriver implements PathFinder {
+		final Bot bot;
+		final Structure structure;
+		final Location goal;
+		final SentOn how;
+		final int delay;
+		final PathWalker walker;
+		final PathFinder real = instantFinder();
+		final Map<Integer, Runnable> answers = new HashMap<>();
+		int ticks;
+		int ground;
+		int air;
+		int searches;
+		boolean landed;
+		/** Past the edge and not landed, whatever the body says of the ground. */
+		boolean dropping;
+		boolean sent;
+		boolean searchedInTheDrop;
+		boolean tookAPathInTheDrop;
+		PathResult path;
+		volatile WalkStatus status = WalkStatus.WALKING;
+		volatile boolean finished;
+
+		SentOnDrop(Bot bot, Structure structure, Location goal, Pace pace, SentOn how, int delay) {
+			this.bot = bot;
+			this.structure = structure;
+			this.goal = goal;
+			this.how = how;
+			this.delay = delay;
+			walker = new PathWalker(bot.body());
+			walker.setPace(pace);
+			walker.walkTo(goal, this, PathRule.ANY);
+		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule) {
+			throw new UnsupportedOperationException("the walker gives its pace and step height");
+		}
+
+		@Override
+		public CompletableFuture<PathResult> find(Location from, Location to, PathRule rule, Pace pace,
+				double stepHeight) {
+			var found = real.find(from, to, rule, pace, stepHeight).join();
+			if (++searches == 1) {
+				return CompletableFuture.completedFuture(found);
+			}
+			searchedInTheDrop |= dropping;
+			if (delay == 0) {
+				return CompletableFuture.completedFuture(found);
+			}
+			var answer = new CompletableFuture<PathResult>();
+			answers.put(ticks + delay, () -> answer.complete(found));
+			return answer;
+		}
+
+		@Override
+		protected void tick(Bot ticked) {
+			if (ticked != bot || finished) {
+				return;
+			}
+			ticks++;
+			var here = bot.player().getLocation();
+			double level = here.getY() - FEET_Y;
+			boolean grounded = bot.player().isOnGround();
+			if (!landed && grounded && level > -0.6) {
+				ground = ticks;
+				air = 0;
+			} else if (!landed && grounded) {
+				landed = true;
+			} else if (!landed) {
+				air = ticks - ground;
+			}
+			dropping = !landed && (level < -0.6 || here.getZ() - structure.cz >= 1);
+			var answer = answers.remove(ticks);
+			if (answer != null) {
+				answer.run();
+			}
+			if (!sent && (how == SentOn.REWALK_PAST_THE_EDGE ? dropping && air == 0 : air == HALF_A_DEEP_FALL)) {
+				sent = true;
+				if (how == SentOn.WALK_TO_HALF_WAY) {
+					walker.walkTo(goal, this, PathRule.ANY);
+				} else {
+					walker.rewalkTo(goal, this, PathRule.ANY);
+				}
+			}
+			status = walker.tick();
+			tookAPathInTheDrop |= walker.getPath() != null && walker.getPath() != path && dropping && searches > 1;
+			path = walker.getPath();
+			if (status != WalkStatus.WALKING || ticks >= TIMEOUT_TICKS) {
+				walker.stop();
+				finished = true;
+			}
+		}
+	}
+
+	/**
+	 * Story 7.19: a walk sent on while its body drops 6 blocks, by
+	 * {@link PathWalker#rewalkTo} or a new {@link PathWalker#walkTo}, takes no new
+	 * path and starts no search before it lands, then arrives; also when the
+	 * searches answer late, as on a slow machine.
+	 */
+	@Test
+	void aWalkSentOnInMidDropTakesNoPathBeforeItLands() throws Exception {
+		var roster = roster();
+		var structure = structure();
+		var was = PathFinderIT.fallDamage(false);
+		try {
+			PaperServer.onMain(() -> {
+				PathFinderIT.deepEdge(structure);
+				return null;
+			});
+			var bot = spawn(roster, structure, 0, -1);
+			var goal = at(structure, 0, FEET_Y - 6, 3);
+			for (var pace : List.of(Pace.WALK, Pace.FASTEST)) {
+				for (var how : SentOn.values()) {
+					for (int delay : new int[]{0, 5}) {
+						PaperServer.onMain(() -> {
+							bot.player().teleport(at(structure, 0, FEET_Y, -1));
+							bot.player().setVelocity(new Vector());
+							return null;
+						});
+						PaperServer.awaitTicks(10);
+						int late = delay;
+						var drop = PaperServer.onMain(() -> {
+							var sentOn = new SentOnDrop(bot, structure, goal, pace, how, late);
+							Bukkit.getPluginManager().registerEvents(sentOn, PaperServer.plugin());
+							return sentOn;
+						});
+						try {
+							PaperServer.awaitUntil(() -> drop.failed() || drop.finished, TIMEOUT_TICKS + 100);
+						} finally {
+							BotDriver.stop(List.of(drop));
+						}
+						var what = how + " at " + pace + ", answers " + delay + " ticks late";
+						assertTrue(drop.sent, what + ": never sent on");
+						assertEquals(WalkStatus.ARRIVED, drop.status, what);
+						assertFalse(drop.searchedInTheDrop, what + ": searched in the drop");
+						assertFalse(drop.tookAPathInTheDrop, what + ": took a path in the drop");
+					}
+				}
+			}
+		} finally {
+			PathFinderIT.fallDamage(was);
+			cleanUp(roster, structure);
 		}
 	}
 
