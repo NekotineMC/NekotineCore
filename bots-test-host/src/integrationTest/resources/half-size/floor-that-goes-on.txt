@@ -1,0 +1,9 @@
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 0, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 1, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 2, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 3, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 4, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 5, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 6, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 7, ARRIVED, braked
+Course[pace=FASTEST, a=2, l=2, rise=0.0, runUp=LEVEL, after=FLOOR], start 8, ARRIVED, braked
